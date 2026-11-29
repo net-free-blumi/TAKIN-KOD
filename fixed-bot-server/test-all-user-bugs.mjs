@@ -953,6 +953,16 @@ console.log("\n--- בדיקה 15: בדיקה חיה מול אלפי נסיעות
   }
 }
 
+// ---------- 16. מסלול שעובר ביעד בדרך ("שמש ים לגבעז") ----------
+{
+  const route = { active: true, searches: [{ mode: "route", origin: "בית שמש", destination: "ירושלים" }] };
+  assert(matchesAnySearch("שמש ים לגבעז 80\nמסירה גם מחר בנחת\nרמה ד׳", route).ok, "שמש ים לגבעז מתאים לחיפוש שמש ים");
+  assert(matchesAnySearch("שמש ים 80\nרמה ד", route).ok, "שמש ים רגיל עדיין מתאים");
+  assert(!matchesAnySearch("ים שמש לגבעז 80", route).ok, "הכיוון ההפוך לא מתאים");
+  assert(!matchesAnySearch("שמש גבעז 80", route).ok, "בלי ירושלים בכלל לא מתאים");
+  assert(!matchesAnySearch("גבעז שמש ים 80", route).ok, "יוצאת מעיר אחרת לא מתאימה");
+}
+
 console.log(`\n🎉 סיום: ${passed}/${total} בדיקות עברו בהצלחה מושלמת!`);
 
 

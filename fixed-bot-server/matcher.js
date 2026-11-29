@@ -762,6 +762,22 @@ export function createMatcher(citiesData, streetsData = {}, ilData = null) {
 
       // בדיקת כיוון מחמירה
       if (STRICT_DIRECTION && !(roles.from === home && roles.to === dest)) {
+        // "שמש ים לגבעז": בשורה הראשונה עם ערים, המוצא ואחריו מיד היעד (כשמות ערים, לא רחוב),
+        // והנסיעה ממשיכה הלאה. מתאים גם למי שמחפש רק עד היעד
+        if (roles.from === home) {
+          for (const line of String(matchText).split("\n")) {
+            const seq = [];
+            for (const p of findPlaces(line)) {
+              if (["street", "neighborhood", "village"].includes(p.kind)) continue;
+              if (seq.at(-1) !== p.city) seq.push(p.city);
+            }
+            if (seq.length < 2) continue;
+            if (seq[0] === home && seq[1] === dest) {
+              return yes(`מסלול מ${home} ל${dest}${roles.to && roles.to !== dest ? ` (וממשיכה ל${roles.to})` : ""}`);
+            }
+            break;
+          }
+        }
         return no(`הכיוון הפוך: מוצא ${roles.from || "לא זוהה"}, יעד ${roles.to || "לא זוהה"}`);
       }
 
