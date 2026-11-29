@@ -466,6 +466,20 @@ try {
   await tap(DRIVER, privateId("ASK5"));
   check("דרייבוט: עדיין הקוד לבוט בלבד", driverOut.length === sentFrom + 1 && driverOut.at(-1).jid.startsWith("972552732722") && driverOut.at(-1).content.text === "ת 401288");
 
+  // הנסיעה מהצילום: "לבקש במס הזה בלבד 👇" ומספר בשורה הבאה. ת רגיל לא נשלח לקבוצה, רק למספר
+  const ONLY_TEXT = "12:00\nשמש קרית יערים 120ש\nרמה ד\n\nלבקש במס הזה בלבד👇🏻\n054-4469835\n🚕✨ תחנת 8080* ✨🚕\n\n🚨 ימים אחרונים לצירופים‼️\n🔥 50 ₪ לחודש בלבד!\n⏳ ההרשמה עומדת להיסגר!\n📲 להצטרפות: 052-235-5024";
+  for (const [id, how] of [["ONLY1", claimId], ["ONLY2", privateId]]) {
+    addAlert(id, { rawText: ONLY_TEXT });
+    sentFrom = driverOut.length;
+    await tap(DRIVER, how(id));
+    sent = driverOut.slice(sentFrom);
+    check(`לבקש במס הזה בלבד (${id}): לא בקבוצה, רק למספר`, groupSends(sentFrom) === 0 && sent.length === 1 && sent[0].jid === ASKED, JSON.stringify(sent.map((m) => m.jid)));
+  }
+  addAlert("ONLY3", { rawText: ONLY_TEXT });
+  sentFrom = driverOut.length;
+  await bot.claimRideFromWeb("ONLY3", DRIVER);
+  check("לבקש במס הזה בלבד מהאתר / מהאפליקציה: רק למספר", groupSends(sentFrom) === 0 && driverOut.at(-1).jid === ASKED);
+
   addAlert("ASK6", { rawText: "שמש 100\nטלפון הלקוח 0544469835" });
   sentFrom = driverOut.length;
   await tap(DRIVER, claimId("ASK6"));
@@ -489,6 +503,7 @@ try {
     "לבקש ב. 054 446 9835", "*לבקש פה*\n*0544469835*", "לבקש כאן 👈 0544469835", "לבקש רק פה 0544469835", "לבקש בפרטי 0544469835",
     "לבקש במספר 972544469835", "לבקשות 0544469835", "לבקש פה wa.me/972544469835", "לבקש פה https://wa.me/+972544469835",
     "תבקשו פה 0544469835", "לפנות למספר 0544469835", "מבקשים רק פה 👇 0544469835", "ת לפה 0544469835", "לבקש בווצאפ 0544469835",
+    "לבקש במס הזה בלבד👇🏻\n054-4469835", "לבקש במספר הזה בלבד 0544469835", "לבקש רק במספר הזה בלבד: 054-4469835", "לבקש במס' הזה 054-4469835",
   ];
   const missed = asked.filter((t) => mx.extractRequestPhone?.(`שמש 100\n${t}`) !== N);
   check(`נוסחי לבקש פה (${asked.length})`, !missed.length, missed.join(" | "));
@@ -595,7 +610,7 @@ try {
     await sleep(200);
     const published = driverOut.slice(before);
     check("הפצה: יצאה לקבוצה הראשונה מהוואטסאפ של הנהג, בלי מספר הלקוח",
-      published.length === 1 && published[0].jid === G1 && /^🚖 \| \*נסיעה חדשה\*\n━+\nשמש ים 180\n━+\n📞 \| /.test(published[0].content.text) && /🆔 \| נסיעה מספר \d+$/.test(published[0].content.text) && !/0543128890|054-312/.test(published[0].content.text), JSON.stringify(published));
+      published.length === 1 && published[0].jid === G1 && /^שמש ים 180\n━+$/.test(published[0].content.text) && !/0543128890|054-312|🆔|נסיעה מספר/.test(published[0].content.text), JSON.stringify(published));
     check("הפצה: כפתור עצירה", ids(r).some((id) => /^עצור הפצה \d+$/.test(id)), ids(r).join());
 
     // הנהג רואה את ההודעה של עצמו בקבוצה (במראה החדש): לא מגיעה אליו כנסיעה
@@ -654,6 +669,12 @@ try {
     check("הפצה: הודעת תודה ועמלה מהוואטסאפ של הנהג",
       thanks.length === 1 && thanks[0].jid === "972533333333@s.whatsapp.net" && /מחיר הנסיעה: 180 ₪/.test(thanks[0].content.text) && /עמלה 10%: 18 ₪/.test(thanks[0].content.text) && /ביט: 050-1234567/.test(thanks[0].content.text),
       JSON.stringify(thanks));
+    check("הפצה: מספר הנסיעה בהודעת התודה ובמה שקיבל בפרטי", new RegExp(`🆔 נסיעה מספר ${jobId}`).test(thanks[0]?.content.text) && new RegExp(`🆔 נסיעה מספר ${jobId}`).test(given[0]?.content.text));
+    // עמלה ידנית מהבוט: "שלח תודה <הפצה> <מבקש> עמלה 15"
+    const beforeManual = driverOut.length;
+    r = await type(DRIVER, `שלח תודה ${jobId} 2 עמלה 15`);
+    const manual = driverOut.slice(beforeManual);
+    check("הפצה: עמלה ידנית מהבוט", manual.length === 1 && /עמלה: 15 ₪/.test(manual[0].content.text) && !/10%/.test(manual[0].content.text), JSON.stringify(manual));
 
     // מישהו כתב לנהג בפרטי, עם ציטוט ההודעה בקבוצה ("השב בפרטי")
     mark = out.length;
@@ -672,9 +693,42 @@ try {
     check("הפצה: כרטיס הפצה עם המבקשים והמצב", /יוסי ביצע/.test(textOf(r)) && /אבי/.test(textOf(r)) && ids(r).includes(`מחק הפצה ${jobId}`), textOf(r));
     r = await type(DRIVER, `ערוך הפצה ${jobId}\nשמש ים 200`);
     check("הפצה: עריכה בבוט", /הנוסח עודכן/.test(textOf(r)) && /שמש ים 200/.test(textOf(r)), textOf(r));
+    // סגירה בלי תשלום: בלי שום הודעה לאף אחד
+    const beforeClose = driverOut.length;
+    r = await type(DRIVER, `סגור הפצה ${jobId}`);
+    check("הפצה: סגור הפצה בלי תשלום ובלי הודעה", /נסגרה/.test(textOf(r)) && driverOut.length === beforeClose, textOf(r));
     r = await tap(DRIVER, `מחק הפצה ${jobId}`);
     r = await type(DRIVER, "ההפצות שלי");
     check("הפצה: אחרי מחיקה מהרשימה היא לא מופיעה", /אין לך הפצות/.test(textOf(r)), textOf(r));
+
+    // קבוצה מועדפת: אותה נסיעה משתי קבוצות. התראה אחת, ו"ת" יוצא בקבוצה המועדפת
+    r = await type(DRIVER, "קבוצה מועדפת 2");
+    check("קבוצה מועדפת: נשמרת בבוט", /"נסיעות ים" מועדפת/.test(textOf(r)), textOf(r));
+    r = await type(DRIVER, "קבוצות מועדפות");
+    check("קבוצות מועדפות: רשימה", /1\. נסיעות ים/.test(textOf(r)), textOf(r));
+    um.stopUserSearch(DRIVER);
+    await type(DRIVER, "פנוי שמש");
+    const PREF_RIDE = "שמש בב 260\nרמה ד לחזון איש";
+    const rideFrom = (group, id) => bot.__handle(dsock, { messages: [{
+      key: { remoteJid: group, id, fromMe: false, participant: "972544440001@s.whatsapp.net" },
+      pushName: "סדרן", messageTimestamp: Math.floor(Date.now() / 1000), message: { conversation: PREF_RIDE },
+    }] }, { isMainBot: false, driverPhone: DRIVER });
+    mark = out.length;
+    await rideFrom(G1, "PREF1");
+    await sleep(100);
+    await rideFrom(G2, "PREF2");
+    await sleep(200);
+    const prefOut = out.slice(mark).filter((m) => m.jid.startsWith(DRIVER));
+    check("קבוצה מועדפת: התראה אחת בלבד", prefOut.filter((m) => /^שמש בב 260/.test(m.text)).length === 1, textOf(prefOut));
+    check("קבוצה מועדפת: הנהג יודע ש-ת יישלח במועדפת", prefOut.some((m) => /קבוצה מועדפת/.test(m.text) && /נסיעות ים/.test(m.text)), textOf(prefOut));
+    const prefAlert = [...bot.__alerts.entries()].find(([, v]) => v.rawText === PREF_RIDE);
+    check("קבוצה מועדפת: ההתראה עברה לקבוצה המועדפת", prefAlert?.[1].groupJid === G2 && prefAlert[1].originalMsgKey?.id === "PREF2", JSON.stringify(prefAlert?.[1]?.groupJid));
+    const beforePref = driverOut.length;
+    await tap(DRIVER, claimId(prefAlert[0]));
+    const prefSent = driverOut.slice(beforePref).filter((m) => m.jid.endsWith("@g.us"));
+    check("קבוצה מועדפת: ת יוצא בקבוצה המועדפת", prefSent.length === 1 && prefSent[0].jid === G2 && prefSent[0].quoted?.key?.id === "PREF2", JSON.stringify(prefSent.map((m) => m.jid)));
+    r = await type(DRIVER, "הסר קבוצה מועדפת 2");
+    check("קבוצה מועדפת: הסרה", /כבר לא מועדפת/.test(textOf(r)), textOf(r));
 
     // נוסח משלך להודעת החיוב, ושם משלך לרשימה
     r = await type(DRIVER, "נוסח הודעה");
@@ -742,8 +796,8 @@ try {
     await rideIn("פנימי שמש 50\nמרמה ג לרמה ד");
     await sleep(100);
     r = out.slice(mark).filter((m) => m.jid.startsWith(DRIVER));
-    const alert = r.find((m) => /נסיעה חדשה/.test(m.text));
-    check("התראה: מראה חדש עם כותרת, קווים, סדרן, איך מבקשים ומספר", alert && alert.text.startsWith("🚖 | *נסיעה חדשה*") && /━━━/.test(alert.text) && /📞 \| /.test(alert.text) && /👇 \| /.test(alert.text) && /🆔 \| נסיעה מספר \d+/.test(alert.text), textOf(r));
+    const alert = r.find((m) => /^פנימי שמש 50/.test(m.text));
+    check("התראה: הנסיעה, קו, סדרן וקבוצה. בלי כותרת, בלי לבקשה ובלי מספר", alert && /^פנימי שמש 50\nמרמה ג לרמה ד\n━+\n📞 \| .+\n👥 \| /.test(alert.text) && !/נסיעה חדשה|👇|🆔|נסיעה מספר/.test(alert.text), textOf(r));
 
     // נוסח משלך להתראות: נשמר, ומהנסיעה הבאה כך היא נראית
     r = await type(DRIVER, "נוסח התראה");
@@ -757,9 +811,9 @@ try {
     await sleep(100);
     check("נוסח התראה: ההתראה הבאה בנוסח של הנהג", out.slice(mark).some((m) => m.jid.startsWith(DRIVER) && /^🔔 פנימי שמש 55/.test(m.text) && /☎️ משה/.test(m.text)), textOf(out.slice(mark)));
     r = await type(DRIVER, "נוסח התראה רגיל");
-    check("נוסח התראה רגיל: חזרה למראה הרגיל", /חזרת למראה הרגיל/.test(textOf(r)) && /🚖 \| \*נסיעה חדשה\*/.test(textOf(r)), textOf(r));
+    check("נוסח התראה רגיל: חזרה למראה הרגיל", /חזרת למראה הרגיל/.test(textOf(r)) && /ריש לקיש 12\n━+\n📞 \| /.test(textOf(r)) && !/נסיעה חדשה/.test(textOf(r)), textOf(r));
     r = await type(DRIVER, "נוסח פרסום");
-    check("נוסח פרסום: מציג איך נראית נסיעה שמפיצים", /👇 \| לבקשה: השיבו/.test(textOf(r)), textOf(r));
+    check("נוסח פרסום: מציג איך נראית נסיעה שמפיצים", /נוסח פרסום/.test(textOf(r)) && /\{נסיעה\}/.test(textOf(r)) && !/השיבו/.test(textOf(r)), textOf(r));
 
     r = await type(DRIVER, "מנוי");
     check("מנוי: כשהחיוב כבוי אין תשלום",/אין מנוי בתשלום/.test(textOf(r)), textOf(r));
@@ -791,7 +845,7 @@ try {
     mark = out.length;
     await rideIn("פנימי שמש 60\nמהקריה לנחל לכיש");
     await sleep(100);
-    check("הסתיים: לא נשלחת התראה", !out.slice(mark).some((m) => /נסיעה חדשה/.test(m.text)), textOf(out.slice(mark)));
+    check("הסתיים: לא נשלחת התראה", !out.slice(mark).some((m) => /^פנימי שמש 60/.test(m.text)), textOf(out.slice(mark)));
     r = await type(DRIVER, "פנוי ים");
     check("הסתיים: במקום פקודה מגיע איך לחדש", /המנוי שלך הסתיים/.test(textOf(r)) && ids(r).includes("שילמתי"), textOf(r));
 
@@ -803,7 +857,7 @@ try {
     mark = out.length;
     await rideIn("פנימי שמש 70\nמרמה א לרמה ב");
     await sleep(100);
-    check("אחרי אישור: ההתראות חוזרות", out.slice(mark).some((m) => /נסיעה חדשה/.test(m.text)));
+    check("אחרי אישור: ההתראות חוזרות", out.slice(mark).some((m) => /^פנימי שמש 70/.test(m.text)));
 
     r = await type(ADMIN, "שולם 0500000002 30 פייבוקס");
     check("מנהל: שולם עם סכום ואמצעי", /נרשם תשלום 30 ₪/.test(textOf(r)) && billing.get(DRIVER).lastPayment.method === "paybox", textOf(r));

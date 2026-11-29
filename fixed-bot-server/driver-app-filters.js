@@ -4,6 +4,8 @@ import { extractPrice, normalizeText } from "./matcher.js";
 
 export const DEFAULT_FILTERS = Object.freeze({
   blockedGroups: [],
+  // קבוצות מועדפות: כשאותה נסיעה מגיעה מכמה קבוצות, היא שלך מהמועדפת (ת נשלח שם)
+  preferredGroups: [],
   minPrice: 0,
   requirePrice: false,
   deliveries: "all", // all | none | only
@@ -49,6 +51,7 @@ export function parseFilters(body, current) {
   };
 
   if (has("blockedGroups")) list("blockedGroups", 1500, 80, (v) => v.endsWith("@g.us") || /^tg:\d+$/.test(v));
+  if (has("preferredGroups")) list("preferredGroups", 300, 80, (v) => v.endsWith("@g.us") || /^tg:\d+$/.test(v));
   if (has("hideVehicles")) list("hideVehicles", 4, 20, (v) => Object.hasOwn(VEHICLES, v));
   if (has("blockedWords")) {
     list("blockedWords", 20, 40, (v) => Boolean(normalizeText(v)));

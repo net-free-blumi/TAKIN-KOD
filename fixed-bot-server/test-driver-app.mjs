@@ -404,8 +404,8 @@ test("נוסח משלך באפליקציה: התראה ופרסום, תצוגה 
     const token = await login(env);
     let s = await call(env.app, "GET", "/api/app/style", null, token);
     assert.equal(s.body.style.alert, "");
-    assert.match(s.body.style.preview.alert, /^🚖 \| \*נסיעה חדשה\*/);
-    assert.match(s.body.style.preview.post, /📞 \| נהג בדיקה · 050-1234567/);
+    assert.match(s.body.style.preview.alert, /^שמש ים 180\nריש לקיש 12\n━+\n📞 \| משה · 052-1234567\n👥 \| נהגי בית שמש$/);
+    assert.equal(s.body.style.preview.post, "שמש ים 180\nריש לקיש 12\n━━━━━━━━━━━━━━");
     s = await call(env.app, "POST", "/api/app/style", { alert: "🔔 {נסיעה}" }, token);
     assert.equal(s.body.style.preview.alert, "🔔 שמש ים 180\nריש לקיש 12");
     assert.equal(env.app.getStyle("972501234567").alert, "🔔 {נסיעה}");
@@ -449,6 +449,17 @@ test("רשימות באפליקציה: סדר, הוספה, העברה, החזר�
     state = await call(env.app, "GET", "/api/app/publish", null, token);
     assert.deepEqual(state.body.blockedGroups, [g(1).id]);
     assert.ok(state.body.lists[0].groups.some((x) => x.id === g(1).id));
+    // קבוצה מועדפת: נשמרת בהגדרות הנסיעות, ואפשר לבטל
+    r = await call(env.app, "POST", "/api/app/groups/preferred", { id: g(2).id, on: true }, token);
+    assert.equal(r.body.preferred, true);
+    assert.deepEqual(env.app.preferredGroupsOf("972501234567"), [g(2).id]);
+    const me = await call(env.app, "GET", "/api/app/me", null, token);
+    assert.deepEqual(me.body.filters.preferredGroups, [g(2).id]);
+    r = await call(env.app, "POST", "/api/app/groups/preferred", { id: "bad", on: true }, token);
+    assert.equal(r.status, 400);
+    r = await call(env.app, "POST", "/api/app/groups/preferred", { id: g(2).id, on: false }, token);
+    assert.equal(r.body.preferred, false);
+    assert.deepEqual(env.app.preferredGroupsOf("972501234567"), []);
     // סדרן מועדף: נסיעה ממנו מסומנת
     r = await call(env.app, "POST", "/api/app/favorites", { phone: "052-1111111", name: "משה" }, token);
     assert.equal(r.body.favorites[0].phone, "972521111111");

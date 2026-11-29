@@ -5,7 +5,7 @@ import { addOrStageUserSearch, confirmPendingSearch, cancelPendingSearch, remove
 import { extractInteractiveResponse, sendRideAlertInteractive, sendCard } from "./interactive.js";
 import * as ui from "./bot-ui.js";
 import { extractDispatcherContact, buildQuotedRideMessage } from "./matcher.js";
-import { formatIsraeliPhone, extractPhoneFromText } from "./matcher.js";
+import { formatIsraeliPhone, extractPhoneFromText, extractRequestPhone } from "./matcher.js";
 import { readFileSync } from "node:fs";
 import { buildRideAlertText, buildPostText, cleanTemplate, ALERT_LINE } from "./ride-alert-text.js";
 
@@ -284,15 +284,16 @@ const sampleRide = {
 
 const cleanAlertText = buildRideAlertText(sampleRide, { rideNo: 1234 });
 const alertLines = cleanAlertText.split("\n");
-assert(alertLines[0] === "🚖 | *נסיעה חדשה*", "שורת כותרת קצרה");
-assert(alertLines[1] === ALERT_LINE && alertLines[3] === ALERT_LINE, "קווי הפרדה סביב הנסיעה");
-assert(alertLines[2] === "פנימי שמש 50 / רמה ד לרמה ג", "הנסיעה עצמה כמו שנכתבה");
-assert(cleanAlertText.includes("📞 | יוסי · 050-1234567"), "שם וטלפון הסדרן");
-assert(cleanAlertText.includes("👇 | לבקשה: השב *ת* בציטוט"), "איך מבקשים");
-assert(cleanAlertText.includes("👥 | נסיעות בית שמש"), "שם הקבוצה");
-assert(alertLines.at(-1) === "🆔 | נסיעה מספר 1234", "מספר הנסיעה בסוף");
-assert(!cleanAlertText.includes("נסיעה מתאימה נמצאה"), "בלי הכותרת הישנה");
-assert(buildRideAlertText(sampleRide, { rideNo: 1, buttons: true }).includes("לחץ *✋ ת*"), "עם כפתורים: ההוראה מזכירה את הכפתור");
+// המראה הרגיל: הנסיעה, קו, סדרן, קבוצה. בלי כותרת, בלי "לבקשה" ובלי מספר נסיעה
+assert(cleanAlertText === "פנימי שמש 50 / רמה ד לרמה ג\n" + ALERT_LINE + "\n📞 | יוסי · 050-1234567\n👥 | נסיעות בית שמש", `המראה הרגיל בדיוק: ${cleanAlertText}`);
+assert(alertLines[0] === "פנימי שמש 50 / רמה ד לרמה ג", "הנסיעה בשורה הראשונה");
+assert(!cleanAlertText.includes("נסיעה חדשה") && !cleanAlertText.includes("🚖"), "בלי שורת כותרת");
+assert(!cleanAlertText.includes("לבקשה") && !cleanAlertText.includes("👇"), "בלי שורת איך מבקשים");
+assert(!cleanAlertText.includes("מספר 1234") && !cleanAlertText.includes("🆔"), "בלי מספר נסיעה");
+const multiAlert = buildRideAlertText({ cleanedText: "ים שמש 150\nעין כרם\nזמןןן", groupName: "‼️דרייבר השלום 💫‼️", senderName: "מיכאל צונה", senderPhone: "0527454315" }, { rideNo: 7 });
+assert(multiAlert === "ים שמש 150\nעין כרם\nזמןןן\n" + ALERT_LINE + "\n📞 | מיכאל צונה · 052-7454315\n👥 | ‼️דרייבר השלום 💫‼️", `הדוגמה של המשתמש: ${multiAlert}`);
+assert(buildRideAlertText(sampleRide, { rideNo: 1, buttons: true }) === cleanAlertText, "עם כפתורים: אותו מראה");
+assert(buildRideAlertText(sampleRide, { rideNo: 9, template: "{נסיעה}\n{בקשה}\n#{מספר}" }).endsWith("השב *ת* בציטוט להודעה הזו\n#9"), "נוסח משלך עדיין יכול להציג בקשה ומספר");
 const noPhoneAlert = buildRideAlertText({ cleanedText: "שמש ים 180", groupName: "קבוצת נסיעות", senderName: "סדרן", senderPhone: "זמין בקבוצה" });
 assert(noPhoneAlert.includes("📞 | סדרן זמין בקבוצה") && noPhoneAlert.includes("👥 | קבוצת וואטסאפ"), "בלי טלפון ובלי שם קבוצה אמיתי");
 assert(!noPhoneAlert.includes("🆔"), "בלי מספר נסיעה כשלא נמסר");
@@ -305,8 +306,9 @@ let noRideField = false;
 try { cleanTemplate("בלי הנסיעה"); } catch (e) { noRideField = /\{נסיעה\}/.test(e.message); }
 assert(noRideField, "נוסח בלי {נסיעה} נדחה");
 const post = buildPostText({ text: "שמש ים 180", name: "דוד", phone: "972501234567", id: "4821" });
-assert(post.startsWith("🚖 | *נסיעה חדשה*\n" + ALERT_LINE + "\nשמש ים 180\n" + ALERT_LINE), "הפצה: אותו מראה");
-assert(post.includes("📞 | דוד · 050-1234567") && post.endsWith("🆔 | נסיעה מספר 4821"), "הפצה: מפיץ ומספר");
+assert(post === "שמש ים 180\n" + ALERT_LINE, `הפצה לקבוצות: רק הנסיעה וקו, בלי מספר ובלי טקסט נוסף: ${post}`);
+const post3 = buildPostText({ text: "שמש פנימי 30\nרמה ד לרמה ב\nשדרות האמוראים 35", id: "4821" });
+assert(post3 === "שמש פנימי 30\nרמה ד לרמה ב\nשדרות האמוראים 35\n" + ALERT_LINE && !post3.includes("4821"), "הפצה: הדוגמה של המשתמש, בלי מספר נסיעה");
 assert(buildPostText({ text: "שמש ים 180" }, "{נסיעה}\nדברו איתי") === "שמש ים 180\nדברו איתי", "הפצה: נוסח משלך");
 
 console.log(`\n--- בדיקה 7: 9 המקרים החדשים שדווחו היום (גרסה 2.9) ---`);
@@ -803,10 +805,12 @@ assert(vSafed.ok, `צפת מירון מתקבל לנהג בצפת: "${vSafed.rea
 
 console.log("\n--- בדיקה 11: אימות נסיעות ערוץ טלגרם ופורמט דרייבוט (צילום מסך משתמש) ---");
 
-// בדיקה 1: נסיעת "ים שמש 170" מערוץ "כל הנסיעות" של דרייבוט מתקבלת עבור נהג שמחפש בית שמש
-const tgChannelRide = "כל הנסיעות\nים שמש 170\nשערי רווחה\nתחנה בתוספת\nפאגז גדול\nסטיישן\n* 🎩 ללא פון - 8080 🎩\n◄ לוי סדרן\ndrivebot.co.il";
+// בדיקה 1: מערוץ "כל הנסיעות" של דרייבוט: "שמש ים 170" מתקבלת בחיפוש בית שמש, "ים שמש 170" (נכנסת) לא
+const tgChannelRide = "כל הנסיעות\nשמש ים 170\nשערי רווחה\nתחנה בתוספת\nפאגז גדול\nסטיישן\n* 🎩 ללא פון - 8080 🎩\n◄ לוי סדרן\ndrivebot.co.il";
 const tgVerdict = rideMatches(tgChannelRide, { mode: "city_all", origin: "בית שמש" }, "כל הנסיעות");
-assert(tgVerdict.ok, `נסיעת ים שמש 170 מתקבלת בהצלחה בחיפוש בית שמש: "${tgVerdict.reason}"`);
+assert(tgVerdict.ok, `נסיעת שמש ים 170 מתקבלת בהצלחה בחיפוש בית שמש: "${tgVerdict.reason}"`);
+const tgInbound = rideMatches(tgChannelRide.replace("שמש ים 170", "ים שמש 170"), { mode: "city_all", origin: "בית שמש" }, "כל הנסיעות");
+assert(!tgInbound.ok, `נסיעת ים שמש 170 (מירושלים לבית שמש) לא מגיעה בחיפוש בית שמש: "${tgInbound.reason}"`);
 
 // בדיקה 3: נסיעת "עינב נתניה 150" מצילום המסך של ערוץ "כל הנסיעות"
 const einavRide = "אפשר זמנים ארוכים\nעינב נתניה 150 ש\nזמנים נוסעת אחת\nמוניות אוטוטו - ללא פון\ndrivebot.co.il";
@@ -849,6 +853,36 @@ assert(pIntl === "0539485860", `חילוץ מספר עם קידומת בינלא
 assert(formatIsraeliPhone("0548556165") === "054-8556165", "עיצוב 0548556165 ל-054-8556165 הצליח");
 assert(formatIsraeliPhone("972528786639") === "052-8786639", "עיצוב 972528786639 ל-052-8786639 הצליח");
 assert(formatIsraeliPhone("053-9485860") === "053-9485860", "עיצוב מספר שכבר מעוצב נשמר תקין");
+
+console.log("\n--- בדיקה 13: \"בית שמש (בתוך ומחוץ לעיר)\" = רק נסיעות שיוצאות מבית שמש ---");
+{
+  const bs = processDriverCommand("בית שמש");
+  assert(bs.mode === "city_all" && bs.origin === "בית שמש", "בית שמש = בתוך ומחוץ לעיר");
+  for (const t of ["ים שמש 100", "ים 80 קבר רחל & גאולה", "ירושלים חוצבים בית שמש", "אבן ספיר שמש 180", "צובה שמש 270",
+    "פ צפת 36 ממשרד הפנים לצהל", "פ צפת 36\nממשרד הפנים לצהל", "ים שמש 150\nעין כרם\nזמן"]) {
+    const v = rideMatches(t, bs);
+    assert(!v.ok, `לא מגיעה לחיפוש בית שמש: "${t.replace(/\n/g, " / ")}" (${v.reason})`);
+  }
+  for (const t of ["שמש ים 180", "שמש פנימי 30", "רמה ד לרמה ב 30", "שמש בב 250", "בית שמש לירושלים 150", "שמש ים 150\nעין כרם"]) {
+    const v = rideMatches(t, bs);
+    assert(v.ok, `יוצאת מבית שמש ומגיעה: "${t.replace(/\n/g, " / ")}" (${v.reason})`);
+  }
+  // "ראובן" הוא שם של אדם, לא מקום בבית שמש
+  assert(!findPlaces("ראובן 0521234567").some((p) => p.city === "בית שמש"), "ראובן לא מזוהה כמקום בבית שמש");
+  assert(!rideMatches("ראובן 12 לרמה ד", bs).ok, "ראובן 12 לרמה ד: ראובן לא נחשב מוצא בבית שמש");
+  assert(!rideMatches("פ צפת 36 ממשרד הפנים לצהל", processDriverCommand("שמש פנימי")).ok, "פ צפת לא נחשבת פנימי בית שמש");
+}
+
+console.log("\n--- בדיקה 14: \"לבקש במספר הזה בלבד\" = רק בפרטי למספר, לעולם לא ת בקבוצה ---");
+{
+  const screenshot = "12:00\nשמש קרית יערים 120ש\nרמה ד\n\nלבקש במס הזה בלבד👇🏻\n055-3144612\n🚕✨ תחנת 8080* ✨🚕\n\n🚨 ימים אחרונים לצירופים‼️\n🔥 50 ₪ לחודש בלבד!\n⏳ ההרשמה עומדת להיסגר!\n📲 להצטרפות: 052-235-5024";
+  assert(extractRequestPhone(screenshot) === "972553144612", `הנסיעה מהצילום: רק ל-055-3144612 (${extractRequestPhone(screenshot)})`);
+  for (const t of ["לבקש במספר הזה בלבד 0553144612", "לבקש רק במספר הזה בלבד: 055-3144612", "לבקש במס' הזה 055-3144612", "לבקש במס הזה בלבד 👇\n055-3144612"]) {
+    assert(extractRequestPhone(t) === "972553144612", `לבקש במספר הזה: "${t.replace(/\n/g, " / ")}"`);
+  }
+  assert(extractRequestPhone("שמש ים 180\nלהצטרפות: 052-235-5024") === null, "מספר הצטרפות בלי לבקש: לא מספר לבקשה");
+  assert(extractRequestPhone("לא לבקש במספר הזה 055-3144612") === null, "לא לבקש: לא מספר לבקשה");
+}
 
 console.log(`\n🎉 סיום: ${passed}/${total} בדיקות עברו בהצלחה מושלמת!`);
 

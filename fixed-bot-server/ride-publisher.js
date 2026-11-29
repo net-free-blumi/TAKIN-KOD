@@ -358,7 +358,7 @@ export function createRidePublisher({
   // מצב הפצה: queued (מחכה שהפצה אחרת תסיים) | sending | stopped | paused | done
   // מצב מבקש: "" | given (קיבל ממך) | done (ביצע) | cancelled (לא לקח)
 
-  const isLive = (job) => !job.deleted && now() - job.createdAt < limits.jobTtlMs;
+  const isLive = (job) => !job.deleted && !job.closedAt && now() - job.createdAt < limits.jobTtlMs;
 
   const publicJob = (job) => ({
     id: job.id,
@@ -382,6 +382,9 @@ export function createRidePublisher({
     givenTo: job.givenTo || 0,
     price: job.price || 0,
     fee: feeOf(job.phone, job),
+    manualFee: hasManualFee(job) ? job.manualFee : null,
+    closed: Boolean(job.closedAt),
+    closedAt: job.closedAt || 0,
     doneBy: job.requesters.findIndex((r) => r.status === "done") + 1,
   });
 
@@ -575,6 +578,30 @@ export function createRidePublisher({
     return { job: publicJob(job), pending: job.groups.filter((g) => g.status === "pending").length };
   }
 
+  // סגירה בלי תשלום ובלי הודעת תודה: הנסיעה גמורה. עוצר שליחה, ומבקשים חדשים כבר לא נקלטים.
+  // לא שולח שום הודעה לאף אחד
+  function close(phone, id) {
+    const job = findJob(phone, id);
+    if (job.state === "sending" || job.state === "queued") {
+      const wasQueued = job.state === "queued";
+      job.state = "stopped";
+      job.stopReason = "closed";
+      wake(job);
+      if (wasQueued) emit(phone, { type: "finished", job: publicJob(job) });
+    }
+    if (!job.closedAt) {
+      job.closedAt = now();
+      const given = job.requesters.find((r) => r.status === "given");
+      if (given && !job.requesters.some((r) => r.status === "done")) {
+        given.status = "done";
+        given.doneAt = now();
+        bump(phone, "done");
+      }
+    }
+    changed(phone);
+    return publicJob(job);
+  }
+
   // מחיקה מהרשימה שלך (באפליקציה ובבוט). לא נוגע בהודעות שבקבוצות
   function archive(phone, id) {
     const job = findJob(phone, id);
@@ -735,7 +762,7 @@ export function createRidePublisher({
     if (job.requesters.some((x) => x.status === "done")) throw new PublishError(409, "הנסיעה כבר סומנה כבוצעה");
     const sock = getSock(phone);
     if (!sock) throw new PublishError(409, "הוואטסאפ שלך לא מחובר כרגע");
-    let text = `✅ *הנסיעה שלך:*\n\n${job.text}`;
+    let text = `✅ *הנסיעה שלך:*\n\n${job.text}\n\n🆔 נסיעה מספר ${job.id}`;
     if (job.customerPhone) text += `\n\n📞 טלפון הלקוח: ${job.customerPhone}`;
     text += `\n\nבהצלחה! 🚕`;
     await sock.sendMessage(targetOf(r), { text });
@@ -844,8 +871,10 @@ export function createRidePublisher({
     return publicJob(job);
   }
 
-  // כמה עמלה על הנסיעה הזו. null = באחוזים ואין מחיר
+  // כמה עמלה על הנסיעה הזו. null = באחוזים ואין מחיר. סכום שהנהג הקליד לנסיעה גובר על ההגדרה
+  const hasManualFee = (job) => job.manualFee !== undefined && job.manualFee !== null;
   function feeOf(phone, job) {
+    if (hasManualFee(job)) return job.manualFee;
     const s = getSettings(phone);
     if (s.feeMode === "percent") {
       if (!s.percent) return 0;
@@ -857,16 +886,19 @@ export function createRidePublisher({
 
   // נוסח משלך: כל ההודעה כמו שכתבת, והשדות בסוגריים מסולסלים מתמלאים לבד.
   // שורה עם שדה ריק (למשל {ביט} כשלא מילאת ביט) לא נשלחת
-  const FIELDS = ["שם", "נסיעה", "מחיר", "עמלה", "אחוז", "ביט", "פייבוקס", "העברה", "אחר"];
+  const FIELDS = ["שם", "נסיעה", "מספר", "מחיר", "עמלה", "אחוז", "ביט", "פייבוקס", "העברה", "אחר"];
+  // כל הנסיעה, כל שורה כמו שנכתבה (בלי שורות ריקות)
+  const rideText = (job) => String(job.text || "").split("\n").map((l) => l.trim()).filter(Boolean).join("\n");
   function fieldValues(phone, job, r) {
     const s = getSettings(phone);
     const fee = feeOf(phone, job);
     return {
       "שם": r?.name && r.name !== "נהג" ? r.name : "",
-      "נסיעה": String(job.text || "").split("\n").map((l) => l.trim()).filter(Boolean)[0] || "",
+      "נסיעה": rideText(job),
+      "מספר": job.id ? String(job.id) : "",
       "מחיר": job.price ? money(job.price) : "",
       "עמלה": fee ? money(fee) : "",
-      "אחוז": s.feeMode === "percent" && s.percent ? `${s.percent}%` : "",
+      "אחוז": s.feeMode === "percent" && s.percent && !hasManualFee(job) ? `${s.percent}%` : "",
       "ביט": s.pay.bit,
       "פייבוקס": s.pay.paybox,
       "העברה": s.pay.bank,
@@ -887,7 +919,7 @@ export function createRidePublisher({
   // ההודעה המוכנה כנוסח עם שדות, נקודת התחלה לעריכה
   function defaultTemplate(phone) {
     const s = getSettings(phone);
-    const lines = ["🙏 *תודה {שם} על הנסיעה!*", "🚕 {נסיעה}", ""];
+    const lines = ["🙏 *תודה {שם} על הנסיעה!*", "🚕 {נסיעה}", "🆔 נסיעה מספר {מספר}", ""];
     if (s.feeMode === "percent") lines.push("💵 מחיר הנסיעה: {מחיר}", "💰 *עמלה {אחוז}: {עמלה}*");
     else lines.push("💰 *עמלה: {עמלה}*");
     lines.push("", "💳 *לתשלום:*", "• ביט: {ביט}", "• פייבוקס: {פייבוקס}", "• העברה בנקאית: {העברה}", "• {אחר}", "", "אשמח שתעביר כשנוח לך 🙂");
@@ -896,16 +928,27 @@ export function createRidePublisher({
     return lines.join("\n");
   }
 
+  // נוסח משלך בלי {מספר}: מספר הנסיעה נכנס מתחת לשורה של הנסיעה (או בסוף)
+  function withRideNo(template) {
+    if (template.includes("{מספר}")) return template;
+    const lines = template.split("\n");
+    const at = lines.findIndex((l) => l.includes("{נסיעה}"));
+    if (at < 0) return `${template}\n🆔 נסיעה מספר {מספר}`;
+    lines.splice(at + 1, 0, "🆔 נסיעה מספר {מספר}");
+    return lines.join("\n");
+  }
+
   function thanksText(phone, job, r) {
     const s = getSettings(phone);
-    if (s.template) return fillTemplate(s.template, fieldValues(phone, job, r));
-    const route = String(job.text || "").split("\n").map((l) => l.trim()).filter(Boolean)[0] || "";
+    if (s.template) return fillTemplate(withRideNo(s.template), fieldValues(phone, job, r));
+    const route = rideText(job);
     const name = r?.name && r.name !== "נהג" ? ` ${r.name}` : "";
     let text = `🙏 *תודה${name} על הנסיעה!*`;
     if (route) text += `\n🚕 ${route}`;
+    if (job.id) text += `\n🆔 נסיעה מספר ${job.id}`;
     const fee = feeOf(phone, job);
     if (fee) {
-      if (s.feeMode === "percent") {
+      if (s.feeMode === "percent" && !hasManualFee(job)) {
         text += `\n\n💵 מחיר הנסיעה: ${money(job.price)}`;
         text += `\n💰 *עמלה ${s.percent}%: ${money(fee)}*`;
       } else {
@@ -920,10 +963,19 @@ export function createRidePublisher({
     return text;
   }
 
-  async function sendThanks(phone, id, n, { price } = {}) {
+  // סכום עמלה שהנהג מקליד לנסיעה הזו (במקום הקבוע או האחוז). ריק = לפי ההגדרה
+  function cleanFee(value) {
+    const digits = String(value).replace(/[^\d.]/g, "");
+    const n = Number(digits);
+    if (!digits || !(n >= 0 && n <= 1000)) throw new PublishError(400, "העמלה צריכה להיות בין 0 ל-1000 ₪");
+    return Math.round(n * 100) / 100;
+  }
+
+  async function sendThanks(phone, id, n, { price, fee } = {}) {
     const job = findJob(phone, id);
     const r = findRequester(job, n);
     if (price !== undefined && price !== null && price !== "") job.price = cleanPrice(price);
+    if (fee !== undefined && fee !== null && fee !== "") job.manualFee = cleanFee(fee);
     if (feeOf(phone, job) === null) {
       throw new PublishError(400, `כדי לחשב ${getSettings(phone).percent}% צריך את מחיר הנסיעה. כתוב אותו.`);
     }
@@ -1110,13 +1162,13 @@ export function createRidePublisher({
   return {
     getLists, setList, setListTitle, editList,
     moveGroup, addGroups, removeGroup, transferGroup, listsOfGroup, history, undo, speedLimits, maxGroupsFor,
-    start, republish, resume, stop, give, setOutcome, edit, setPrice, archive,
+    start, republish, resume, stop, give, setOutcome, edit, setPrice, archive, close,
     getSettings, setSettings, sendThanks, thanksText: (phone, id, n) => {
       const job = findJob(phone, id);
       return thanksText(phone, job, findRequester(job, n));
     },
     // דוגמה להגדרות: כך תיראה הודעת התודה
-    previewThanks: (phone) => thanksText(phone, { phone, text: "שמש ים 180", price: 180 }, { name: "יוסי" }),
+    previewThanks: (phone) => thanksText(phone, { phone, id: "4821", text: "שמש ים 180\nרמה ד לגבעת שאול", price: 180 }, { name: "יוסי" }),
     defaultTemplate,
     templateFields: FIELDS,
     contactOf,

@@ -305,6 +305,25 @@ export function createDriverApp({
     store.changed(handle.phone);
   }
 
+  // אותה נסיעה הגיעה מקבוצה מועדפת: הנסיעה באפליקציה מציגה את הקבוצה הזו
+  function moveRideGroup(rawPhone, alertId, { group, groupJid }) {
+    try {
+      const phone = normalizeMobile(rawPhone);
+      if (!phone || !alertId) return false;
+      const ride = store.driver(phone).rides.find((r) => r.alertId === alertId);
+      if (!ride) return false;
+      ride.group = group || ride.group;
+      ride.groupJid = groupJid || ride.groupJid;
+      ride.preferred = true;
+      store.changed(phone);
+      for (const waiter of [...waiters.values()]) if (waiter.phone === phone) waiter.finish();
+      return true;
+    } catch (err) {
+      onError(err);
+      return false;
+    }
+  }
+
   // מסונכרן גם כשהנהג תופס מוואטסאפ או מהאתר
   function markRequested(rawPhone, alertId) {
     try {
@@ -551,6 +570,22 @@ export function createDriverApp({
     return data.filters.blockedGroups.includes(id);
   }
 
+  // ---------- קבוצות מועדפות: אותה נסיעה מכמה קבוצות מגיעה מהמועדפת ----------
+  function preferredGroupsOf(rawPhone) {
+    const phone = normalizeMobile(rawPhone);
+    return phone ? readFilters(store.driver(phone).filters).preferredGroups : [];
+  }
+  function setGroupPreferred(rawPhone, id, on) {
+    const phone = normalizeMobile(rawPhone);
+    if (!phone || !/^[\d-]{5,40}@g\.us$/.test(id)) throw new AppError(400, "קבוצה לא תקינה");
+    const data = store.driver(phone);
+    const current = readFilters(data.filters).preferredGroups.filter((g) => g !== id);
+    data.filters = checked(() => parseFilters({ preferredGroups: on ? [...current, id] : current }, data.filters));
+    store.changed(phone);
+    store.flush();
+    return data.filters.preferredGroups.includes(id);
+  }
+
   // ---------- סדרנים מועדפים: הנסיעות שלהם מגיעות מסומנות ⭐ ----------
   const MAX_FAVORITES = 50;
   function favoritesOf(rawPhone) {
@@ -702,8 +737,10 @@ export function createDriverApp({
       job: p.setOutcome(device.phone, String(body.id ?? ""), Number(body.n), String(body.status ?? "")),
     })),
     "POST /publish/thanks": ({ device, body }) => viaPublisher(async (p) => ({
-      job: await p.sendThanks(device.phone, String(body.id ?? ""), Number(body.n), { price: body.price }),
+      job: await p.sendThanks(device.phone, String(body.id ?? ""), Number(body.n), { price: body.price, fee: body.fee }),
     })),
+    // סגירה בלי תשלום ובלי הודעה
+    "POST /publish/close": ({ device, body }) => viaPublisher((p) => ({ job: p.close(device.phone, String(body.id ?? "")) })),
     "POST /publish/price": ({ device, body }) => viaPublisher((p) => ({ job: p.setPrice(device.phone, String(body.id ?? ""), body.price) })),
     "POST /publish/republish": guarded(({ device, body }) => viaPublisher((p) => ({ job: p.republish(device.phone, String(body.id ?? "")) }))),
     "POST /publish/edit": ({ device, body }) => viaPublisher((p) => p.edit(device.phone, String(body.id ?? ""), {
@@ -730,6 +767,7 @@ export function createDriverApp({
     "POST /publish/undo": ({ device, body }) => viaPublisher((p) => p.undo(device.phone, String(body.id ?? ""))),
     // חסימה לקבלת נסיעות מקבוצה (לא עוצר את הפרסום אליה)
     "POST /publish/block": ({ device, body }) => ({ blocked: setGroupBlocked(device.phone, String(body.id ?? ""), body.blocked === true) }),
+    "POST /groups/preferred": ({ device, body }) => ({ preferred: setGroupPreferred(device.phone, String(body.id ?? ""), body.on !== false) }),
     "GET /favorites": ({ device }) => ({ favorites: favoritesOf(device.phone) }),
     "POST /favorites": ({ device, body }) => ({ favorites: setFavorite(device.phone, body.phone, body.on !== false, String(body.name ?? "")) }),
     "POST /filters": ({ device, body }) => {
@@ -854,5 +892,5 @@ export function createDriverApp({
     detectApproval(upsert, phone);
   }
 
-  return { handle, addRide, linkAlert, markRequested, filterRide, ingestChats, groupMessage, publishEvent, publishChanged, shutdown, weekStats, isWeeklyOff, setWeeklyOff, getStyle, setStyle, styleState, favoritesOf, setFavorite, isFavorite, setGroupBlocked, blockedGroupsOf: (p) => { const phone = normalizeMobile(p); return phone ? readFilters(store.driver(phone).filters).blockedGroups : []; } };
+  return { handle, addRide, linkAlert, moveRideGroup, markRequested, filterRide, ingestChats, groupMessage, publishEvent, publishChanged, shutdown, weekStats, isWeeklyOff, setWeeklyOff, getStyle, setStyle, styleState, favoritesOf, setFavorite, isFavorite, setGroupBlocked, preferredGroupsOf, setGroupPreferred, blockedGroupsOf: (p) => { const phone = normalizeMobile(p); return phone ? readFilters(store.driver(phone).filters).blockedGroups : []; } };
 }

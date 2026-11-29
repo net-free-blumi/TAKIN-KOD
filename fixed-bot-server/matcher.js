@@ -19,6 +19,12 @@ const GENERIC_EXCLUDE_WORDS = new Set([
   "צמצם", "צמצום", "פנימי", "פ", "קבוצה", "מרכזי", "הודעה", "בדיקה", "שלום", "היום", "מחר"
 ]);
 
+// רחובות שהם גם שמות של אנשים ("ראובן" הסדרן): רחוב במילה אחת כזו לא נחשב מקום
+const PERSON_NAME_STREETS = new Set([
+  "ראובן", "שמעון", "לוי", "יששכר", "זבולון", "נפתלי", "אשר", "בנימין", "יוסף", "משה", "אהרן", "אהרון",
+  "דוד", "יעקב", "יצחק", "אברהם", "שלמה", "מיכאל", "מאיר", "חיים", "שמואל", "אליהו", "יהושע", "נחמיה",
+]);
+
 export function normalizeText(text) {
   return String(text || "")
     .toLowerCase()
@@ -146,6 +152,7 @@ export function createMatcher(citiesData, streetsData = {}) {
     const minLen = kind === "alias" ? 2 : kind === "neighborhood" || kind === "village" ? 3 : 4;
     if (norm.length < minLen) return;
     if (GENERIC_EXCLUDE_WORDS.has(norm)) return;
+    if (kind === "street" && PERSON_NAME_STREETS.has(norm)) return;
     if (kind === "alias" && /["'׳״\-.]/.test(String(raw))) abbreviations.add(norm);
 
     let byCity = phrases.get(norm);
@@ -512,6 +519,18 @@ export function createMatcher(citiesData, streetsData = {}) {
     return { mode: "city_all", origin: city, destination: null, displayText: `${city} (בתוך ומחוץ לעיר)` };
   }
 
+  // העיר של "פ X" / "פנימי X" / "X פנימי" / "X פ" בתחילת שורה. רק כינוי של עיר (לא רחוב או שכונה)
+  function internalCityOf(text) {
+    for (const line of String(text || "").split("\n")) {
+      const norm = normalizeText(line);
+      const m = norm.match(/^(?:פ|פנימי)\s+([א-ת]+(?:\s[א-ת]+)?)/) || norm.match(/^([א-ת]+(?:\s[א-ת]+)?)\s+(?:פ|פנימי)(?:\s|$)/);
+      if (!m) continue;
+      const alias = findPlaces(m[1]).find((p) => p.kind === "alias" && p.start === 0);
+      if (alias) return alias.city;
+    }
+    return null;
+  }
+
   function rideMatches(text, state, groupName = "") {
     const yes = (reason) => ({ ok: true, reason });
     const no = (reason) => ({ ok: false, reason });
@@ -524,6 +543,12 @@ export function createMatcher(citiesData, streetsData = {}) {
     // רשימת כל הערים שזוהו בהודעה
     const detectedCities = [...new Set(places.map((p) => p.city))];
     const externalCities = detectedCities.filter((c) => c !== home);
+
+    // "פ צפת", "ים פנימי": נסיעה פנימית של עיר אחרת לא מגיעה לחיפוש של העיר שלך, גם כשיש בה רחוב בשם דומה
+    if (state.mode !== "route") {
+      const otherInternal = internalCityOf(matchText);
+      if (otherInternal && otherInternal !== home) return no(`נסיעה פנימית ב${otherInternal}`);
+    }
 
     // ==========================================
     // מצב 1: פנימי בלבד (internal)
@@ -551,8 +576,9 @@ export function createMatcher(citiesData, streetsData = {}) {
       if (roles.cities.includes(home)) {
         // הגנה 1: אם ההודעה פותחת בכינוי מובהק של עיר אחרת (כמו "בב 70" או "שמש 50"),
         // עיר המוצא היא אותה עיר ולא עיר הבית! (חריג: נסיעות קו ים-שמש המבוקשות ביותר)
+        // "בתוך ומחוץ לעיר" = רק נסיעות שיוצאות מהעיר. "ים שמש" (מירושלים לבית שמש) לא נכנסת
         const firstAlias = places.find((p) => p.kind === "alias");
-        if (firstAlias && firstAlias.start <= 1 && firstAlias.city !== home && !(home === "בית שמש" && firstAlias.city === "ירושלים")) {
+        if (firstAlias && firstAlias.start <= 1 && firstAlias.city !== home) {
           return no(`ההודעה פותחת בכינוי של עיר אחרת (${firstAlias.city})`);
         }
 
@@ -565,10 +591,6 @@ export function createMatcher(citiesData, streetsData = {}) {
         if (roles.from === home) {
           return yes(`${home} (מחוץ לעיר): יוצאת ל${roles.to || "יעד חיצוני"}`);
         } else if (roles.to === home) {
-          // חריג מבוקש: נסיעה בין ירושלים לבית שמש ("ים שמש" / חזור מהבירה לעיר)
-          if ((home === "בית שמש" && roles.from === "ירושלים") || (home === "ירושלים" && roles.from === "בית שמש")) {
-            return yes(`${home} (חזור מ-${roles.from}): יוצאת מ-${roles.from}`);
-          }
           return no(`${home} מופיעה כיעד ולא כמוצא (נסיעה נכנסת)`);
         }
       }
@@ -847,7 +869,7 @@ export function isStopCommand(rawText) {
 const REQUEST_PHONE_RE = new RegExp(
   "(?<!\\p{L})(?<!(?:לא|אין|אל)\\s+)" +
   "(?:לבקש|לבקשה|לבקשות|לבקשת\\s+הנסיעה|בקשות|תבקשו|תבקש|בקשו|מבקשים|לפנות|לפניות|פנו|תפנו|לתפיסה|ת(?=\\s+(?:לפה|לכאן|למספר)))(?!\\p{L})" +
-  "(?:[^\\p{L}\\d+]{1,20}(?:פה|לפה|כאן|לכאן|בה|רק|בלבד|במספר|למספר|מספר|בפרטי|לפרטי|באישי|בנייד|לנייד|בטלפון|לטלפון|בווצאפ|לווצאפ|בוואטסאפ|לוואטסאפ|אל|ב|ל)(?!\\p{L})){0,4}" +
+  "(?:[^\\p{L}\\d+]{1,20}(?:פה|לפה|כאן|לכאן|בה|רק|בלבד|במספר|למספר|מספר|בפרטי|לפרטי|באישי|בנייד|לנייד|בטלפון|לטלפון|בווצאפ|לווצאפ|בוואטסאפ|לוואטסאפ|מס|במס|למס|הזה|הזו|הזאת|זה|אל|ב|ל)(?!\\p{L})){0,5}" +
   "[^\\p{L}\\d+]{0,30}" +
   "(?:(?:https?:\\/\\/)?(?:wa\\.me\\/|api\\.whatsapp\\.com\\/send\\?phone=))?" +
   "((?:\\+?\\s?972[\\s.()-]{0,3}0?|\\+?0)5\\d(?:[\\s.-]{0,2}\\d){7})(?!\\d)",

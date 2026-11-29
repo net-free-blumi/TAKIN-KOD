@@ -158,12 +158,14 @@ export function createDeduper(findPlaces, { windowMs = 15 * 60 * 1000 } = {}) {
   }
 
   return {
-    check(text, driverScope = "", now = Date.now()) {
-      for (const [k, t] of seen) if (now - t > windowMs) seen.delete(k);
+    // ref: מה לזכור על הפעם הראשונה (למשל מאיזו קבוצה ואיזו התראה). בכפילות חוזר ה-ref של הראשונה
+    check(text, driverScope = "", now = Date.now(), ref = null) {
+      for (const [k, v] of seen) if (now - v.at > windowMs) seen.delete(k);
       const keys = keysFor(text, driverScope);
       const hit = keys.find((k) => seen.has(k.key));
-      for (const k of keys) seen.set(k.key, now);
-      return hit ? { duplicate: true, reason: hit.label } : { duplicate: false, reason: "" };
+      const firstRef = hit ? seen.get(hit.key).ref : ref;
+      for (const k of keys) seen.set(k.key, { at: now, ref: seen.get(k.key)?.ref ?? firstRef });
+      return hit ? { duplicate: true, reason: hit.label, ref: firstRef } : { duplicate: false, reason: "", ref };
     },
     clear() {
       seen.clear();

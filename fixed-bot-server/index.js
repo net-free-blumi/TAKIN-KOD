@@ -896,6 +896,47 @@ async function deliverRideAlert(driverSock, driverPhone, rideData, originalMsg) 
   }
 }
 
+// קבוצות מועדפות: אותה נסיעה הגיעה שוב, הפעם מקבוצה שהנהג סימן כמועדפת.
+// לא שולחים התראה שנייה. ההתראה שכבר נשלחה "עוברת" לקבוצה הזו: ת (מהכפתור, מההקלדה ומהאפליקציה) יישלח כאן.
+// אם ההתראה הראשונה עוד בשליחה, ההעברה נעשית מיד אחריה
+async function preferGroupForDuplicate(sock, driverPhone, ref, dupMsg) {
+  if (!ref || ref.switched) return false;
+  let preferred = [];
+  try {
+    preferred = driverApp.preferredGroupsOf(driverPhone);
+  } catch (e) {}
+  if (!preferred.includes(dupMsg.jid) || preferred.includes(ref.groupJid)) return false;
+  if (!ref.alertId) {
+    ref.pendingSwitch = dupMsg;
+    return false;
+  }
+  const info = sentAlertsCache.get(ref.alertId);
+  if (!info || info.claimed || info.isTelegram) return false;
+  const { jid, groupName, text, cleanedText, m } = dupMsg;
+  const senderPhone = await getRealSenderPhone(sock, jid, m, text).catch(() => info.senderPhone);
+  const senderName = m.pushName || info.senderName || "סדרן";
+  const senderJid = m.key?.participant || m.key?.remoteJid || null;
+  const moved = { groupName, groupJid: jid, senderName, senderPhone, senderJid, originalMsgKey: m.key || null };
+  Object.assign(info, moved, { rawText: text, originalMessage: m.message || null, preferredGroup: true });
+  info.rideData = { ...(info.rideData || {}), ...moved, rawText: text, cleanedText: cleanedText || info.rideData?.cleanedText };
+  ref.groupJid = jid;
+  ref.switched = true;
+  persistAlertsCacheSoon();
+  driverApp.moveRideGroup(driverPhone, ref.alertId, { group: groupName, groupJid: jid });
+  recordEvent("preferred_group", `נהג ${driverPhone}: הנסיעה עברה לקבוצה המועדפת ${groupName}`);
+  // הודעה קצרה בציטוט של ההתראה, כדי שהנהג ידע לאן ת יישלח
+  try {
+    const mainSock = getMainBotSock();
+    const driverJid = getDestinationJid(driverPhone);
+    if (mainSock && driverJid && !String(ref.alertId).includes("-")) {
+      await mainSock.sendMessage(driverJid, { text: `⭐ אותה נסיעה גם ב*${groupName}* (קבוצה מועדפת). *ת* יישלח שם.` }, {
+        quoted: { key: { remoteJid: driverJid, id: ref.alertId, fromMe: true }, message: { conversation: info.rideData?.cleanedText || "נסיעה" } },
+      });
+    }
+  } catch (e) {}
+  return true;
+}
+
 // וואטסאפ וטלגרם לא מסרו: הנהג עדיין יכול לבקש את הנסיעה מהאפליקציה
 function cacheAppOnlyAlert(appRide, rideData, originalMsg) {
   const id = `app-${appRide.id}`;
@@ -1136,19 +1177,29 @@ export async function handleReaction(sock, reactions, sessionContext = {}) {
     console.log(`📤 [דיווח לקבוצת תיקונים ${BUG_REPORT_GROUP_JID}]: ${sent ? "נשלח בהצלחה ✅" : "כשל בשליחה ❌"}`);
     recordEvent("system", `נשלח דיווח 👎 לקבוצת התיקונים עבור הודעה ${targetMsgId}`);
 
-    // שליחת אישור חוזר לנהג (אימוג'י 🫡)
-    try {
-      const remoteJid = item.reaction?.key?.remoteJid || item.key?.remoteJid;
-      if (remoteJid && sock) {
-        await sock.sendMessage(remoteJid, {
-          react: {
-            text: "🫡",
-            key: item.reaction?.key || item.key,
-          }
-        });
-      }
-    } catch (e) {}
+    await finishDislike(sock, item, alertInfo, targetMsgId, sessionContext);
   }
+}
+
+// אחרי טיפול בדיסלייק: הבוט מסמן 🫡, וה-👎 של הנהג יורד לבד (מהוואטסאפ המקושר שלו). נשאר רק הפרצוף
+async function finishDislike(sock, item, alertInfo, targetMsgId, sessionContext = {}) {
+  const mainSock = getMainBotSock() || (sessionContext.isMainBot ? sock : null);
+  const botJid = mainSock?.user?.id ? `${String(mainSock.user.id).split(":")[0].split("@")[0]}@s.whatsapp.net` : "";
+  const reactionKey = item.reaction?.key || item.key || {};
+  // הצ'אט של הנהג אצל הבוט: כשהתגובה הגיעה לבוט זה הצ'אט שלה, וכשהגיעה מהסשן של הנהג זה המספר שלו
+  const driverChat = sessionContext.isMainBot ? reactionKey.remoteJid : getDestinationJid(alertInfo.driverPhone);
+  try {
+    if (mainSock && driverChat) {
+      await mainSock.sendMessage(driverChat, { react: { text: "🫡", key: { remoteJid: driverChat, id: targetMsgId, fromMe: true } } });
+    }
+  } catch (e) {}
+  try {
+    const session = getDriverSession(alertInfo.driverPhone);
+    const driverSock = session?.status === "connected" ? session.sock : null;
+    if (driverSock && botJid) {
+      await driverSock.sendMessage(botJid, { react: { text: "", key: { remoteJid: botJid, id: targetMsgId, fromMe: false } } });
+    }
+  } catch (e) {}
 }
 
 // שליחת הודעת אישור הצטרפות והדרכת קישור ווב לנהג
@@ -2384,11 +2435,14 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
           continue;
         }
 
-        // בדיקת כפילות מבודדת לפי נהג
-        const dup = deduper.check(cleanedText, driverPhone);
+        // בדיקת כפילות מבודדת לפי נהג. ref זוכר מאיזו קבוצה ואיזו התראה הגיעה הפעם הראשונה
+        const dupRef = { groupJid: jid, alertId: null };
+        const dup = deduper.check(cleanedText, driverPhone, Date.now(), dupRef);
         if (dup.duplicate) {
           if (DEBUG_FILTER) console.log(`[כפילות ${driverPhone}] ${dup.reason} | "${text.replace(/\n/g, " / ").slice(0, 80)}"`);
           recordEvent("filter_dup", `כפילות עבור ${driverPhone}: ${dup.reason}`);
+          // אותה נסיעה בקבוצה מועדפת: ההתראה שכבר נשלחה עוברת לקבוצה הזו (ת יישלח כאן)
+          await preferGroupForDuplicate(sock, driverPhone, dup.ref, { jid, groupName, text, cleanedText, m }).catch((err) => recordError("prefer_group", err, { driverPhone }));
           continue;
         }
 
@@ -2418,6 +2472,11 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
 
         // שליחה לנהג: קודם דרך הבוט הראשי (עם התראה בטלפון), ובגיבוי דרך חשבון הנהג
         const result = await deliverRideAlert(sock, driverPhone, rideData, m);
+        if (result.ok) {
+          dupRef.alertId = result.alertId || null;
+          // בזמן השליחה הגיעה אותה נסיעה מקבוצה מועדפת
+          if (dupRef.pendingSwitch) await preferGroupForDuplicate(sock, driverPhone, dupRef, dupRef.pendingSwitch).catch(() => false);
+        }
 
         if (result.ok) {
           console.log(`[נשלח לנהג ${driverPhone} דרך ${result.via}] (${verdict.reason}): "${cleanedText.replace(/\n/g, " / ").slice(0, 80)}" | קבוצה: ${groupName}`);
@@ -2636,12 +2695,18 @@ async function handlePublishCommand(sock, jid, rawPhone, text, norm) {
       await reply(ui.publishOutcomeCard({ job, n }));
       return true;
     }
-    // "שלח תודה 12345 1", ואפשר גם עם מחיר בסוף: "שלח תודה 12345 1 50"
-    if ((m = norm.match(/^שלח תודה (\d{4,}) (\d+)(?: (\d{2,4}))?$/))) {
+    // "שלח תודה 12345 1", עם מחיר בסוף: "שלח תודה 12345 1 50", ועם עמלה שתקבע עכשיו: "שלח תודה 12345 1 עמלה 15"
+    if ((m = norm.match(/^שלח תודה (\d{4,}) (\d+)(?: (\d{2,4}))?(?: עמלה (\d{1,4}(?: \d{1,2})?))?$/))) {
       const n = Number(m[2]);
       if (m[3]) publisher.setPrice(phone, m[1], m[3]);
-      const job = await publisher.sendThanks(phone, m[1], n);
+      // "12.5" אחרי normalizeText הופך ל-"12 5"
+      const fee = m[4] ? m[4].replace(" ", ".") : undefined;
+      const job = await publisher.sendThanks(phone, m[1], n, { fee });
       await reply(ui.publishThanksSentCard({ job, n, text: publisher.thanksText(phone, m[1], n) }));
+      return true;
+    }
+    if ((m = norm.match(/^סגור הפצה (\d{4,})$/))) {
+      await reply(ui.publishClosedCard({ job: publisher.close(phone, m[1]) }));
       return true;
     }
     if ((m = norm.match(/^מחיר הפצה (\d{4,}) (\d{1,4})$/))) {
@@ -3113,6 +3178,27 @@ async function handleListTools(sock, jid, rawPhone, norm, m) {
       await reply(mm[1] === "חסום"
         ? `🚫 לא תקבל נסיעות מ"${g.name}". אם היא ברשימת הפצה, הפרסום אליה ממשיך.`
         : `✅ "${g.name}" פתוחה שוב לקבלת נסיעות.`);
+      return true;
+    }
+    // קבוצות מועדפות: אותה נסיעה מכמה קבוצות מגיעה מהמועדפת. המספרים מ"הקבוצות שלי"
+    if ((mm = norm.match(/^(הסר )?קבוצה מועדפת (\d{1,3})$/))) {
+      const groups = await listDriverGroups(phone);
+      if (!groups) throw new PublishError(409, "אי אפשר לקרוא את הקבוצות כרגע. ודא שהוואטסאפ מחובר.");
+      const g = groups[Number(mm[2]) - 1];
+      if (!g) throw new PublishError(404, "אין קבוצה במספר הזה. המספרים ב\"הקבוצות שלי\".");
+      driverApp.setGroupPreferred(phone, g.id, !mm[1]);
+      await reply(mm[1]
+        ? `✅ "${g.name}" כבר לא מועדפת.`
+        : `⭐ "${g.name}" מועדפת. כשאותה נסיעה מגיעה מכמה קבוצות, *ת* יישלח בקבוצה הזו.\nכל המועדפות: *קבוצות מועדפות*`);
+      return true;
+    }
+    if (norm === "קבוצות מועדפות") {
+      const ids = driverApp.preferredGroupsOf(phone);
+      const groups = ids.length ? await listDriverGroups(phone) : [];
+      const names = ids.map((id) => groups?.find((g) => g.id === id)?.name || groupMetadataCache.get(id)?.subject || "קבוצה");
+      await reply(ids.length
+        ? `⭐ *הקבוצות המועדפות שלך*\n\n${names.map((n, i) => `${i + 1}. ${n}`).join("\n")}\n\nכשאותה נסיעה מגיעה מכמה קבוצות, *ת* יישלח במועדפת.\nלהוספה: *קבוצה מועדפת 4* · להסרה: *הסר קבוצה מועדפת 4* (המספרים מ"הקבוצות שלי")`
+        : "⭐ אין לך קבוצות מועדפות.\nכשאותה נסיעה מגיעה מכמה קבוצות, היא תגיע מהמועדפת.\nלהוספה: *קבוצה מועדפת 4* (המספר מ\"הקבוצות שלי\"), או באפליקציה: הגדרות > נסיעות וסינון > קבוצות.");
       return true;
     }
     // סדרנים מועדפים. "מועדף" בציטוט של התראה = הסדרן של הנסיעה

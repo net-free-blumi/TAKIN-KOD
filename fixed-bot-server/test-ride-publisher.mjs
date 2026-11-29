@@ -364,11 +364,63 @@ test("תן לו שוב לאחר: הקודם מסומן לא לקח, וביצע /
     assert.match(msg.text, /שמש ים 180/);
     assert.match(msg.text, /עמלה: 6 ₪/);
     assert.match(msg.text, /ביט: 050-1234567/);
-    assert.ok(!/ריש לקיש/.test(msg.text), "רק השורה הראשונה של הנסיעה");
+    assert.match(msg.text, /🚕 שמש ים 180\nריש לקיש 12/, "כל הנסיעה, לא רק השורה הראשונה");
+    assert.match(msg.text, new RegExp(`🆔 נסיעה מספר ${job.id}`), "מספר הנסיעה בהודעת התודה");
     assert.equal(j.requesters[0].thanked, true);
+    // "תן לו": גם שם מספר הנסיעה
+    const given = t.sent.find((s) => /הנסיעה שלך/.test(s.text));
+    assert.match(given.text, new RegExp(`🆔 נסיעה מספר ${job.id}`));
     // בלי עמלה: רק תודה
     t.pub.setSettings(PHONE, { fee: 0 });
     assert.ok(!/עמלה/.test(t.pub.thanksText(PHONE, job.id, 1)));
+  } finally {
+    t.cleanup();
+  }
+});
+
+test("עמלה ידנית: סכום שהנהג מקליד גובר על קבוע ועל אחוז, גם בלי מחיר", async () => {
+  const t = setup();
+  try {
+    t.pub.setList(PHONE, 1, [G(1)]);
+    const job = t.pub.start(PHONE, { text: "שמש פנימי 30\nרמה ד לרמה ב" });
+    await tick();
+    t.pub.onGroupMessage(PHONE, { ...reply("M1"), groupJid: G(1).id, senderPhone: "972533333331" });
+    t.pub.setOutcome(PHONE, job.id, 1, "done");
+    t.pub.setSettings(PHONE, { feeMode: "percent", percent: 10 });
+    t.pub.edit(PHONE, job.id, { price: 0 });
+    await assert.rejects(() => t.pub.sendThanks(PHONE, job.id, 1), /צריך את מחיר הנסיעה/);
+    await assert.rejects(() => t.pub.sendThanks(PHONE, job.id, 1, { fee: "abc" }), /בין 0 ל-1000/);
+    const j = await t.pub.sendThanks(PHONE, job.id, 1, { fee: 3 });
+    const msg = t.sent.at(-1).text;
+    assert.match(msg, /עמלה: 3 ₪/);
+    assert.ok(!/10%/.test(msg), "בלי אחוז כשהסכום ידני");
+    assert.equal(j.manualFee, 3);
+    assert.equal(j.requesters[0].paidFee, 3);
+    // נוסח משלך בלי {מספר}: המספר נכנס מתחת לנסיעה. {נסיעה} = כל הנסיעה
+    t.pub.setSettings(PHONE, { template: "🙏 תודה {שם} על הנסיעה!\n🚕 {נסיעה}\n🍓 : {עמלה}\nנסיעה טובה ובהצלחה! 🍀" });
+    assert.equal(t.pub.thanksText(PHONE, job.id, 1), `🙏 תודה יוסי על הנסיעה!\n🚕 שמש פנימי 30\nרמה ד לרמה ב\n🆔 נסיעה מספר ${job.id}\n🍓 : 3 ₪\nנסיעה טובה ובהצלחה! 🍀`);
+  } finally {
+    t.cleanup();
+  }
+});
+
+test("סגירה בלי תשלום: בלי הודעה לאף אחד, עוצר שליחה, ומבקשים חדשים לא נקלטים", async () => {
+  const t = setup();
+  try {
+    t.pub.setList(PHONE, 1, [G(1), G(2), G(3)]);
+    const job = t.pub.start(PHONE, { text: "שמש ים 180" });
+    await tick();
+    t.pub.onGroupMessage(PHONE, { ...reply("M1"), groupJid: G(1).id, senderPhone: "972533333331" });
+    await t.pub.give(PHONE, job.id, 1);
+    const before = t.sent.length;
+    const j = t.pub.close(PHONE, job.id);
+    await t.wake();
+    assert.equal(j.closed, true);
+    assert.equal(j.doneBy, 1, "מי שקיבל מסומן ביצע");
+    assert.equal(j.requesters[0].thanked, false, "בלי הודעת תודה");
+    assert.equal(t.sent.length, before, "לא נשלחה שום הודעה");
+    assert.equal(t.pub.onGroupMessage(PHONE, { ...reply("M1", { participant: "9@lid", id: "R9" }), groupJid: G(1).id, senderPhone: "972533333339" }), false, "מבקש חדש לא נקלט");
+    assert.equal(t.pub.close(PHONE, job.id).closed, true, "סגירה שנייה לא שוברת");
   } finally {
     t.cleanup();
   }
@@ -624,7 +676,7 @@ test("הודעת חיוב בנוסח משלך: השדות מתמלאים, ושו
     });
     await t.pub.sendThanks(PHONE, job.id, 1);
     assert.equal(t.sent.at(-1).text,
-      "היי יוסי, הנסיעה שמש ים 50 ₪ עלתה 50 ₪.\nתעביר לי 5 ₪ (10%).\nביט: 050-1234567\n{לא קיים}");
+      `היי יוסי, הנסיעה שמש ים 50 ₪\nריש לקיש 12 עלתה 50 ₪.\n🆔 נסיעה מספר ${job.id}\nתעביר לי 5 ₪ (10%).\nביט: 050-1234567\n{לא קיים}`);
     // ריק = חזרה להודעה המוכנה
     t.pub.setSettings(PHONE, { template: "" });
     assert.match(t.pub.thanksText(PHONE, job.id, 1), /תודה יוסי על הנסיעה/);

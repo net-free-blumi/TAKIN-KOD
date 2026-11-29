@@ -45,6 +45,7 @@ export const CMD = {
   publishDone: "ביצע",
   publishCancelled: "לא לקח",
   publishThanks: "שלח תודה",
+  publishClose: "סגור הפצה",
   publishSettings: "הגדרות הפצה",
   listAnswer: "רשימה",
 };
@@ -712,12 +713,13 @@ export function publishOutcomeCard({ job, n }) {
       text:
         `✅ *${r.name} ביצע את הנסיעה.*\n\n` +
         (job.fee === null
-          ? `העמלה שלך באחוזים, ובנסיעה אין מחיר. שלח *מחיר הפצה ${job.id}* ואחריו המחיר, ואז שלח תודה.`
+          ? `העמלה שלך באחוזים, ובנסיעה אין מחיר. שלח *מחיר הפצה ${job.id}* ואחריו המחיר, ואז שלח תודה. או סכום משלך: *שלח תודה ${job.id} ${n} עמלה 15*.`
           : job.fee
-            ? `לשלוח לו הודעת תודה עם עמלה של ${job.fee} ₪?`
+            ? `לשלוח לו הודעת תודה עם עמלה של ${job.fee} ₪? סכום אחר: *שלח תודה ${job.id} ${n} עמלה 15*.`
             : `לשלוח לו הודעת תודה? אפשר לקבוע עמלה ואמצעי תשלום ב*תשלום ועמלה*.`),
       buttons: [
         { id: `${CMD.publishThanks} ${job.id} ${n}`, text: "💰 שלח תודה ועמלה" },
+        { id: `${CMD.publishClose} ${job.id}`, text: "🔒 סגור בלי תשלום" },
         { id: CMD.publishSettings, text: "⚙️ תשלום ועמלה" },
       ],
     };
@@ -744,7 +746,8 @@ const JOB_STATE = {
 function jobStateText(job) {
   const done = job.requesters[job.doneBy - 1];
   const given = job.requesters[job.givenTo - 1];
-  if (done) return `✅ ${done.name} ביצע`;
+  if (done) return `✅ ${done.name} ביצע${job.closed ? " · 🔒 סגורה" : ""}`;
+  if (job.closed) return "🔒 סגורה";
   if (given?.status === "given") return `🤝 אצל ${given.name}`;
   if (job.stopReason === "request" && job.state === "stopped") return "⏸️ נעצרה: מישהו ביקש";
   if (job.stopReason === "disconnected") return "⚠️ מושהית: הוואטסאפ התנתק";
@@ -778,12 +781,15 @@ export function publishJobCard({ job }) {
       rows.push(row(`${CMD.publishGive} ${job.id} ${r.n}`, `🤝 תן ל${r.name}`.slice(0, 24), r.status === "cancelled" ? "לא לקח קודם" : r.group || "בפרטי"));
     }
   }
-  rows.push(row(`${CMD.publishAgain} ${job.id}`, "🔁 הפץ שוב", "הודעה חדשה לכל הרשימה"));
-  rows.push(row(`${CMD.publishDelete} ${job.id}`, "🧹 מחק מהרשימה שלי", "לא נוגע בקבוצות"));
+  // הפעולות הקבועות תמיד נכנסות (עד 10 שורות בתפריט), והמבקשים ממלאים את השאר
+  const fixed = [];
+  if (!job.closed) fixed.push(row(`${CMD.publishClose} ${job.id}`, "🔒 סגור בלי תשלום", "בלי הודעת תודה לאף אחד"));
+  fixed.push(row(`${CMD.publishAgain} ${job.id}`, "🔁 הפץ שוב", "הודעה חדשה לכל הרשימה"));
+  fixed.push(row(`${CMD.publishDelete} ${job.id}`, "🧹 מחק מהרשימה שלי", "לא נוגע בקבוצות"));
   return {
     text,
     buttons: [{ id: CMD.myJobs, text: "🗂️ ההפצות שלי" }],
-    menu: { label: "⚙️ פעולות", sections: [{ title: "מה לעשות?", rows: rows.slice(0, 10) }] },
+    menu: { label: "⚙️ פעולות", sections: [{ title: "מה לעשות?", rows: [...rows.slice(0, 10 - fixed.length), ...fixed] }] },
   };
 }
 
@@ -821,6 +827,11 @@ export function publishEditHintCard({ job }) {
       `העריכה חלה מעכשיו: הודעות שכבר יצאו לקבוצות לא משתנות.`,
     buttons: [{ id: `${CMD.publishJob} ${job.id}`, text: "📋 ההפצה" }],
   };
+}
+
+export function publishClosedCard({ job }) {
+  return { text: `🔒 *הנסיעה ${job.id} נסגרה.*
+בלי תשלום ובלי הודעה לאף אחד. מבקשים חדשים כבר לא ייקלטו.`, buttons: [{ id: CMD.myJobs, text: "🗂️ ההפצות שלי" }, BTN.menu] };
 }
 
 export function publishArchivedCard() {
@@ -910,7 +921,7 @@ export function allGroupsCard({ groups, lists }) {
   let text = `👥 *הקבוצות שלך* (${groups.length})\n${legend ? `${legend}\n` : ""}\n`;
   text += shown.map((g, i) => `${i + 1}. ${g.name}${marks(g.id) ? ` ${marks(g.id)}` : ""}`).join("\n");
   if (groups.length > shown.length) text += `\n... ועוד ${groups.length - shown.length}. את השאר מוסיפים באפליקציה או ברשימה בוואטסאפ.`;
-  text += `\n\n*להוסיף:* הוסף להפצה 3 7 12\n*להסיר:* הסר מהפצה 3\nלרשימה אחרת (עד 10): *הוסף להפצה ב 4*, *הוסף להפצה ד 5*...`;
+  text += `\n\n*להוסיף:* הוסף להפצה 3 7 12\n*להסיר:* הסר מהפצה 3\nלרשימה אחרת (עד 10): *הוסף להפצה ב 4*, *הוסף להפצה ד 5*...\n⭐ *קבוצה מועדפת 4*: כשאותה נסיעה מגיעה מכמה קבוצות, ת יישלח במועדפת.`;
   return { text, buttons: [{ id: CMD.publishLists, text: "📋 רשימות הפצה" }] };
 }
 
