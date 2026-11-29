@@ -1,7 +1,7 @@
 // פרטי נסיעה לאפליקציה, לפי אותו זיהוי מקומות שמחליט אם הנסיעה מתאימה לנהג.
 // parseRideRoute של הרדאר לא מתאים כאן: הוא ממציא מוצא ("שמש ים" = איסוף בירושלים) וקורא שעה כמחיר.
 // כשלא בטוח מה המוצא, לא מציגים מסלול ולא שולחים את הנהג בניווט.
-import { extractPrice, findPlaces, normalizeText, stripStationAndLinks } from "./matcher.js";
+import { extractPrice, findPlaces, internalCityOf, normalizeText, stripStationAndLinks } from "./matcher.js";
 import { BEIT_SHEMESH_ZONES, detectNeighborhood, generateWazeUrl } from "./geo-helper.js";
 import { pickupPoint } from "./driver-app-geo.js";
 import { findExtraPlaces } from "./driver-app-places.js";
@@ -68,8 +68,15 @@ function internalSpots(core, city, places) {
 }
 
 // מה שמקריאים: רק מאיפה לאיפה, בכמה מילים. "פנימי בית שמש", "בית שמש לירושלים"
+// פנימי מפורש: רק המקומות של העיר הזו
+function placesOf(core) {
+  const declared = internalCityOf(core);
+  const all = findPlaces(core);
+  return declared && all.some((p) => p.city === declared) ? all.filter((p) => p.city === declared) : all;
+}
+
 function spokenRoute(core, from, to, detail = false) {
-  const places = findPlaces(core);
+  const places = placesOf(core);
   // "שמש פנימי" בלי שכונה מזוהה: עדיין פנימי, ובפירוט השכונות לפי האותיות
   if (!from && !to) {
     const cities = [...new Set(places.map((p) => p.city))];
@@ -91,7 +98,7 @@ function spokenRoute(core, from, to, detail = false) {
   if (to) return `ל${to.city}`;
 
   // לא ברור מה המוצא: לפי הערים שבהודעה, גם יישובים שהבוט לא מכיר
-  const known = findPlaces(core).map((p) => ({ city: p.city, role: p.role }));
+  const known = placesOf(core).map((p) => ({ city: p.city, role: p.role }));
   const towns = known.length ? known : findExtraPlaces(core);
   const cities = towns.filter((p, i) => i === 0 || p.city !== towns[i - 1].city);
   const distinct = [...new Set(cities.map((p) => p.city))];
@@ -183,7 +190,9 @@ function rideSpots(core, from, to, places) {
     }
   } else {
     const before = (p) => !to || p.start < to.start || p === from;
-    const local = places.filter((p) => p.city === city && before(p));
+    let local = places.filter((p) => p.city === city && before(p));
+    // "ים שמש 150 / רמות": בנסיעה בין ערים השכונה של האיסוף כתובה לרוב בשורה שאחרי שתי הערים
+    if (!internal && !local.some((p) => p.kind !== "alias")) local = places.filter((p) => p.city === city && p !== from);
     result.address = local.find((p) => p.kind === "street")?.phrase || "";
     result.hood = local.find((p) => p.kind === "neighborhood")?.phrase || "";
     if (internal && to && to !== from && to.kind !== "alias") {
@@ -225,7 +234,8 @@ function spokenDetail(core, from, to, places) {
 
 export function describeRoute(fullText) {
   const text = rideCore(fullText) || String(fullText || "");
-  const places = findPlaces(text);
+  // "פנימי שמש 50 / בתוך הוותיקה / העליה": פנימי מפורש. רחוב בשם של עיר אחרת לא הופך אותה לנסיעה בין ערים
+  const places = placesOf(text);
   const starts = places.filter((p) => p.role === "from");
   const ends = places.filter((p) => p.role === "to");
 
@@ -241,6 +251,8 @@ export function describeRoute(fullText) {
     // "שמש ים, גאולה": כמה מקומות באותו יעד הם עדיין שתי ערים
     const runs = places.filter((p, i) => i === 0 || p.city !== places[i - 1].city);
     if (runs.length === 2 && runs[0].role !== "to") [from, to] = runs;
+    // "ים שמש 150 / רמות": שתי ערים בשורה הראשונה, ואחריהן שכונה של עיר המוצא
+    else if (runs.length === 3 && runs[0].role !== "to" && runs[2].city === runs[0].city && runs[0].kind === "alias" && runs[1].kind === "alias") [from, to] = [runs[0], runs[1]];
     else if (runs.length === 1 && ends.length === 1) {
       // כמה מקומות באותה עיר ("ירושלים פנימי רמות לגילה"): האיסוף הוא המקום המפורט שלפני היעד
       to = ends[0];
