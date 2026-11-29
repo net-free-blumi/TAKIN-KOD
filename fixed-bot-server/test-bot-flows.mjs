@@ -190,7 +190,7 @@ try {
   // ---------- חיפושים ----------
   r = await type(DRIVER, "תפריט");
   const menuIds = ids(r);
-  check("בתפריט אין כפתורי נסיעות", !menuIds.some((id) => /פנוי|^פ /.test(id)) && menuIds.length === 8 && menuIds.includes("הפצה"), menuIds.join()); // כולל הפצה, ההפצות שלי ורשימות הפצה
+  check("בתפריט אין כפתורי נסיעות", !menuIds.some((id) => /פנוי|^פ /.test(id)) && menuIds.length === 9 && menuIds.includes("הפצה") && menuIds.includes("אפליקציה"), menuIds.join()); // כולל הפצה, ההפצות שלי ורשימות הפצה
   r = await type(DRIVER, "פנוי שמש");
   check("חיפוש בהקלדה", um.getUserSearch(DRIVER).active && ids(r).includes("תפוס"));
   r = await type(DRIVER, "פנוי ים");
@@ -234,14 +234,14 @@ try {
       for (const telegram of [{ connected: false }, { connected: true }]) {
         for (const botLink of [{ enabled: false }, { enabled: true, linked: false, link: "https://t.me/x", username: "x" }, { enabled: true, linked: true, username: "x" }]) {
           const c = { linkState, search: s, telegram, botLink };
-          for (const fn of ["menuCard", "searchesCard", "howSearchCard", "howClaimCard", "guideCard", "connectionsCard", "connectHelpCard", "telegramCard", "telegramBotCard", "disconnectCard"]) cards.push(ui[fn](c));
+          for (const fn of ["menuCard", "searchesCard", "howSearchCard", "howClaimCard", "guideCard", "connectionsCard", "connectHelpCard", "telegramCard", "telegramBotCard", "disconnectCard", "appCard"]) cards.push(ui[fn](c));
         }
       }
       cards.push(ui.siteSearchCard({ before: search, after: s, linkState }));
     }
     cards.push(ui.alreadyLinkedCard(linkState));
   }
-  cards.push(ui.awaitingApprovalCard({ name: "א" }), ui.approvedCard({ name: "א" }), ui.needPhoneCard(), ui.pairingCodeCard("ABCD1234"), ui.pairingExpiredCard(), ui.pairingWaitCard(5), ui.pairingFailedCard("x"), ui.welcomeCard(), ui.reconnectedCard(), ui.loggedOutCard(), ui.telegramCodeSentCard(), ui.telegramConnectedCard("x"), ui.telegramErrorCard("x"), ui.disconnectedWaCard(), ui.disconnectedTgCard(), ui.searchStartedCard({ search }), ui.searchStoppedCard(), ui.searchExistsCard({ search }), ui.searchUpdatedCard({ title: "x", search }), ui.nothingPendingCard(), ui.nightlyStopCard("x"), ui.notUnderstoodCard({ search }));
+  cards.push(ui.awaitingApprovalCard({ name: "א" }), ui.approvedCard({ name: "א" }), ui.needPhoneCard(), ui.pairingCodeCard("ABCD1234"), ui.pairingExpiredCard(), ui.pairingWaitCard(5), ui.pairingFailedCard("x"), ui.welcomeCard(), ui.reconnectedCard(), ui.loggedOutCard(), ui.telegramCodeSentCard(), ui.telegramConnectedCard("x"), ui.telegramConnectedCard("x", { enabled: true, linked: false, link: "https://t.me/x?start=1", username: "x" }), ui.telegramErrorCard("x"), ui.disconnectedWaCard(), ui.disconnectedTgCard(), ui.searchStartedCard({ search }), ui.searchStoppedCard(), ui.searchExistsCard({ search }), ui.searchUpdatedCard({ title: "x", search }), ui.nothingPendingCard(), ui.nightlyStopCard("x"), ui.notUnderstoodCard({ search }));
 
   const tooBig = [];
   const all = new Set();
@@ -413,6 +413,14 @@ try {
   const alertRows = alertButtons[1].p.sections.flatMap((sec) => sec.rows);
   check("התראה: עדיין 2 כפתורים, ות לפרטי ראשון בתפריט", alertButtons.length === 2 && /לפרטי/.test(alertRows[0].title) && alertRows[0].id === privateId(alertMsg.key.id), JSON.stringify(alertRows[0]));
   check("התראה: תפוס נשאר בתפריט", alertRows.some((x) => x.id === "תפוס"));
+  // הורדת האפליקציה מהתפריט: קישור לדף באתר
+  for (const word of ["אפליקציה", "הורד אפליקציה", "הורדת האפליקציה"]) {
+    r = await type(DRIVER, word);
+    check(`"${word}": כרטיס האפליקציה עם קישור להורדה`, /אפליקציית הנהגים/.test(textOf(r)) && textOf(r).includes(ui.APP_PAGE_URL), textOf(r).slice(0, 80));
+  }
+  const tgLinked = ui.telegramConnectedCard("x", { enabled: true, linked: false, link: "https://t.me/bot?start=abc", username: "bot" });
+  check("אחרי חיבור טלגרם: כפתור וקישור לבוט הטלגרם", tgLinked.buttons.some((b) => b.url === "https://t.me/bot?start=abc") && tgLinked.text.includes("https://t.me/bot?start=abc"));
+  check("במדריך: כפתור הורדה ותפריט הסברים", ui.guideCard().buttons.some((b) => b.url === ui.APP_PAGE_URL) && ui.guideCard().menu.sections.flatMap((x) => x.rows).some((x) => x.id === "אפליקציה"));
   check("התפריט הכללי לא השתנה", !ui.MAIN_MENU.sections.flatMap((sec) => sec.rows).some((x) => /לפרטי/.test(x.title)));
 
   addAlert(alertMsg.key.id);

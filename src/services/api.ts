@@ -662,22 +662,96 @@ export async function testConnectBotApi(connected: boolean = true): Promise<{
   });
 }
 
-// שידור הודעה בוואטסאפ לכל הנהגים
-export async function sendBroadcast(message: string, targetType: 'all' | 'connected'): Promise<{
+// שידור הודעה בוואטסאפ לנהגים: טקסט, קבצים (תמונה / סרטון / קול / מסמך), לכולם או לנהגים שנבחרו
+export type BroadcastTarget = 'all' | 'connected' | 'selected';
+export type BroadcastMediaKind = 'image' | 'video' | 'audio' | 'document';
+export interface BroadcastMedia {
+  id: string;
+  name: string;
+  mime: string;
+  size: number;
+  kind: BroadcastMediaKind;
+}
+export interface BroadcastExtra {
+  phones?: string[];
+  mediaIds?: string[];
+  thumbs?: Record<string, string>;
+}
+export interface BroadcastProgress {
+  total: number;
+  sentCount: number;
+  failedCount: number;
+}
+
+const BROADCAST_CHUNK = 2 * 1024 * 1024; // הפרוקסי של האתר מגביל גודל בקשה
+export const BROADCAST_MAX_FILE = 64 * 1024 * 1024;
+
+export function broadcastKindOf(file: { type: string; name: string }): BroadcastMediaKind {
+  const t = (file.type || '').toLowerCase();
+  const ext = (file.name.match(/\.[^.]+$/)?.[0] || '').toLowerCase();
+  if (/^image\/(jpeg|jpg|png|webp)$/.test(t) || ['.jpg', '.jpeg', '.png', '.webp'].includes(ext)) return 'image';
+  if (/^video\/(mp4|quicktime|3gpp|x-m4v)$/.test(t) || ['.mp4', '.mov', '.3gp', '.m4v'].includes(ext)) return 'video';
+  if (t.startsWith('audio/') || ['.mp3', '.ogg', '.opus', '.m4a', '.aac', '.wav'].includes(ext)) return 'audio';
+  return 'document';
+}
+
+// העלאת קובץ לשרת בחלקים. onProgress מקבל 0..1
+export async function uploadBroadcastFile(file: File, onProgress?: (fraction: number) => void): Promise<BroadcastMedia> {
+  if (file.size > BROADCAST_MAX_FILE) throw new Error(`הקובץ ${file.name} גדול מ-64MB`);
+  if (!file.size) throw new Error(`הקובץ ${file.name} ריק`);
+  const cfg = loadConfig();
+  if (cfg.useDemoMode) {
+    onProgress?.(1);
+    return { id: `demo${Date.now()}`, name: file.name, mime: file.type, size: file.size, kind: broadcastKindOf(file) };
+  }
+  const bytes = new Uint8Array(10);
+  crypto.getRandomValues(bytes);
+  const id = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  const total = Math.ceil(file.size / BROADCAST_CHUNK);
+  let media: BroadcastMedia | null = null;
+  for (let index = 0; index < total; index++) {
+    const chunk = file.slice(index * BROADCAST_CHUNK, Math.min(file.size, (index + 1) * BROADCAST_CHUNK));
+    const q = new URLSearchParams({ id, index: String(index), total: String(total), name: file.name, mime: file.type || '', size: String(file.size) });
+    let res: any = null;
+    // חלק שנכשל מנסים שוב פעמיים לפני שמוותרים
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        res = await request<any>(`/api/broadcast/upload?${q}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: chunk,
+        });
+        break;
+      } catch (err) {
+        if (attempt === 2) throw err;
+        await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
+      }
+    }
+    onProgress?.((index + 1) / total);
+    if (res?.media) media = res.media;
+  }
+  if (!media) throw new Error(`העלאת ${file.name} לא הושלמה`);
+  return media;
+}
+
+export async function sendBroadcast(message: string, targetType: BroadcastTarget, extra: BroadcastExtra = {}): Promise<{
   ok: boolean;
   success?: boolean;
+  total?: number;
   sentCount?: number;
   failedCount?: number;
-  recipients?: string[];
+  recipients?: any[];
   error?: string;
   message?: string;
 }> {
   const cfg = loadConfig();
   if (cfg.useDemoMode) {
+    const count = targetType === 'selected' ? (extra.phones?.length || 0) : targetType === 'all' ? 2 : 1;
     return {
       ok: true,
       success: true,
-      sentCount: targetType === 'all' ? 2 : 1,
+      total: count,
+      sentCount: count,
       failedCount: 0,
       recipients: ['972515157166'],
       message: 'הודעת שידור נשלחה בהצלחה (מצב הדגמה)',
@@ -685,8 +759,40 @@ export async function sendBroadcast(message: string, targetType: 'all' | 'connec
   }
   return await request<any>('/api/broadcast', {
     method: 'POST',
-    body: JSON.stringify({ message, targetType }),
+    body: JSON.stringify({ message, targetType, ...extra }),
   });
+}
+
+// שידור שרץ ברקע בשרת, עם התקדמות עד שהוא מסתיים
+export async function sendBroadcastAndWait(
+  message: string,
+  targetType: BroadcastTarget,
+  extra: BroadcastExtra = {},
+  onProgress?: (p: BroadcastProgress) => void
+): Promise<{ ok: boolean; total?: number; sentCount?: number; failedCount?: number; error?: string }> {
+  const cfg = loadConfig();
+  if (cfg.useDemoMode) return await sendBroadcast(message, targetType, extra);
+  const start = await request<any>('/api/broadcast', {
+    method: 'POST',
+    body: JSON.stringify({ message, targetType, ...extra, background: true }),
+  });
+  if (!start?.jobId) return start;
+  let misses = 0;
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 1500));
+    let job: any;
+    try {
+      job = await request<any>(`/api/broadcast/status/${start.jobId}`);
+      misses = 0;
+    } catch (err) {
+      // רשת שנפלה לרגע: השידור ממשיך בשרת
+      if (++misses > 20) throw err;
+      continue;
+    }
+    onProgress?.({ total: job.total || 0, sentCount: job.sentCount || 0, failedCount: job.failedCount || 0 });
+    if (job.state === 'done') return { ok: true, total: job.total, sentCount: job.sentCount, failedCount: job.failedCount };
+    if (job.state === 'failed') return { ok: false, error: job.error || 'השידור נכשל' };
+  }
 }
 
 // ===== רדאר נסיעות חי: קבלת נסיעות אחרונות בזמן אמת, תפיסה מהירה והדמיה =====

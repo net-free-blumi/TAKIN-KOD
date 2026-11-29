@@ -1,23 +1,43 @@
-import React, { useState, useMemo, useEffect } from 'react';
-import { 
-  X, 
-  Send, 
-  Megaphone, 
-  Users, 
-  Radio, 
-  CheckCheck, 
-  Sparkles, 
-  Bold, 
-  Italic, 
-  Strikethrough, 
-  Code, 
-  Copy, 
-  Check, 
-  AlertCircle, 
+import React, { useState, useMemo, useEffect, useRef } from 'react';
+import {
+  X,
+  Send,
+  Megaphone,
+  Users,
+  Radio,
+  CheckCheck,
+  Sparkles,
+  Bold,
+  Italic,
+  Strikethrough,
+  Code,
+  Copy,
+  Check,
+  AlertCircle,
   RefreshCw,
-  MessageSquare
+  MessageSquare,
+  Paperclip,
+  Image as ImageIcon,
+  Film,
+  FileText,
+  Music,
+  Trash2,
+  Search,
+  UserCheck,
 } from 'lucide-react';
 import { ApprovedUser } from '../types.ts';
+import {
+  BroadcastTarget,
+  BroadcastExtra,
+  BroadcastProgress,
+  BroadcastMedia,
+  BroadcastMediaKind,
+  BROADCAST_MAX_FILE,
+  broadcastKindOf,
+  uploadBroadcastFile,
+} from '../services/api.ts';
+
+type SendResult = { ok: boolean; total?: number; sentCount?: number; failedCount?: number; error?: string };
 
 interface BroadcastModalProps {
   isOpen: boolean;
@@ -26,13 +46,27 @@ interface BroadcastModalProps {
   preset?: 'app' | null;
   approvedUsers: ApprovedUser[];
   activeSessionsCount: number;
-  onSendBroadcast: (message: string, targetType: 'all' | 'connected') => Promise<{
-    ok: boolean;
-    sentCount?: number;
-    failedCount?: number;
-    error?: string;
-  }>;
+  onSendBroadcast: (
+    message: string,
+    targetType: BroadcastTarget,
+    extra: BroadcastExtra,
+    onProgress: (p: BroadcastProgress) => void
+  ) => Promise<SendResult>;
 }
+
+// קובץ מצורף: מועלה לשרת מיד כשבוחרים אותו
+interface Attachment {
+  key: string;
+  file: File;
+  kind: BroadcastMediaKind;
+  previewUrl: string | null;
+  thumb: string | null;
+  progress: number;
+  media: BroadcastMedia | null;
+  error: string | null;
+}
+
+const MAX_ATTACHMENTS = 10;
 
 // הקישור הקבוע לדף ההורדה. תמיד מוריד את הגרסה האחרונה
 const appLinkMessage = () =>
@@ -64,6 +98,65 @@ const PRESET_TEMPLATES = [
   }
 ];
 
+const formatSize = (bytes: number) =>
+  bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)}MB` : `${Math.max(1, Math.round(bytes / 1024))}KB`;
+
+const KIND_LABEL: Record<BroadcastMediaKind, string> = {
+  image: 'תמונה',
+  video: 'סרטון',
+  audio: 'הקלטה',
+  document: 'קובץ',
+};
+
+const KindIcon: React.FC<{ kind: BroadcastMediaKind; className?: string }> = ({ kind, className }) => {
+  if (kind === 'image') return <ImageIcon className={className} />;
+  if (kind === 'video') return <Film className={className} />;
+  if (kind === 'audio') return <Music className={className} />;
+  return <FileText className={className} />;
+};
+
+// תמונה קטנה (JPEG) לתצוגה המקדימה בוואטסאפ. לסרטון: פריים מהשנייה הראשונה
+function makeThumb(url: string, kind: BroadcastMediaKind): Promise<string | null> {
+  const draw = (source: CanvasImageSource, w: number, h: number) => {
+    if (!w || !h) return null;
+    const scale = Math.min(1, 240 / Math.max(w, h));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(w * scale);
+    canvas.height = Math.round(h * scale);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/jpeg', 0.6);
+  };
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(null), 8000);
+    const done = (v: string | null) => { clearTimeout(timer); resolve(v); };
+    try {
+      if (kind === 'image') {
+        const img = new Image();
+        img.onload = () => done(draw(img, img.naturalWidth, img.naturalHeight));
+        img.onerror = () => done(null);
+        img.src = url;
+      } else if (kind === 'video') {
+        const v = document.createElement('video');
+        v.muted = true;
+        v.playsInline = true;
+        v.preload = 'auto';
+        v.onloadeddata = () => { v.currentTime = Math.min(1, (v.duration || 2) / 3); };
+        v.onseeked = () => done(draw(v, v.videoWidth, v.videoHeight));
+        v.onerror = () => done(null);
+        v.src = url;
+      } else {
+        done(null);
+      }
+    } catch {
+      done(null);
+    }
+  });
+}
+
+const isConnected = (u: ApprovedUser) => u.connectionStatus === 'connected';
+
 export const BroadcastModal: React.FC<BroadcastModalProps> = ({
   isOpen,
   onClose,
@@ -73,15 +166,15 @@ export const BroadcastModal: React.FC<BroadcastModalProps> = ({
   preset = null
 }) => {
   const [message, setMessage] = useState('');
-  const [targetType, setTargetType] = useState<'all' | 'connected'>('connected');
+  const [targetType, setTargetType] = useState<BroadcastTarget>('connected');
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [driverQuery, setDriverQuery] = useState('');
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [isSending, setIsSending] = useState(false);
-  const [sendResult, setSendResult] = useState<{
-    ok: boolean;
-    sentCount?: number;
-    failedCount?: number;
-    error?: string;
-  } | null>(null);
+  const [progress, setProgress] = useState<BroadcastProgress | null>(null);
+  const [sendResult, setSendResult] = useState<SendResult | null>(null);
   const [copied, setCopied] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // נפתח מכפתור "קישור לאפליקציה": ההודעה מוכנה ונשלחת לכל הנהגים המאושרים
   useEffect(() => {
@@ -92,50 +185,119 @@ export const BroadcastModal: React.FC<BroadcastModalProps> = ({
     }
   }, [isOpen, preset]);
 
+  // ניקוי כתובות התצוגה של הקבצים
+  const attachmentsRef = useRef<Attachment[]>([]);
+  attachmentsRef.current = attachments;
+  useEffect(() => () => {
+    attachmentsRef.current.forEach((a) => a.previewUrl && URL.revokeObjectURL(a.previewUrl));
+  }, []);
+
+  const drivers = useMemo(
+    () => [...approvedUsers].sort((a, b) => Number(isConnected(b)) - Number(isConnected(a)) || (a.name || '').localeCompare(b.name || '', 'he')),
+    [approvedUsers]
+  );
+  const shownDrivers = useMemo(() => {
+    const q = driverQuery.trim().replace(/[-\s]/g, '');
+    if (!q) return drivers;
+    return drivers.filter((u) => (u.name || '').includes(driverQuery.trim()) || u.phone.includes(q) || u.phone.replace(/^972/, '0').includes(q));
+  }, [drivers, driverQuery]);
+
   // חישוב כמות נמענים צפויה
   const recipientCount = useMemo(() => {
-    if (targetType === 'connected') {
-      return Math.max(activeSessionsCount, 1);
-    }
-    return approvedUsers.length > 0 ? approvedUsers.length : 1;
-  }, [targetType, activeSessionsCount, approvedUsers]);
+    if (targetType === 'selected') return selected.size;
+    if (targetType === 'connected') return activeSessionsCount;
+    return approvedUsers.length;
+  }, [targetType, activeSessionsCount, approvedUsers, selected]);
 
   if (!isOpen) return null;
+
+  const uploading = attachments.some((a) => !a.media && !a.error);
+  const readyMedia = attachments.filter((a) => a.media);
+  const hasContent = Boolean(message.trim()) || readyMedia.length > 0;
+  const canSend = hasContent && !uploading && !isSending && recipientCount > 0 && !attachments.some((a) => a.error);
+
+  const updateAttachment = (key: string, patch: Partial<Attachment>) =>
+    setAttachments((list) => list.map((a) => (a.key === key ? { ...a, ...patch } : a)));
+
+  const addFiles = (files: FileList | null) => {
+    if (!files?.length) return;
+    const room = MAX_ATTACHMENTS - attachments.length;
+    const picked = Array.from(files).slice(0, Math.max(0, room));
+    const fresh: Attachment[] = picked.map((file) => {
+      const kind = broadcastKindOf(file);
+      const previewUrl = kind === 'image' || kind === 'video' ? URL.createObjectURL(file) : null;
+      return {
+        key: `${file.name}-${file.size}-${Math.random().toString(36).slice(2)}`,
+        file,
+        kind,
+        previewUrl,
+        thumb: null,
+        progress: 0,
+        media: null,
+        error: file.size > BROADCAST_MAX_FILE ? 'גדול מ-64MB' : null,
+      };
+    });
+    setAttachments((list) => [...list, ...fresh]);
+    setSendResult(null);
+    for (const a of fresh) {
+      if (a.error) continue;
+      if (a.previewUrl) makeThumb(a.previewUrl, a.kind).then((thumb) => thumb && updateAttachment(a.key, { thumb }));
+      uploadBroadcastFile(a.file, (p) => updateAttachment(a.key, { progress: p }))
+        .then((media) => updateAttachment(a.key, { media, progress: 1 }))
+        .catch((err) => updateAttachment(a.key, { error: err?.message || 'ההעלאה נכשלה' }));
+    }
+  };
+
+  const removeAttachment = (key: string) =>
+    setAttachments((list) => {
+      const a = list.find((x) => x.key === key);
+      if (a?.previewUrl) URL.revokeObjectURL(a.previewUrl);
+      return list.filter((x) => x.key !== key);
+    });
+
+  const toggleDriver = (phone: string) =>
+    setSelected((cur) => {
+      const next = new Set(cur);
+      if (next.has(phone)) next.delete(phone);
+      else next.add(phone);
+      return next;
+    });
+  const selectMany = (list: ApprovedUser[]) => setSelected((cur) => new Set([...cur, ...list.map((u) => u.phone)]));
 
   // הוספת תגי עיצוב של וואטסאפ לטקסט
   const insertFormatting = (prefix: string, suffix: string = prefix) => {
     setMessage(prev => {
       const textarea = document.getElementById('broadcast-textarea') as HTMLTextAreaElement | null;
       if (!textarea) return prev + `${prefix}טקסט${suffix}`;
-      
+
       const start = textarea.selectionStart;
       const end = textarea.selectionEnd;
-      const selected = prev.substring(start, end) || 'טקסט';
+      const selectedText = prev.substring(start, end) || 'טקסט';
       const before = prev.substring(0, start);
       const after = prev.substring(end);
-      
-      const nextText = `${before}${prefix}${selected}${suffix}${after}`;
+
+      const nextText = `${before}${prefix}${selectedText}${suffix}${after}`;
       setTimeout(() => {
         textarea.focus();
-        textarea.setSelectionRange(start + prefix.length, start + prefix.length + selected.length);
+        textarea.setSelectionRange(start + prefix.length, start + prefix.length + selectedText.length);
       }, 50);
       return nextText;
     });
   };
 
   const handleSend = async () => {
-    if (!message.trim() || isSending) return;
+    if (!canSend) return;
     setIsSending(true);
     setSendResult(null);
-
+    setProgress(null);
+    const extra: BroadcastExtra = {
+      phones: targetType === 'selected' ? [...selected] : undefined,
+      mediaIds: readyMedia.map((a) => a.media!.id),
+      thumbs: Object.fromEntries(readyMedia.filter((a) => a.thumb).map((a) => [a.media!.id, a.thumb!.replace(/^data:image\/jpeg;base64,/, '')])),
+    };
     try {
-      const res = await onSendBroadcast(message, targetType);
+      const res = await onSendBroadcast(message, targetType, extra, setProgress);
       setSendResult(res);
-      if (res.ok) {
-        setTimeout(() => {
-          // נקה תוצאה לאחר 4 שניות
-        }, 4000);
-      }
     } catch (err: any) {
       setSendResult({
         ok: false,
@@ -154,7 +316,7 @@ export const BroadcastModal: React.FC<BroadcastModalProps> = ({
 
   // רינדור של עיצוב וואטסאפ (מודגש, נטוי, קו חוצה, מונוספייס)
   const renderWhatsAppFormattedText = (raw: string) => {
-    if (!raw) return <span className="text-slate-500 italic">הקלד הודעה משמאל כדי לראות תצוגה מקדימה...</span>;
+    if (!raw) return <span className="text-slate-500 italic">הקלד הודעה כדי לראות תצוגה מקדימה...</span>;
 
     const lines = raw.split('\n');
     return lines.map((line, lineIdx) => {
@@ -173,7 +335,9 @@ export const BroadcastModal: React.FC<BroadcastModalProps> = ({
         let lastIdx = 0;
         
         // נשתמש בהחלפה פשוטה ומהירה של פורמט וואטסאפ
-        const formatted = textStr
+        // קודם מנטרלים HTML, ורק אז מוסיפים את העיצוב של וואטסאפ
+        const safe = textStr.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        const formatted = safe
           .replace(codeRegex, '<code class="bg-[#18222d] text-emerald-400 px-1 py-0.5 rounded font-mono text-[11px]">$1</code>')
           .replace(boldRegex, '<strong class="font-bold text-white">$1</strong>')
           .replace(italicRegex, '<em class="italic text-slate-200">$1</em>')
@@ -196,17 +360,52 @@ export const BroadcastModal: React.FC<BroadcastModalProps> = ({
     timeZone: 'Asia/Jerusalem'
   }).format(new Date());
 
-  return (
-    <div 
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/80 backdrop-blur-sm animate-fade-in" 
-      dir="rtl"
-      onClick={onClose}
+  // בתצוגה המקדימה: הקובץ הראשון שתומך בכיתוב מקבל את הטקסט, כמו בשליחה עצמה
+  const captionIndex = attachments.findIndex((a) => a.kind !== 'audio');
+  const textSeparate = Boolean(message.trim()) && captionIndex !== 0;
+
+  const targetButton = (type: BroadcastTarget, icon: React.ReactNode, label: string) => (
+    <button
+      type="button"
+      onClick={() => setTargetType(type)}
+      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 border ${
+        targetType === type
+          ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 shadow-sm'
+          : 'bg-[#182333] text-slate-400 border-slate-700/50 hover:text-slate-200'
+      }`}
     >
-      <div 
+      {icon}
+      {label}
+    </button>
+  );
+
+  const bubble = (key: React.Key, content: React.ReactNode) => (
+    <div key={key} className="relative self-start max-w-[92%] bg-[#005c4b] text-white rounded-2xl rounded-tr-none px-2.5 py-2 shadow-md border border-emerald-600/30 text-xs sm:text-sm leading-relaxed">
+      {content}
+      <div className="flex items-center justify-end gap-1 mt-1 text-[10px] text-emerald-200/80 font-mono">
+        <span>{nowTime}</span>
+        <CheckCheck className="w-3.5 h-3.5 text-sky-400" />
+      </div>
+    </div>
+  );
+
+  const textBlock = (
+    <div className="whitespace-pre-wrap leading-relaxed select-text font-sans px-1">
+      {renderWhatsAppFormattedText(message)}
+    </div>
+  );
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/80 backdrop-blur-sm animate-fade-in"
+      dir="rtl"
+      onClick={isSending ? undefined : onClose}
+    >
+      <div
         className="bg-[#0e1622] border border-[#23354d] w-full max-w-4xl rounded-2xl shadow-2xl flex flex-col max-h-[92vh] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        
+
         {/* Header */}
         <div className="p-4 sm:p-5 border-b border-[#1c2a3d] flex items-center justify-between bg-[#121c2b]">
           <div className="flex items-center gap-3">
@@ -215,18 +414,19 @@ export const BroadcastModal: React.FC<BroadcastModalProps> = ({
             </div>
             <div>
               <h2 className="text-base sm:text-lg font-bold text-white flex items-center gap-2">
-                שידור הודעת תפוצה לכל הנהגים
+                הודעת תפוצה לנהגים
                 <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
                   וואטסאפ ישיר
                 </span>
               </h2>
               <p className="text-xs text-slate-400">
-                שלח הודעה מרוכזת מהבוט הראשי לכל הנהגים המחוברים בלחיצת כפתור אחת
+                טקסט, תמונות וסרטונים מהבוט הראשי, לכל הנהגים או רק למי שתבחר
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
+            disabled={isSending}
             className="w-8 h-8 rounded-lg bg-[#182333] hover:bg-[#202f45] border border-slate-700/50 flex items-center justify-center text-slate-400 hover:text-white transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
@@ -235,39 +435,64 @@ export const BroadcastModal: React.FC<BroadcastModalProps> = ({
 
         {/* Content Body */}
         <div className="p-4 sm:p-6 overflow-y-auto space-y-5 flex-1 custom-scrollbar">
-          
+
           {/* Target Audience Selector */}
-          <div className="bg-[#131d2b] border border-[#213247] rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
-            <span className="text-xs font-semibold text-slate-300 flex items-center gap-2">
-              <Users className="w-4 h-4 text-emerald-400" />
-              קהל יעד לשידור:
-            </span>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setTargetType('connected')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 border ${
-                  targetType === 'connected'
-                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 shadow-sm'
-                    : 'bg-[#182333] text-slate-400 border-slate-700/50 hover:text-slate-200'
-                }`}
-              >
-                <Radio className="w-3.5 h-3.5 text-emerald-400 animate-pulse" />
-                נהגים מחוברים כעת ({activeSessionsCount})
-              </button>
-              <button
-                type="button"
-                onClick={() => setTargetType('all')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 border ${
-                  targetType === 'all'
-                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 shadow-sm'
-                    : 'bg-[#182333] text-slate-400 border-slate-700/50 hover:text-slate-200'
-                }`}
-              >
-                <Users className="w-3.5 h-3.5 text-blue-400" />
-                כל הנהגים המאושרים ({approvedUsers.length})
-              </button>
+          <div className="bg-[#131d2b] border border-[#213247] rounded-xl p-3.5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <span className="text-xs font-semibold text-slate-300 flex items-center gap-2">
+                <Users className="w-4 h-4 text-emerald-400" />
+                למי לשלוח:
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                {targetButton('connected', <Radio className="w-3.5 h-3.5 text-emerald-400 animate-pulse" />, `מחוברים כעת (${activeSessionsCount})`)}
+                {targetButton('all', <Users className="w-3.5 h-3.5 text-blue-400" />, `כל המאושרים (${approvedUsers.length})`)}
+                {targetButton('selected', <UserCheck className="w-3.5 h-3.5 text-amber-400" />, `בחירת נהגים${selected.size ? ` (${selected.size})` : ''}`)}
+              </div>
             </div>
+
+            {targetType === 'selected' && (
+              <div className="border-t border-[#213247] pt-3 space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative flex-1 min-w-[180px]">
+                    <Search className="w-3.5 h-3.5 text-slate-500 absolute right-2.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      value={driverQuery}
+                      onChange={(e) => setDriverQuery(e.target.value)}
+                      placeholder="חיפוש לפי שם או טלפון"
+                      className="w-full bg-[#0e1622] border border-[#213247] rounded-lg py-1.5 pr-8 pl-2 text-xs text-slate-200 placeholder-slate-500"
+                    />
+                  </div>
+                  <button type="button" onClick={() => selectMany(shownDrivers)} className="px-2.5 py-1.5 rounded-lg text-[11px] bg-[#182333] border border-slate-700/50 text-slate-300 hover:text-white cursor-pointer">
+                    סמן {driverQuery ? 'את המוצגים' : 'הכל'}
+                  </button>
+                  <button type="button" onClick={() => selectMany(drivers.filter(isConnected))} className="px-2.5 py-1.5 rounded-lg text-[11px] bg-[#182333] border border-slate-700/50 text-slate-300 hover:text-white cursor-pointer">
+                    + כל המחוברים
+                  </button>
+                  <button type="button" onClick={() => setSelected(new Set())} className="px-2.5 py-1.5 rounded-lg text-[11px] bg-[#182333] border border-slate-700/50 text-rose-300 hover:text-rose-200 cursor-pointer">
+                    נקה בחירה
+                  </button>
+                </div>
+                <div className="max-h-56 overflow-y-auto custom-scrollbar grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {shownDrivers.map((u) => {
+                    const on = selected.has(u.phone);
+                    return (
+                      <label
+                        key={u.phone}
+                        className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer transition-colors ${
+                          on ? 'bg-emerald-500/10 border-emerald-500/40 text-white' : 'bg-[#0e1622] border-[#1c2a3d] text-slate-300 hover:border-slate-600'
+                        }`}
+                      >
+                        <input type="checkbox" checked={on} onChange={() => toggleDriver(u.phone)} className="accent-emerald-500" />
+                        <span className={`w-2 h-2 rounded-full shrink-0 ${isConnected(u) ? 'bg-emerald-400' : 'bg-slate-600'}`} title={isConnected(u) ? 'מחובר' : 'לא מחובר'} />
+                        <span className="truncate flex-1">{u.name || 'נהג'}</span>
+                        <span className="text-[10px] text-slate-500 font-mono" dir="ltr">{u.phone.replace(/^972/, '0')}</span>
+                      </label>
+                    );
+                  })}
+                  {!shownDrivers.length && <div className="text-xs text-slate-500 p-2">לא נמצאו נהגים</div>}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Quick Presets */}
@@ -278,7 +503,7 @@ export const BroadcastModal: React.FC<BroadcastModalProps> = ({
                 תבניות מהירות להדבקה בלחיצה:
               </span>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
               {PRESET_TEMPLATES.map((tmpl, idx) => (
                 <button
                   key={idx}
@@ -299,8 +524,8 @@ export const BroadcastModal: React.FC<BroadcastModalProps> = ({
 
           {/* Two-Column Editor & WhatsApp Live Preview */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            
-            {/* Left: Input Textarea with Formatting Toolbar */}
+
+            {/* Input Textarea with Formatting Toolbar + attachments */}
             <div className="flex flex-col space-y-2">
               <div className="flex items-center justify-between text-xs font-semibold text-slate-300">
                 <span className="flex items-center gap-1.5">
@@ -308,44 +533,19 @@ export const BroadcastModal: React.FC<BroadcastModalProps> = ({
                   עריכת הודעה:
                 </span>
                 <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => insertFormatting('*')}
-                    className="p-1.5 rounded bg-[#182333] hover:bg-[#202f45] border border-slate-700/50 text-slate-300 hover:text-white transition-colors cursor-pointer"
-                    title="מודגש (*טקסט*)"
-                  >
+                  <button type="button" onClick={() => insertFormatting('*')} className="p-1.5 rounded bg-[#182333] hover:bg-[#202f45] border border-slate-700/50 text-slate-300 hover:text-white transition-colors cursor-pointer" title="מודגש (*טקסט*)">
                     <Bold className="w-3.5 h-3.5" />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => insertFormatting('_')}
-                    className="p-1.5 rounded bg-[#182333] hover:bg-[#202f45] border border-slate-700/50 text-slate-300 hover:text-white transition-colors cursor-pointer"
-                    title="נטוי (_טקסט_)"
-                  >
+                  <button type="button" onClick={() => insertFormatting('_')} className="p-1.5 rounded bg-[#182333] hover:bg-[#202f45] border border-slate-700/50 text-slate-300 hover:text-white transition-colors cursor-pointer" title="נטוי (_טקסט_)">
                     <Italic className="w-3.5 h-3.5" />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => insertFormatting('~')}
-                    className="p-1.5 rounded bg-[#182333] hover:bg-[#202f45] border border-slate-700/50 text-slate-300 hover:text-white transition-colors cursor-pointer"
-                    title="קו חוצה (~טקסט~)"
-                  >
+                  <button type="button" onClick={() => insertFormatting('~')} className="p-1.5 rounded bg-[#182333] hover:bg-[#202f45] border border-slate-700/50 text-slate-300 hover:text-white transition-colors cursor-pointer" title="קו חוצה (~טקסט~)">
                     <Strikethrough className="w-3.5 h-3.5" />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => insertFormatting('```')}
-                    className="p-1.5 rounded bg-[#182333] hover:bg-[#202f45] border border-slate-700/50 text-slate-300 hover:text-white transition-colors cursor-pointer"
-                    title="מונוספייס (```טקסט```)"
-                  >
+                  <button type="button" onClick={() => insertFormatting('```')} className="p-1.5 rounded bg-[#182333] hover:bg-[#202f45] border border-slate-700/50 text-slate-300 hover:text-white transition-colors cursor-pointer" title="מונוספייס (```טקסט```)">
                     <Code className="w-3.5 h-3.5" />
                   </button>
-                  <button
-                    type="button"
-                    onClick={handleCopy}
-                    className="p-1.5 rounded bg-[#182333] hover:bg-[#202f45] border border-slate-700/50 text-slate-300 hover:text-white transition-colors cursor-pointer"
-                    title="העתק טקסט"
-                  >
+                  <button type="button" onClick={handleCopy} className="p-1.5 rounded bg-[#182333] hover:bg-[#202f45] border border-slate-700/50 text-slate-300 hover:text-white transition-colors cursor-pointer" title="העתק טקסט">
                     {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                   </button>
                 </div>
@@ -353,46 +553,103 @@ export const BroadcastModal: React.FC<BroadcastModalProps> = ({
 
               <textarea
                 id="broadcast-textarea"
-                rows={10}
+                rows={8}
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
-                placeholder="הקלד או הדבק כאן את תוכן ההודעה לשליחה לכל הנהגים...
-תומך בעיצוב וואטסאפ:
-*טקסט מודגש*
-_טקסט נטוי_
-~טקסט עם קו חוצה~
-אימוג'ים 🚕 ⚠️ 📢"
+                placeholder={"הקלד או הדבק כאן את תוכן ההודעה...\nעם תמונה או סרטון, הטקסט יופיע ככיתוב שלהם.\nתומך בעיצוב וואטסאפ: *מודגש* _נטוי_ ~קו חוצה~"}
                 className="w-full bg-[#131d2b] border border-[#213247] focus:border-emerald-500/50 focus:ring-1 focus:ring-emerald-500/30 rounded-xl p-3 text-slate-200 placeholder-slate-500 text-xs sm:text-sm font-sans resize-none transition-colors leading-relaxed"
               />
 
               <div className="flex items-center justify-between text-[11px] text-slate-400">
                 <span>{message.length} תווים · {message.split('\n').filter(Boolean).length} שורות</span>
                 {message && (
-                  <button
-                    type="button"
-                    onClick={() => setMessage('')}
-                    className="text-rose-400 hover:underline cursor-pointer"
-                  >
+                  <button type="button" onClick={() => setMessage('')} className="text-rose-400 hover:underline cursor-pointer">
                     נקה טקסט
                   </button>
                 )}
               </div>
+
+              {/* קבצים מצורפים */}
+              <div className="bg-[#131d2b] border border-[#213247] rounded-xl p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
+                    <Paperclip className="w-3.5 h-3.5 text-emerald-400" />
+                    תמונות, סרטונים וקבצים ({attachments.length}/{MAX_ATTACHMENTS})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={attachments.length >= MAX_ATTACHMENTS || isSending}
+                    className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/25 disabled:opacity-40 cursor-pointer"
+                  >
+                    + צרף
+                  </button>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    multiple
+                    accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.zip"
+                    className="hidden"
+                    onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }}
+                  />
+                </div>
+                {attachments.length === 0 ? (
+                  <p className="text-[11px] text-slate-500">
+                    תמונה נשלחת כתמונה וסרטון כסרטון (לא כקובץ). עד 64MB לקובץ. לסרטון, MP4 הכי בטוח.
+                  </p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {attachments.map((a) => (
+                      <div key={a.key} className="flex items-center gap-2 bg-[#0e1622] border border-[#1c2a3d] rounded-lg p-1.5">
+                        <div className="w-10 h-10 rounded-md bg-[#182333] overflow-hidden flex items-center justify-center shrink-0">
+                          {a.thumb || (a.kind === 'image' && a.previewUrl)
+                            ? <img src={a.thumb || a.previewUrl!} alt="" className="w-full h-full object-cover" />
+                            : <KindIcon kind={a.kind} className="w-5 h-5 text-slate-400" />}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div className="text-xs text-slate-200 truncate" dir="auto">{a.file.name}</div>
+                          <div className="text-[10px] text-slate-500 flex items-center gap-1.5">
+                            <span>{KIND_LABEL[a.kind]} · {formatSize(a.file.size)}</span>
+                            {a.error
+                              ? <span className="text-rose-400">· {a.error}</span>
+                              : a.media
+                                ? <span className="text-emerald-400">· מוכן</span>
+                                : <span className="text-amber-300">· מעלה {Math.round(a.progress * 100)}%</span>}
+                          </div>
+                          {!a.media && !a.error && (
+                            <div className="h-1 mt-1 rounded bg-[#182333] overflow-hidden">
+                              <div className="h-full bg-emerald-500 transition-all" style={{ width: `${Math.round(a.progress * 100)}%` }} />
+                            </div>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => removeAttachment(a.key)}
+                          disabled={isSending}
+                          className="p-1.5 rounded text-slate-500 hover:text-rose-400 cursor-pointer"
+                          title="הסר"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
 
-            {/* Right: Live WhatsApp Chat Mockup */}
+            {/* Live WhatsApp Chat Mockup */}
             <div className="flex flex-col space-y-2">
               <div className="flex items-center justify-between text-xs font-semibold text-slate-300">
                 <span className="flex items-center gap-1.5 text-emerald-400">
                   <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                  תצוגה מקדימה מדויקת בוואטסאפ:
+                  תצוגה מקדימה בוואטסאפ:
                 </span>
                 <span className="text-[11px] text-slate-400">איך הנהג יראה את זה</span>
               </div>
 
-              {/* Realistic WhatsApp Chat Box */}
-              <div className="flex-1 min-h-[220px] rounded-xl bg-[#0b141a] border border-[#1b2b3b] p-4 flex flex-col justify-end shadow-inner relative overflow-hidden">
-                {/* Background WhatsApp Doodle Pattern Opacity */}
-                <div 
+              <div className="flex-1 min-h-[220px] rounded-xl bg-[#0b141a] border border-[#1b2b3b] p-4 flex flex-col justify-end gap-2 shadow-inner relative overflow-hidden">
+                <div
                   className="absolute inset-0 opacity-[0.04] pointer-events-none"
                   style={{
                     backgroundImage: `radial-gradient(#22c55e 1px, transparent 1px)`,
@@ -400,31 +657,33 @@ _טקסט נטוי_
                   }}
                 />
 
-                {/* WhatsApp Outgoing Bubble */}
-                <div className="relative self-start max-w-[92%] bg-[#005c4b] text-white rounded-2xl rounded-tr-none px-3.5 py-2.5 shadow-md border border-emerald-600/30 text-xs sm:text-sm leading-relaxed">
-                  
-                  {/* Sender Tag */}
-                  <div className="text-[10px] font-bold text-emerald-300 mb-1 flex items-center gap-1">
-                    <span>נסיעות בוט איכותי</span>
-                    <span className="text-[9px] px-1 rounded bg-emerald-700/60 text-white font-normal">הודעה רשמית</span>
-                  </div>
-
-                  {/* Formatted Content */}
-                  <div className="whitespace-pre-wrap leading-relaxed select-text font-sans">
-                    {renderWhatsAppFormattedText(message)}
-                  </div>
-
-                  {/* Time & Double Checkmark */}
-                  <div className="flex items-center justify-end gap-1 mt-1.5 text-[10px] text-emerald-200/80 font-mono">
-                    <span>{nowTime}</span>
-                    <CheckCheck className="w-3.5 h-3.5 text-sky-400" />
-                  </div>
-                </div>
+                {(textSeparate || attachments.length === 0) && bubble('text', textBlock)}
+                {attachments.map((a, i) => bubble(a.key, (
+                  <>
+                    {a.kind === 'image' && a.previewUrl && <img src={a.previewUrl} alt="" className="rounded-lg max-h-52 w-full object-cover mb-1" />}
+                    {a.kind === 'video' && a.previewUrl && <video src={a.previewUrl} controls muted className="rounded-lg max-h-52 w-full bg-black mb-1" />}
+                    {(a.kind === 'audio' || a.kind === 'document') && (
+                      <div className="flex items-center gap-2 bg-[#025144] rounded-lg p-2 mb-1">
+                        <KindIcon kind={a.kind} className="w-5 h-5 text-emerald-200" />
+                        <span className="text-xs truncate" dir="auto">{a.file.name}</span>
+                      </div>
+                    )}
+                    {i === 0 && captionIndex === 0 && message.trim() && textBlock}
+                  </>
+                )))}
               </div>
             </div>
           </div>
 
-          {/* Send Status Message */}
+          {/* Send progress / status */}
+          {isSending && progress && progress.total > 0 && (
+            <div className="p-3.5 rounded-xl border border-emerald-500/30 bg-emerald-950/30 text-xs text-emerald-200 space-y-2">
+              <div>משדר... נשלח ל-{progress.sentCount} מתוך {progress.total}{progress.failedCount ? ` · ${progress.failedCount} נכשלו` : ''}</div>
+              <div className="h-1.5 rounded bg-[#182333] overflow-hidden">
+                <div className="h-full bg-emerald-500 transition-all" style={{ width: `${Math.round(((progress.sentCount + progress.failedCount) / progress.total) * 100)}%` }} />
+              </div>
+            </div>
+          )}
           {sendResult && (
             <div className={`p-3.5 rounded-xl border flex items-center gap-3 text-xs ${
               sendResult.ok
@@ -439,7 +698,7 @@ _טקסט נטוי_
               <div className="flex-1">
                 {sendResult.ok ? (
                   <div className="font-semibold">
-                    🎉 ההודעה שודרה בהצלחה ל-{sendResult.sentCount || recipientCount} נהגים!
+                    🎉 ההודעה נשלחה ל-{sendResult.sentCount ?? 0} נהגים
                     {sendResult.failedCount ? ` (${sendResult.failedCount} נכשלו)` : ''}
                   </div>
                 ) : (
@@ -457,7 +716,13 @@ _טקסט נטוי_
         <div className="p-4 sm:p-5 border-t border-[#1c2a3d] bg-[#121c2b] flex flex-wrap items-center justify-between gap-3">
           <div className="text-xs text-slate-400 flex items-center gap-1.5">
             <span className="w-2 h-2 rounded-full bg-emerald-400" />
-            <span>ההודעה תישלח בבת אחת ל-<strong>{recipientCount}</strong> נהגים מוגדרים.</span>
+            <span>
+              {uploading
+                ? 'מחכה שהקבצים יסיימו לעלות...'
+                : targetType === 'selected' && !selected.size
+                  ? 'בחר לפחות נהג אחד'
+                  : <>ההודעה תישלח ל-<strong>{recipientCount}</strong> נהגים{readyMedia.length ? `, עם ${readyMedia.length} קבצים` : ''}.</>}
+            </span>
           </div>
 
           <div className="flex items-center gap-2">
@@ -467,14 +732,14 @@ _טקסט נטוי_
               disabled={isSending}
               className="px-4 py-2 rounded-xl text-xs font-semibold bg-[#182333] hover:bg-[#202f45] border border-slate-700/50 text-slate-300 transition-colors cursor-pointer"
             >
-              ביטול
+              סגור
             </button>
             <button
               type="button"
               onClick={handleSend}
-              disabled={!message.trim() || isSending}
+              disabled={!canSend}
               className={`px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 transition-all shadow-lg ${
-                !message.trim() || isSending
+                !canSend
                   ? 'bg-slate-800 text-slate-500 border border-slate-700/40 cursor-not-allowed'
                   : 'bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-black border border-emerald-400/50 shadow-emerald-500/20 cursor-pointer active:scale-95'
               }`}
@@ -487,7 +752,7 @@ _טקסט נטוי_
               ) : (
                 <>
                   <Send className="w-4 h-4" />
-                  <span>שדר עכשיו ל-{recipientCount} נהגים</span>
+                  <span>שלח עכשיו ל-{recipientCount} נהגים</span>
                 </>
               )}
             </button>

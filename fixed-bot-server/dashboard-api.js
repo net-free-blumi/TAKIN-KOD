@@ -7,6 +7,7 @@ import { exec, spawn } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { createBroadcastMedia, MAX_FILES as MAX_BROADCAST_FILES } from "./broadcast-media.js";
 import { 
   loadUsersData, 
   saveUsersData, 
@@ -20,6 +21,9 @@ import {
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+const broadcastMedia = createBroadcastMedia();
+const broadcastJobs = new Map(); // מזהה -> מצב שידור שרץ ברקע
 
 const PORT = Number(process.env.DASHBOARD_PORT || process.env.PORT || 3000);
 const TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
@@ -1347,19 +1351,79 @@ export function startDashboard(runtime) {
     res.json({ ok: true, data });
   });
 
-  // שידור הודעת תפוצה לכל הנהגים בלחיצה אחת מהאתר - מוגן באבטחה מלאה
+  // שידור הודעת תפוצה לנהגים מהאתר: טקסט, קבצים (תמונה / סרטון / קול / מסמך), לכולם או לנהגים שנבחרו
+  const publicMedia = (m) => ({ id: m.id, name: m.name, mime: m.mime, size: m.size, kind: m.kind });
+
+  // העלאת קובץ בחלקים (הפרוקסי של האתר מגביל גודל בקשה). הגוף: הבייטים של החלק
+  app.post("/api/broadcast/upload", requireAuth, express.raw({ type: "application/octet-stream", limit: "4mb" }), (req, res) => {
+    try {
+      const q = req.query || {};
+      const r = broadcastMedia.saveChunk({ id: q.id, index: q.index, total: q.total, name: q.name, mime: q.mime, size: q.size }, req.body);
+      return res.json({ ok: true, done: r.done, media: r.media ? publicMedia(r.media) : null });
+    } catch (err) {
+      return res.status(400).json({ ok: false, error: err.message || "העלאת הקובץ נכשלה" });
+    }
+  });
+
+  app.get("/api/broadcast/status/:id", requireAuth, (req, res) => {
+    const job = broadcastJobs.get(String(req.params.id));
+    if (!job) return res.status(404).json({ ok: false, error: "השידור לא נמצא" });
+    return res.json({ ok: true, ...job });
+  });
+
   app.post("/api/broadcast", requireAuth, async (req, res) => {
     try {
-      const { message, targetType } = req.body || {};
-      if (!message || !message.trim()) {
+      const { message, targetType, phones, mediaIds } = req.body || {};
+      const text = String(message || "").trim();
+      const ids = Array.isArray(mediaIds) ? mediaIds.slice(0, MAX_BROADCAST_FILES + 1) : [];
+      if (ids.length > MAX_BROADCAST_FILES) return res.status(400).json({ ok: false, error: `אפשר לצרף עד ${MAX_BROADCAST_FILES} קבצים` });
+      // תמונות קטנות מהאתר (base64 של JPEG, עד 40KB כל אחת) לתצוגה מקדימה בוואטסאפ
+      const thumbs = req.body?.thumbs && typeof req.body.thumbs === "object" ? req.body.thumbs : {};
+      const thumbOf = (id) => {
+        const raw = typeof thumbs[id] === "string" ? thumbs[id].replace(/^data:image\/jpeg;base64,/, "") : "";
+        if (!raw || raw.length > 40000 || !/^[A-Za-z0-9+/=]+$/.test(raw)) return null;
+        return Buffer.from(raw, "base64");
+      };
+      const media = ids.map((id) => {
+        const m = broadcastMedia.get(id);
+        return m && { ...m, thumb: thumbOf(id) };
+      });
+      if (media.some((m) => !m)) return res.status(400).json({ ok: false, error: "אחד הקבצים כבר לא בשרת. הסר אותו והעלה שוב" });
+      if (!text && !media.length) {
         return res.status(400).json({ ok: false, error: "תוכן ההודעה אינו יכול להיות ריק" });
+      }
+      const type = ["all", "connected", "selected"].includes(targetType) ? targetType : "all";
+      if (type === "selected" && !(Array.isArray(phones) && phones.length)) {
+        return res.status(400).json({ ok: false, error: "לא נבחרו נהגים" });
       }
 
       if (typeof ctx?.broadcastToDrivers !== "function") {
         return res.status(500).json({ ok: false, error: "פונקציית שידור אינה מוגדרת בשרת" });
       }
+      const options = { phones: type === "selected" ? phones.slice(0, 2000) : undefined, media };
 
-      const result = await ctx.broadcastToDrivers(message, targetType || "all");
+      // שידור ארוך (קבצים, הרבה נהגים): רץ ברקע, והאתר שואל מה המצב
+      if (req.body?.background) {
+        if ([...broadcastJobs.values()].some((j) => j.state === "sending")) {
+          return res.status(409).json({ ok: false, error: "שידור אחר עדיין נשלח. חכה שיסתיים" });
+        }
+        const jobId = crypto.randomBytes(8).toString("hex");
+        const job = { id: jobId, state: "sending", total: 0, sentCount: 0, failedCount: 0, startedAt: Date.now() };
+        broadcastJobs.set(jobId, job);
+        for (const [id, j] of broadcastJobs) if (Date.now() - j.startedAt > 24 * 60 * 60 * 1000) broadcastJobs.delete(id);
+        ctx.broadcastToDrivers(text, type, {
+          ...options,
+          onProgress: (p) => Object.assign(job, { total: p.total, sentCount: p.sentCount, failedCount: p.failedCount }),
+        })
+          .then((r) => Object.assign(job, { state: "done", total: r.total ?? job.total, sentCount: r.sentCount, failedCount: r.failedCount, recipients: r.recipients, finishedAt: Date.now() }))
+          .catch((err) => {
+            recordError("broadcast_api", err);
+            Object.assign(job, { state: "failed", error: err.message || "שגיאה בשידור", finishedAt: Date.now() });
+          });
+        return res.json({ ok: true, jobId });
+      }
+
+      const result = await ctx.broadcastToDrivers(text, type, options);
       return res.json({ ok: true, ...result });
     } catch (err) {
       recordError("broadcast_api", err);

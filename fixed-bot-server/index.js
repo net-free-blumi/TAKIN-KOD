@@ -119,6 +119,7 @@ import {
   isBotAlertGroupTitle,
 } from "./telegram-manager.js";
 import { startTelegramBot, getBotLinkStatus, getTelegramBotInfo } from "./telegram-bot.js";
+import { runBroadcast } from "./broadcast-media.js";
 import { describeRoute } from "./driver-app-route.js";
 import { CONFIRM_RE } from "./driver-app-secure.js";
 import { createDriverApp } from "./driver-app.js";
@@ -1250,6 +1251,7 @@ function getScreenContext(phone) {
     telegram: getTelegramStatus(phone),
     botLink: getBotLinkStatus(phone),
     publish: { lists: publisher.getLists(cleanPhone(phone)) },
+    app: latestApp(),
   };
 }
 
@@ -1267,6 +1269,7 @@ const DRIVER_SCREENS = {
   publish: ui.publishHomeCard,
   howPublish: ui.howPublishCard,
   publishLists: ui.publishListsCard,
+  app: ui.appCard,
 };
 
 async function sendDriverScreen(sock, jid, phone, screen) {
@@ -1939,7 +1942,7 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
               text: `🔐 *נדרשת סיסמת אימות דו-שלבי (2FA):*\nבחשבון הטלגרם שלך מוגדרת סיסמה נוספת.\nשלח לכאן עכשיו:\n👉 *סיסמת טלגרם [הסיסמה שלך]*`,
             });
           } else {
-            await sendCard(sock, jid, ui.telegramConnectedCard(verifyRes.username));
+            await sendCard(sock, jid, ui.telegramConnectedCard(verifyRes.username, getBotLinkStatus(senderPhone)));
           }
         } catch (err) {
           await sendCard(sock, jid, ui.telegramErrorCard(`הקוד לא התקבל. ${err.message}`));
@@ -1954,7 +1957,7 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
         try {
           await sock.sendMessage(jid, { text: `🔑 מאמת סיסמת אימות דו-שלבי (2FA) בטלגרם...` });
           const verifyRes = await verifyTelegramCode(senderPhone, null, tgPass);
-          await sendCard(sock, jid, ui.telegramConnectedCard(verifyRes.username));
+          await sendCard(sock, jid, ui.telegramConnectedCard(verifyRes.username, getBotLinkStatus(senderPhone)));
         } catch (err) {
           await sendCard(sock, jid, ui.telegramErrorCard(`הסיסמה לא התקבלה. ${err.message}`));
         }
@@ -2610,6 +2613,14 @@ async function notePrivatePublishReply(sock, m, jid, text, owner) {
     senderName: m.pushName || "",
     text,
   });
+}
+
+// טלגרם חובר מהאפליקציה או מהאתר: גם בוואטסאפ מגיע אישור, עם הקישור האישי לבוט הטלגרם
+function telegramLinkedNotice(phone, result) {
+  if (result?.connected && !result.need2FA && !isUserAdmin(phone)) {
+    sendToDriver(phone, ui.telegramConnectedCard(result.username, getBotLinkStatus(phone))).catch(() => {});
+  }
+  return result;
 }
 
 async function sendToDriver(phone, card, quoted = null) {
@@ -3377,7 +3388,7 @@ const driverApp = createDriverApp({
   telegram: {
     status: (phone) => getTelegramStatus(phone),
     request: (phone, telegramPhone) => requestTelegramCode(phone, telegramPhone),
-    verify: (phone, code, password) => verifyTelegramCode(phone, code || null, password),
+    verify: (phone, code, password) => verifyTelegramCode(phone, code || null, password).then((r) => telegramLinkedNotice(phone, r)),
     disconnect: (phone) => disconnectTelegram(phone),
     botLink: (phone) => getBotLinkStatus(phone),
   },
@@ -3561,70 +3572,63 @@ const dashboardRuntime = {
       onEvent: recordEvent,
     }, options);
   },
-  broadcastToDrivers: async (message, targetType = "all") => {
+  // הודעת תפוצה מהאתר: טקסט, וגם תמונות / סרטונים / קבצים (נשלחים כתמונה וכסרטון, לא כקובץ).
+  // targetType: all | connected | selected (רק הנהגים ב-options.phones)
+  broadcastToDrivers: async (message, targetType = "all", options = {}) => {
     const mainSock = getMainBotSock();
     if (!mainSock || !getMainBotStatus().connected) {
       throw new Error("הבוט הראשי אינו מחובר כרגע לוואטסאפ");
     }
 
     const cleanMsg = String(message || "").trim();
-    if (!cleanMsg) {
+    const media = Array.isArray(options.media) ? options.media : [];
+    if (!cleanMsg && !media.length) {
       throw new Error("תוכן ההודעה ריק");
     }
 
-    const usersData = loadUsersData();
-    const approved = usersData.approvedUsers || [];
-    const sessionsSummary = getAllSessionsSummary();
-    const driverList = Array.isArray(sessionsSummary?.drivers) ? sessionsSummary.drivers : [];
-    const connectedPhones = new Set(
-      driverList
-        .filter((s) => s.status === "connected" && !s.isMainBot)
-        .map((s) => cleanPhone(s.phone))
-    );
-
-    let targets = [];
-    if (targetType === "connected") {
+    const approved = loadUsersData().approvedUsers || [];
+    let targets;
+    if (targetType === "selected") {
+      const wanted = new Set((options.phones || []).map(cleanPhone).filter(Boolean));
+      targets = approved.filter((u) => wanted.has(cleanPhone(u.phone)));
+    } else if (targetType === "connected") {
+      const sessionsSummary = getAllSessionsSummary();
+      const driverList = Array.isArray(sessionsSummary?.drivers) ? sessionsSummary.drivers : [];
+      const connectedPhones = new Set(
+        driverList.filter((s) => s.status === "connected" && !s.isMainBot).map((s) => cleanPhone(s.phone))
+      );
       targets = approved.filter((u) => connectedPhones.has(cleanPhone(u.phone)) || isDriverSessionConnected(u.phone));
     } else {
       targets = approved;
     }
+    // כל נהג פעם אחת, רק עם מספר תקין
+    const seen = new Set();
+    targets = targets
+      .map((u) => ({ phone: cleanPhone(u.phone), name: u.name }))
+      .filter((u) => u.phone && !seen.has(u.phone) && seen.add(u.phone));
 
     if (targets.length === 0) {
-      return { success: true, sentCount: 0, failedCount: 0, recipients: [] };
+      return { success: true, total: 0, sentCount: 0, failedCount: 0, recipients: [] };
     }
 
-    let sentCount = 0;
-    let failedCount = 0;
-    const results = [];
-
-    for (const driver of targets) {
-      const phone = cleanPhone(driver.phone);
-      if (!phone) continue;
-      const jid = getDestinationJid(phone);
-
-      try {
-        await mainSock.sendMessage(jid, { text: cleanMsg });
-        sentCount++;
-        results.push({ phone, name: driver.name || "נהג", status: "sent" });
-        recordEvent("broadcast", `הודעת תפוצה נשלחה לנהג: ${driver.name || phone}`);
-      } catch (err) {
-        failedCount++;
-        results.push({ phone, name: driver.name || "נהג", status: "failed", error: err.message });
-        console.error(`שגיאה בשליחת הודעת תפוצה ל-${phone}:`, err.message);
-      }
-
-      await new Promise((r) => setTimeout(r, 600));
+    const what = media.length ? `${media.length} קבצים${cleanMsg ? " וטקסט" : ""}` : "טקסט";
+    const result = await runBroadcast({
+      sock: mainSock,
+      targets,
+      message: cleanMsg,
+      media,
+      jidOf: getDestinationJid,
+      delayMs: media.length ? 1200 : 600,
+      onProgress: options.onProgress,
+      onSent: (driver) => recordEvent("broadcast", `הודעת תפוצה (${what}) נשלחה לנהג: ${driver.name || driver.phone}`),
+    });
+    for (const r of result.recipients) {
+      if (r.status === "failed") console.error(`שגיאה בשליחת הודעת תפוצה ל-${r.phone}:`, r.error);
     }
-
-    return {
-      success: true,
-      sentCount,
-      failedCount,
-      recipients: results,
-    };
+    return { success: true, ...result };
   },
   requestTelegramCode: (phone) => requestTelegramCode(phone),
-  verifyTelegramCode: (phone, code, password) => verifyTelegramCode(phone, code, password),
+  verifyTelegramCode: (phone, code, password) => verifyTelegramCode(phone, code, password).then((r) => telegramLinkedNotice(phone, r)),
   disconnectTelegram: (phone) => disconnectTelegram(phone),
   getTelegramStatus: (phone) => getTelegramStatus(phone),
   getAllTelegramStatuses: () => getAllTelegramStatuses(),

@@ -24,7 +24,10 @@ import {
   fetchUsersList,
   fetchErrors,
   clearErrors,
-  sendBroadcast,
+  sendBroadcastAndWait,
+  BroadcastTarget,
+  BroadcastExtra,
+  BroadcastProgress,
   getSupport
 } from './services/api.ts';
 import { loadShortcuts, saveShortcuts } from './services/shortcuts.ts';
@@ -116,9 +119,15 @@ export default function App() {
     }, 4000);
   };
 
-  const handleSendBroadcast = async (message: string, targetType: 'all' | 'connected') => {
+  const handleSendBroadcast = async (
+    message: string,
+    targetType: BroadcastTarget,
+    extra: BroadcastExtra,
+    onProgress: (p: BroadcastProgress) => void
+  ) => {
     try {
-      const res = await sendBroadcast(message, targetType);
+      // רץ ברקע בשרת: עם קבצים ועם הרבה נהגים השליחה לוקחת זמן
+      const res: any = await sendBroadcastAndWait(message, targetType, extra, onProgress);
       if (res.ok || res.success) {
         showToast(
           `ההודעה שודרה בהצלחה ל-${res.sentCount || 0} נהגים${res.failedCount ? ` (${res.failedCount} נכשלו)` : ''}`,
@@ -126,6 +135,7 @@ export default function App() {
         );
         return {
           ok: true,
+          total: res.total,
           sentCount: res.sentCount,
           failedCount: res.failedCount,
         };
