@@ -428,27 +428,34 @@ window.createSettings = function createSettings(ctx) {
     if (!state) return [h('p', { className: 'muted' }, SOURCES[source].loading)];
     const groups = state.list;
 
-    const count = h('p', { className: 'notice' },
+    const preferred = new Set(f.preferredGroups || []);
+    const count = h('p', { className: 'notice pick-count' },
       `${groups.length} ${SOURCES[source].noun}, ${groups.filter((g) => f.blockedGroups.includes(g.id)).length} כבויות. ${source === 'tg' ? 'קבוצה או ערוץ חדשים תמיד דולקים.' : 'קבוצה חדשה תמיד דולקת.'}`);
-    const list = h('div', { className: 'group-list' });
-    const draw = () => {
-      const found = groups.filter((g) => !groupFilter || g.name.includes(groupFilter));
-      list.replaceChildren(...found.map((g) => {
+    // אותו בורר כמו ברשימות ההפצה: מתג = לקבל ממנה נסיעות. ⭐ = מועדפת (אותה נסיעה מכמה קבוצות מגיעה ממנה)
+    const picker = ctx.groupPicker({
+      groups,
+      query: groupFilter,
+      onQuery: (q) => { groupFilter = q; },
+      isOn: (g) => !f.blockedGroups.includes(g.id),
+      note: (g) => [preferred.has(g.id) ? '⭐ מועדפת' : '', g.size ? `${g.size} חברים` : g.channel ? 'ערוץ' : ''].filter(Boolean).join(' · '),
+      onToggle: (g) => {
         const on = !f.blockedGroups.includes(g.id);
-        return item(g.name, g.size ? `${g.size} חברים` : g.channel ? 'ערוץ' : '', toggle(on, () => save({
-          blockedGroups: on ? [...f.blockedGroups, g.id] : f.blockedGroups.filter((id) => id !== g.id),
-        }), g.name));
-      }));
-    };
-    const search = h('input', { id: 'group-filter', placeholder: 'חפש קבוצה', value: groupFilter, autocomplete: 'off' });
-    search.setAttribute('aria-label', 'חפש קבוצה');
-    search.oninput = () => {
-      groupFilter = search.value;
-      draw();
-    };
-    draw();
+        return save({ blockedGroups: on ? [...f.blockedGroups, g.id] : f.blockedGroups.filter((id) => id !== g.id) });
+      },
+      extra: source === 'wa' ? (g) => {
+        const on = preferred.has(g.id);
+        const star = button(on ? '⭐' : '☆', async () => {
+          await save({ preferredGroups: on ? [...preferred].filter((id) => id !== g.id) : [...preferred, g.id] });
+          toast(on ? 'כבר לא מועדפת' : '⭐ מועדפת: כשאותה נסיעה מגיעה מכמה קבוצות, ת יישלח כאן');
+        }, on ? 'star on' : 'star', on ? `${g.name}: בטל מועדפת` : `${g.name}: קבוצה מועדפת`);
+        return star;
+      } : null,
+    });
+    const search = picker.search;
+    search.id = 'group-filter';
     return [
       count,
+      source === 'wa' ? h('p', { className: 'muted' }, 'מתג = לקבל נסיעות מהקבוצה. ⭐ = קבוצה מועדפת: כשאותה נסיעה מגיעה מכמה קבוצות, היא מגיעה אליך מהמועדפת ו"ת" נשלח שם.') : null,
       search,
       h('div', { className: 'actions' },
         button('הדלק הכול', () => saveBlocked(source, [])),
@@ -462,7 +469,7 @@ window.createSettings = function createSettings(ctx) {
             }, 'dark wide'),
             button('ביטול', closeSheet, 'link wide'));
         })),
-      list,
+      picker.list,
     ];
   }
 
@@ -473,8 +480,8 @@ window.createSettings = function createSettings(ctx) {
       return [
         h('p', { className: 'notice' }, 'חל גם על הנסיעות שהבוט שולח לך בוואטסאפ.'),
         section(
-          valueRow('קבוצות וואטסאפ', 'בחר מאילו קבוצות לקבל נסיעות',
-            blockedCount(f, 'wa') ? `${blockedCount(f, 'wa')} כבויות` : 'כולן', () => go('groups')),
+          valueRow('קבוצות וואטסאפ', 'מאילו קבוצות לקבל נסיעות, וקבוצות מועדפות ⭐',
+            [blockedCount(f, 'wa') ? `${blockedCount(f, 'wa')} כבויות` : 'כולן', (f.preferredGroups || []).length ? `⭐ ${f.preferredGroups.length}` : ''].filter(Boolean).join(' · '), () => go('groups')),
           // רק לנהג שהטלגרם שלו מחובר
           ctx.me()?.telegram?.connected
             ? valueRow('קבוצות וערוצים בטלגרם', 'בחר מאילו קבוצות וערוצים בטלגרם לקבל נסיעות',
@@ -557,13 +564,16 @@ window.createSettings = function createSettings(ctx) {
     speech() {
       const info = ctx.device();
       return [section(
-        item('הקרא נסיעות חדשות', 'צפצוף ואז פרטי הנסיעה, גם כשהאפליקציה סגורה. כשהמסך כבוי לא מקריא.',
+        item('הקרא נסיעות חדשות', 'צפצוף ואז פרטי הנסיעה, גם כשהאפליקציה סגורה.',
           toggle(info.speech, ctx.toggleSpeech, 'הקרא נסיעות חדשות')),
+        native.setSpeakScreenOff ? item('להקריא גם כשהמסך כבוי', 'כבוי = מקריא רק כשהמסך דלוק',
+          toggle(Boolean(info.speakScreenOff), () => { native.setSpeakScreenOff(!info.speakScreenOff); ctx.render(); }, 'להקריא גם כשהמסך כבוי')) : null,
+        h('p', { className: 'muted' }, 'בשיחה לא מקריא. אחרי השיחה מקריא רק את הנסיעה האחרונה, אם הגיעה בדקה האחרונה. השאר נמצאות ברשימה.'),
         info.voice === 'missing'
           ? h('div', { className: 'banner' }, h('p', null, 'לא נמצא קול בעברית בטלפון.'), button('איך מתקנים', ctx.voiceHelp, 'primary wide'))
           : null,
         info.muted ? h('p', { className: 'banner' }, 'עוצמת המדיה על אפס, ולכן לא תשמע הקראה.') : null,
-        item('לכבד מצב שקט', 'כבוי = מקריא גם בשקט ובנא לא להפריע. בשיחה מחכה לסיומה',
+        item('לכבד מצב שקט', 'כבוי = מקריא גם בשקט ובנא לא להפריע',
           toggle(info.respectQuiet, () => { native.setRespectQuiet(!info.respectQuiet); ctx.render(); }, 'לכבד מצב שקט')),
         h('p', { className: 'sub' }, 'מה להקריא'),
         segments([['detail', 'כתובת ושכונה'], ['short', 'רק ערים'], ['full', 'ההודעה']], info.speechMode,
@@ -720,7 +730,9 @@ window.createSettings = function createSettings(ctx) {
             'בהגדרות > "תשלום ועמלה" (או בלשונית "הפצה") בוחרים סכום קבוע, או אחוז מהנסיעה (למשל 10%).',
             'ממלאים אמצעי תשלום: ביט, פייבוקס, העברה בנקאית או אחר. רק מה שמילאת מופיע בהודעה.',
             'באחוזים, המחיר נלקח מהנסיעה ואפשר לתקן אותו. לדוגמה: נסיעה של 50 ₪ ועמלה 10% = 5 ₪.',
-            'אחרי "ביצע" לוחצים "תודה ועמלה", והוא מקבל ממך הודעה מסודרת עם הנסיעה, המחיר, העמלה ואיך לשלם.',
+            'אחרי "ביצע" לוחצים "תודה ועמלה", והוא מקבל ממך הודעה מסודרת עם כל הנסיעה, מספר הנסיעה, המחיר, העמלה ואיך לשלם.',
+            'רוצה סכום אחר לנסיעה הזו? בחלון התודה בוחרים "סכום אחר" ומקלידים. בבוט: "שלח תודה <הפצה> <מבקש> עמלה 15".',
+            'בלי תשלום בכלל? "🔒 סגור בלי תשלום" סוגר את הנסיעה בלי לשלוח הודעה לאף אחד.',
             'רוצה נוסח משלך? ב"נוסח ההודעה" כותבים את כל ההודעה בדיוק כמו שתרצה, עם שדות כמו {שם}, {מחיר}, {עמלה} ו-{ביט} שמתמלאים לבד. שורה עם שדה ריק לא נשלחת.'),
           guide('עריכה ומחיקה',
             'בכפתור ⋯ של כל הפצה: עריכה, הפץ שוב ומחק מהרשימה.',
@@ -731,7 +743,8 @@ window.createSettings = function createSettings(ctx) {
             'או בוואטסאפ: במסננים שמעל הצ\'אטים לוחצים ➕ > רשימה חדשה, קוראים לה "הפצה" ומוסיפים קבוצות. הבוט מתעדכן לבד ושולח אישור.',
             'כשמוחקים את הרשימה בוואטסאפ או משנים לה שם, הבוט שואל לפני שהוא מוחק אצלו.',
             'אפשר לתת לכל רשימה שם משלך (למשל "ירושלים") בראש מסך הרשימה. השם מוצג באפליקציה ובבוט, ובוואטסאפ הרשימה נשארת "הפצה", "הפצה ב" או "הפצה ג".',
-            'הקבוצה העליונה ברשימה מקבלת ראשונה. ▲▼ מזיזים, ולחיצה על קבוצה פותחת: למקום הראשון, למקום מסוים, לסוף, לרשימה אחרת, הסרה, או חסימה לקבלת נסיעות (הפרסום אליה ממשיך).',
+            '"בחירת קבוצות" פותח את כל הקבוצות עם מתג, כמו בבחירת הקבוצות לקבלת נסיעות. דולק = ברשימה.',
+            'הקבוצה העליונה ברשימה מקבלת ראשונה, והמספר ליד כל קבוצה הוא המקום שלה. לחיצה ארוכה וגרירה (או ⠿) מסדרים, ▲▼ צעד אחד, ולחיצה על קבוצה פותחת: למקום הראשון, למקום מסוים, לסוף, לרשימה אחרת, הסרה, או חסימה לקבלת נסיעות (הפרסום אליה ממשיך).',
             'כל שינוי ברשימות נשמר ב"שינויים ברשימות", ואפשר להחזיר.',
             'מהירות הפצה: רגיל (עד 25 קבוצות, הכי בטוח), מהיר או טורבו (עד 50, פחות הפסקה ויותר סיכון לחסימה). ועד 6 הפצות בשעה.'),
           guide('סדרנים מועדפים',
@@ -741,7 +754,8 @@ window.createSettings = function createSettings(ctx) {
         group('התראות וקול',
           guide('הקראה קולית',
             'צפצוף ואז רק הכתובת, השכונה ולאן, למשל "ריש לקיש, רמה ד, לרמה ב".',
-            'רק כשהמסך דלוק. מסך כבוי = שקט.',
+            'רק כשהמסך דלוק, אלא אם הדלקת "להקריא גם כשהמסך כבוי".',
+            'בשיחה לא מקריא. אחרי השיחה רק הנסיעה האחרונה מהדקה האחרונה, והשאר ברשימה.',
             'אפשר לבחור פירוט, מחיר, מהירות ועוצמה ב"הקראה קולית".'),
           guide('התראות וסוללה',
             'בחר כמה שניות הנסיעה קופצת וכמה זמן היא נשארת ברשימה.',
@@ -763,6 +777,7 @@ window.createSettings = function createSettings(ctx) {
             'נשלחים גם הנסיעה האחרונה, החיפוש וההגדרות, כדי שנוכל לבדוק מהר.'),
           guide('קבוצות וסינון',
             'ב"נסיעות וסינון" אפשר לכבות קבוצות, להגדיר מחיר מינימום, משלוחים וסוג רכב.',
+            'קבוצה מועדפת (⭐ ליד הקבוצה): כשאותה נסיעה מגיעה מכמה קבוצות, היא מגיעה אליך פעם אחת, ו"ת" נשלח בקבוצה המועדפת. בבוט: "קבוצה מועדפת 4".',
             'הסינון חל גם על מה שהבוט שולח לך בוואטסאפ.')),
         group('עזרה',
           guide('לא מגיעות נסיעות',
@@ -819,6 +834,23 @@ window.createSettings = function createSettings(ctx) {
     },
   };
 
+  // צ'אט עם המנהל: וואטסאפ ישיר, או חיוג
+  const ADMIN_PHONE = '0515157166';
+  function adminCard() {
+    const intl = `972${ADMIN_PHONE.slice(1)}`;
+    const avatar = h('span', { className: 'admin-avatar' }, '💬');
+    avatar.setAttribute('aria-hidden', 'true');
+    return h('div', { className: 'admin-card' },
+      h('div', { className: 'admin-card-head' },
+        avatar,
+        h('div', null,
+          h('strong', null, 'התכתב עם המנהל'),
+          h('p', { className: 'muted' }, 'שאלה, בקשה או רעיון? כתוב לנו בוואטסאפ ונחזור אליך'))),
+      h('div', { className: 'admin-card-actions' },
+        button([icon('chat'), h('span', null, 'וואטסאפ')], () => native.whatsapp(intl), 'primary', 'התכתב עם המנהל בוואטסאפ'),
+        button([icon('phone'), h('span', null, local(intl))], () => native.dial(ADMIN_PHONE), 'second', 'חייג למנהל')));
+  }
+
   function home() {
     const me = ctx.me();
     const info = ctx.device();
@@ -842,13 +874,14 @@ window.createSettings = function createSettings(ctx) {
         icon('forward'),
       ], ctx.openPayments, 'menu-row') : null,
       link('location', info.location && info.locationAllowed ? 'פועל' : 'כבוי'),
-      link('speech', info.speech ? 'פועלת, רק כשהמסך דלוק' : 'כבויה'),
+      link('speech', info.speech ? (info.speakScreenOff ? 'פועלת, גם כשהמסך כבוי' : 'פועלת, רק כשהמסך דלוק') : 'כבויה'),
       link('alerts', info.alerts ? 'פועלות' : 'כבויות'),
       link('display', 'מצב כהה, גודל טקסט, מרחק וזמן'),
       me?.features?.style ? link('style', 'איך נראות ההתראות והנסיעות שאתה מפיץ') : null,
       link('colors', 'צבע לכל כפתור ולנסיעות טלגרם'),
       link('telegram', ctx.me()?.telegram?.connected ? 'מחובר · קבוצות, בוט וניתוק' : 'חיבור הקבוצות והבוט מכאן'),
       link('help', 'מדריך לכל נושא'),
+      adminCard(),
       ctx.me()?.features?.report ? link('report', 'משהו לא עובד? כתוב לנו') : null,
       info.chatKey ? button('ניתוק הצ\'אטים מהטלפון הזה', ctx.chatsOff, 'wide') : null,
       button('התנתק', ctx.logout, 'danger wide'),

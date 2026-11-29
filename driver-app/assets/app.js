@@ -1100,6 +1100,33 @@
       const km = native.distance(ride.pickup.lat, ride.pickup.lng);
       return km >= 0 ? etaMinutes(km) : null;
     },
+    // בורר קבוצות אחיד, לקבלת נסיעות ולרשימות הפצה: חיפוש, ושורה לכל קבוצה עם מתג (ועוד כפתור אם צריך)
+    groupPicker({ groups, isOn, onToggle, note = () => '', extra = null, empty = 'אין קבוצות', query = '', onQuery = null, hide = null }) {
+      const box = h('div', { className: 'group-list group-pick' });
+      let q = query;
+      const draw = () => {
+        const found = groups.filter((g) => (!q || g.name.includes(q)) && !(hide && hide(g)));
+        box.replaceChildren(...(found.length ? found.map((g) => {
+          const text = note(g);
+          return h('div', { className: 'item' },
+            h('div', null, g.name, text ? h('p', { className: 'muted' }, text) : null),
+            extra ? extra(g, draw) : null,
+            toggle(isOn(g), async () => {
+              await onToggle(g);
+              draw();
+            }, g.name));
+        }) : [h('p', { className: 'muted' }, empty)]));
+      };
+      const search = h('input', { placeholder: 'חפש קבוצה', value: q, autocomplete: 'off' });
+      search.setAttribute('aria-label', 'חפש קבוצה');
+      search.oninput = () => {
+        q = search.value;
+        if (onQuery) onQuery(q);
+        draw();
+      };
+      draw();
+      return { search, list: box, redraw: draw };
+    },
     // צ'אט באפליקציה עם מי שביקש נסיעה שהפצת (לא בוואטסאפ החיצוני)
     openPerson: (jobId, n) => chats.openPerson(jobId, n),
     // הגדרות > תשלום ועמלה: אותו חלון של לשונית ההפצה

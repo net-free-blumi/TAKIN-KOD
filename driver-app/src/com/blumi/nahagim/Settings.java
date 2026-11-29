@@ -86,6 +86,15 @@ final class Settings {
         prefs.edit().putBoolean("speakPrice", on).commit();
     }
 
+    /** Off by default: rides are read only while the screen is on. On = also with the screen off. */
+    boolean speakScreenOff() {
+        return prefs.getBoolean("speakScreenOff", false);
+    }
+
+    void setSpeakScreenOff(boolean on) {
+        prefs.edit().putBoolean("speakScreenOff", on).commit();
+    }
+
     /** Percent of the media volume, 10 to 100. */
     int speechVolume() {
         return prefs.getInt("speechVolume", 100);

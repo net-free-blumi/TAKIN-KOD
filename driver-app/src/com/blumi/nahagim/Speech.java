@@ -25,7 +25,8 @@ import org.json.JSONObject;
 
 /**
  * A short beep and then the ride, with the phone's own Hebrew voice.
- * The rule: screen on = every ride is read, also when the app is closed. Screen off = never.
+ * The rule: screen on = every ride is read, also when the app is closed. Screen off = only when the driver turned it on.
+ * During a call nothing is read. After the call no backlog: only the newest ride, and only if it came in the last minute.
  */
 final class Speech {
     private static final String TAG = "Speech";
@@ -34,6 +35,8 @@ final class Speech {
     private static final int BEEP_MS = 180;
     private static final long AFTER_BEEP_MS = 380;
     private static final long CALL_RETRY_MS = 3000;
+    // After a call: only a ride from the last minute is still worth reading
+    private static final long AFTER_CALL_MS = 60 * 1000;
 
     private static Speech instance;
 
@@ -74,6 +77,7 @@ final class Speech {
     private Line speaking;
     private String speakingId;
     private long nextId;
+    private boolean waitedForCall;
 
     private volatile String voice = "checking";
 
@@ -91,7 +95,7 @@ final class Speech {
         context.registerReceiver(new BroadcastReceiver() {
             @Override
             public void onReceive(Context c, Intent intent) {
-                main.post(() -> halt());
+                if (!settings.speakScreenOff()) main.post(() -> halt());
             }
         }, new IntentFilter(Intent.ACTION_SCREEN_OFF));
     }
@@ -106,7 +110,7 @@ final class Speech {
 
     /** When true, the ride notification is silent because the beep and the voice replace its sound. */
     boolean willRead() {
-        return settings.speech() && !settings.soundMuted() && !"missing".equals(voice) && power.isInteractive() && !quietNow() && !muted();
+        return settings.speech() && !settings.soundMuted() && !"missing".equals(voice) && screenOk() && !quietNow() && !muted();
     }
 
     /** Starts over, so a voice or engine the driver just installed is picked up. */
@@ -157,7 +161,7 @@ final class Speech {
     }
 
     void announce(JSONObject ride) {
-        if (!settings.speech() || settings.soundMuted() || !power.isInteractive()) return;
+        if (!settings.speech() || settings.soundMuted() || !screenOk()) return;
         boolean checked = ride.optBoolean("checked");
         String mode = settings.speechMode();
         double price = checked && settings.speakPrice() ? ride.optDouble("price", 0) : 0;
@@ -210,18 +214,34 @@ final class Speech {
         while ((line = queue.peek()) != null) {
             if (line.manual) break;
             boolean stale = SystemClock.elapsedRealtime() - line.createdAt > STALE_MS;
-            if (!stale && settings.speech() && power.isInteractive() && !quietNow()) break;
+            if (!stale && settings.speech() && screenOk() && !quietNow()) break;
             queue.poll();
         }
         if (line == null) {
             audio.abandonAudioFocusRequest(focus);
             return;
         }
-        // Never over a call, but the ride is kept for when it ends
+        // Never over a call. Only the newest ride waits, the rest stay in the list without being read
         if (!line.manual && audio.getMode() != AudioManager.MODE_NORMAL) {
+            waitedForCall = true;
+            Line newest = queue.peekLast();
+            queue.clear();
+            if (newest != null) queue.add(newest);
             audio.abandonAudioFocusRequest(focus);
             main.postDelayed(retryNext, CALL_RETRY_MS);
             return;
+        }
+        // The call ended: no reading of a backlog. The newest ride only if it came in the last minute
+        if (waitedForCall) {
+            waitedForCall = false;
+            Line newest = queue.peekLast();
+            queue.clear();
+            if (newest != null && (newest.manual || SystemClock.elapsedRealtime() - newest.createdAt <= AFTER_CALL_MS)) queue.add(newest);
+            line = queue.peek();
+            if (line == null) {
+                audio.abandonAudioFocusRequest(focus);
+                return;
+            }
         }
 
         queue.poll();
@@ -250,7 +270,7 @@ final class Speech {
 
     private void speak(Line line) {
         if (speaking != line) return; // stopped during the beep
-        if (!line.manual && !power.isInteractive()) {
+        if (!line.manual && !screenOk()) {
             halt();
             return;
         }
@@ -282,6 +302,11 @@ final class Speech {
         speakingId = null;
         speaking = null;
         next();
+    }
+
+    /** Screen on, or the driver asked to hear rides also with the screen off. */
+    private boolean screenOk() {
+        return power.isInteractive() || settings.speakScreenOff();
     }
 
     /** Only when the driver asked for it: silent mode or Do Not Disturb. */

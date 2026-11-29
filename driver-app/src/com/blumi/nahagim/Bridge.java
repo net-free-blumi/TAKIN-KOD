@@ -143,6 +143,7 @@ final class Bridge {
                 .put("soundMuted", settings.soundMuted())
                 .put("speechMode", settings.speechMode())
                 .put("speakPrice", settings.speakPrice())
+                .put("speakScreenOff", settings.speakScreenOff())
                 .put("speechRate", settings.speechRate())
                 .put("voice", Speech.get(activity).voice())
                 .put("muted", Speech.get(activity).muted())
@@ -257,6 +258,11 @@ final class Bridge {
     @JavascriptInterface
     public void setSpeakPrice(boolean on) {
         settings.setSpeakPrice(on);
+    }
+
+    @JavascriptInterface
+    public void setSpeakScreenOff(boolean on) {
+        settings.setSpeakScreenOff(on);
     }
 
     @JavascriptInterface

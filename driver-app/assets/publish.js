@@ -142,7 +142,7 @@ window.createPublish = function createPublish(ctx) {
 
   function requesterRow(job, r) {
     const tools = [];
-    const free = !job.doneBy;
+    const free = !job.doneBy && !job.closed;
     if (free && (r.status === '' || r.status === 'cancelled')) {
       tools.push(button(job.givenTo ? '🤝 תן לו במקום' : '🤝 תן לו', () => confirmSheet(
         `לתת את הנסיעה ל${r.name}?`,
@@ -151,12 +151,13 @@ window.createPublish = function createPublish(ctx) {
         'כן, לתת',
         () => act('/publish/give', { id: job.id, n: r.n }, `נשלח ל${r.name}`)), 'primary'));
     }
-    if (r.status === 'given') {
+    if (r.status === 'given' && !job.closed) {
       tools.push(button('✅ ביצע', () => act('/publish/outcome', { id: job.id, n: r.n, status: 'done' }, `${r.name} ביצע`), 'primary'));
       tools.push(button('❌ לא לקח', () => act('/publish/outcome', { id: job.id, n: r.n, status: 'cancelled' }, 'הנסיעה פנויה שוב')));
     }
-    if (r.status === 'done' && !r.thanked) {
+    if (r.status === 'done' && !r.thanked && !job.closed) {
       tools.push(button(job.fee ? `💰 תודה ועמלה ${job.fee} ₪` : '💰 שלח תודה', () => thanksSheet(job, r), 'primary'));
+      tools.push(button('🔒 בלי תשלום', () => closeJobSheet(job)));
     }
     if (r.canChat) tools.push(button(icon('chat'), () => ctx.openPerson(job.id, r.n), 'more', `צ'אט עם ${r.name}`));
     if (r.phone) tools.push(button(icon('phone'), () => native.dial(local(r.phone)), 'more', `חייג ל${r.name}`));
@@ -176,7 +177,8 @@ window.createPublish = function createPublish(ctx) {
   function jobLabel(job) {
     const done = job.requesters[job.doneBy - 1];
     const given = job.requesters.find((r) => r.status === 'given');
-    if (done) return { text: `✅ ${done.name} ביצע`, cls: 'done' };
+    if (done) return { text: `✅ ${done.name} ביצע${job.closed ? ' · 🔒 סגורה' : ''}`, cls: 'done' };
+    if (job.closed) return { text: '🔒 סגורה', cls: 'done' };
     if (given) return { text: `🤝 אצל ${given.name}`, cls: 'done' };
     if (job.state === 'queued') return { text: '⏳ בתור', cls: '' };
     if (job.state === 'sending') return { text: '🚀 בשליחה', cls: '' };
@@ -185,11 +187,15 @@ window.createPublish = function createPublish(ctx) {
   }
 
   // הודעת תודה למי שביצע. באחוזים: המחיר מהנסיעה, ואפשר לתקן אותו כאן, והעמלה מחושבת לבד
+  // שלוש דרכים לעמלה: לפי ההגדרה (קבוע או אחוז), סכום שאתה מקליד עכשיו, או בלי תשלום בכלל (סגירה)
   function thanksSheet(job, r) {
     const s = data.settings || {};
     const percent = s.feeMode === 'percent' && s.percent > 0;
+    let mode = 'setting';
     const price = h('input', { type: 'number', inputMode: 'decimal', className: 'number', value: job.price || '', placeholder: 'מחיר הנסיעה ב-₪' });
     price.setAttribute('aria-label', 'מחיר הנסיעה');
+    const manual = h('input', { id: 'thanks-fee', type: 'number', inputMode: 'decimal', className: 'number', value: job.manualFee ?? '', placeholder: 'לדוגמה 3' });
+    manual.setAttribute('aria-label', 'סכום העמלה');
     const calc = h('p', { className: 'notice' });
     const update = () => {
       const p = Number(price.value) || 0;
@@ -197,16 +203,35 @@ window.createPublish = function createPublish(ctx) {
     };
     price.oninput = update;
     if (percent) update();
+    const settingPart = h('div', null,
+      percent ? [h('label', { className: 'muted' }, 'מחיר הנסיעה (₪)'), price, calc] : null,
+      !percent && s.fee ? h('p', { className: 'notice' }, `עמלה קבועה: ${s.fee} ₪`) : null,
+      !s.fee && !percent ? h('p', { className: 'muted' }, 'אין עמלה מוגדרת: נשלחת רק תודה. אפשר לקבוע ב"תשלום ועמלה", או לבחור "סכום אחר".') : null);
+    const manualPart = h('div', null, h('label', { className: 'muted', htmlFor: 'thanks-fee' }, 'כמה עמלה על הנסיעה הזו (₪)'), manual);
+    const modes = h('div');
+    const drawMode = () => {
+      modes.replaceChildren(segments([['setting', percent ? `${s.percent}% מהנסיעה` : s.fee ? `קבוע ${s.fee} ₪` : 'לפי ההגדרה'], ['manual', 'סכום אחר']], mode, (m) => {
+        mode = m;
+        drawMode();
+        if (m === 'manual') manual.focus();
+      }));
+      settingPart.hidden = mode !== 'setting';
+      manualPart.hidden = mode !== 'manual';
+    };
+    drawMode();
     sheet(
       h('h2', null, `הודעת תודה ל${r.name}`),
-      percent ? [h('label', { className: 'muted' }, 'מחיר הנסיעה (₪)'), price, calc] : null,
-      !percent && job.fee ? h('p', { className: 'notice' }, `עמלה קבועה: ${job.fee} ₪`) : null,
-      !job.fee && !percent ? h('p', { className: 'muted' }, 'אין עמלה מוגדרת. אפשר לקבוע ב"תשלום ועמלה".') : null,
-      h('p', { className: 'muted' }, 'ההודעה נשלחת לו מהוואטסאפ שלך, עם הנסיעה, הסכום ואמצעי התשלום שלך.'),
+      modes,
+      settingPart,
+      manualPart,
+      h('p', { className: 'muted' }, 'ההודעה נשלחת לו מהוואטסאפ שלך, עם כל הנסיעה, מספר הנסיעה, הסכום ואמצעי התשלום שלך.'),
       button('שלח', async () => {
         const body = { id: job.id, n: r.n };
-        if (percent) {
-          if (!(Number(price.value) > 0)) throw new Error('כתוב את מחיר הנסיעה');
+        if (mode === 'manual') {
+          if (manual.value === '' || !(Number(manual.value) >= 0)) throw new Error('כתוב את סכום העמלה');
+          body.fee = Number(manual.value);
+        } else if (percent) {
+          if (!(Number(price.value) > 0)) throw new Error('כתוב את מחיר הנסיעה, או בחר "סכום אחר"');
           body.price = Number(price.value);
         }
         await api('POST', '/publish/thanks', body);
@@ -214,7 +239,14 @@ window.createPublish = function createPublish(ctx) {
         toast('ההודעה נשלחה');
         await load();
       }, 'primary wide'),
-      button('ביטול', closeSheet, 'wide'));
+      button('🔒 סגור בלי תשלום ובלי הודעה', () => closeJobSheet(job), 'wide'),
+      button('ביטול', closeSheet, 'link wide'));
+  }
+
+  // סגירה: הנסיעה גמורה, בלי תשלום ובלי הודעה לאף אחד. מבקשים חדשים כבר לא נקלטים
+  function closeJobSheet(job) {
+    confirmSheet('לסגור את הנסיעה בלי תשלום?', 'לא נשלחת שום הודעה. מי שקיבל ממך את הנסיעה יסומן "ביצע", ומבקשים חדשים כבר לא ייקלטו.',
+      '🔒 כן, לסגור', () => act('/publish/close', { id: job.id }, 'הנסיעה נסגרה'));
   }
 
   function editSheet(job) {
@@ -242,6 +274,7 @@ window.createPublish = function createPublish(ctx) {
     sheet(
       h('h2', null, 'פעולות'),
       button('✏️ עריכה (מעכשיו והלאה)', () => editSheet(job), 'wide'),
+      job.closed ? null : button('🔒 סגור בלי תשלום', () => closeJobSheet(job), 'wide'),
       button('🔁 הפץ שוב לכל הרשימה', () => confirmSheet('להפיץ שוב?', 'הודעה חדשה תצא לכל הקבוצות ברשימה.', 'כן, להפיץ',
         () => act('/publish/republish', { id: job.id }, 'ההפצה יצאה שוב')), 'wide'),
       button('🧹 מחק מהרשימה שלי', () => confirmSheet('למחוק את ההפצה מהרשימה?', 'ההודעות בקבוצות נשארות. מבקשים חדשים כבר לא יגיעו.', 'כן, למחוק',
@@ -257,7 +290,7 @@ window.createPublish = function createPublish(ctx) {
     const tools = [];
     if (job.state === 'sending' || job.state === 'queued') {
       tools.push(button('⏹️ עצור', () => act('/publish/stop', { id: job.id }, 'ההפצה נעצרה')));
-    } else if (job.pending && !job.doneBy && Date.now() - job.createdAt < 3 * 60 * 60 * 1000) {
+    } else if (job.pending && !job.doneBy && !job.closed && Date.now() - job.createdAt < 3 * 60 * 60 * 1000) {
       tools.push(button(`▶️ המשך לשאר (${job.pending})`, () => act('/publish/continue', { id: job.id }, 'ממשיך לשאר הקבוצות'), 'primary'));
     }
     tools.push(button(icon('more'), () => moreSheet(job), 'more', 'פעולות'));
@@ -496,58 +529,133 @@ window.createPublish = function createPublish(ctx) {
       button('ביטול', closeSheet, 'link wide'));
   }
 
-  // הוספה של כמה קבוצות בבת אחת. קבוצה שכבר ברשימה אחרת מסומנת, ואפשר להסתיר אותה
-  function addSheet(list) {
+  // בחירת קבוצות לרשימה: אותו בורר כמו "קבוצות" בהגדרות (מתג לכל קבוצה). דולק = ברשימה.
+  // שומרים פעם אחת: קבוצות שהודלקו נכנסות בסוף, וכיבוי מוציא מהרשימה. הסדר של מה שנשאר לא משתנה
+  function groupsSheet(list) {
     if (!groups) throw new Error('הקבוצות עוד נטענות. נסה שוב בעוד רגע.');
     const max = data.limits?.maxGroups || 25;
-    const chosen = new Set();
-    let query = '';
+    const inList = new Set(list.groups.map((g) => g.id));
     let hideUsed = false;
-    const box = h('div', { className: 'group-list' });
+    const count = h('p', { className: 'notice pick-count' });
     const go = button('', async () => {
-      if (!chosen.size) throw new Error('סמנו קבוצות להוספה');
-      if (list.groups.length + chosen.size > max) throw new Error(`אפשר עד ${max} קבוצות ברשימה`);
-      const add = groups.filter((g) => chosen.has(g.id)).map((g) => ({ id: g.id, name: g.name }));
-      await act('/publish/list/add', { no: list.no, groups: add }, `✓ נוספו ${add.length === 1 ? 'קבוצה אחת' : `${add.length} קבוצות`}`);
+      const kept = list.groups.filter((g) => inList.has(g.id));
+      const added = groups.filter((g) => inList.has(g.id) && !list.groups.some((x) => x.id === g.id)).map((g) => ({ id: g.id, name: g.name }));
+      const removed = list.groups.length - kept.length;
+      if (!added.length && !removed) {
+        closeSheet();
+        return;
+      }
+      if (kept.length + added.length > max) throw new Error(`אפשר עד ${max} קבוצות ברשימה`);
+      await act('/publish/list', { no: list.no, groups: [...kept, ...added] },
+        [added.length ? `נוספו ${added.length}` : '', removed ? `הוסרו ${removed}` : ''].filter(Boolean).join(', '));
       closeSheet();
-    }, 'primary wide');
+    }, 'primary wide sticky');
     const label = () => {
-      go.textContent = chosen.size ? `להוסיף ${chosen.size === 1 ? 'קבוצה אחת' : `${chosen.size} קבוצות`}` : 'סמנו קבוצות להוספה';
+      count.textContent = `${inList.size} מתוך ${max} קבוצות ברשימה`;
+      go.textContent = `שמור (${inList.size} קבוצות)`;
     };
-    const draw = () => {
-      const rows = groups
-        .filter((g) => !list.groups.some((x) => x.id === g.id))
-        .filter((g) => !query || g.name.includes(query))
-        .filter((g) => !hideUsed || !otherLists(g.id, list.no).length);
-      box.replaceChildren(...(rows.length ? rows.map((g) => {
+    const picker = ctx.groupPicker({
+      groups,
+      isOn: (g) => inList.has(g.id),
+      note: (g) => {
         const others = otherLists(g.id, list.no);
-        const check = h('input', { type: 'checkbox', checked: chosen.has(g.id) });
-        check.setAttribute('aria-label', g.name);
-        check.onchange = () => {
-          if (check.checked) chosen.add(g.id);
-          else chosen.delete(g.id);
-          label();
-        };
-        return h('label', { className: 'item pick-row' },
-          check,
-          h('div', null, g.name, others.length ? h('span', { className: 'tag' }, `כבר ב: ${others.join(', ')}`) : null));
-      }) : [h('p', { className: 'muted' }, 'אין קבוצות להוספה')]));
-    };
-    const search = h('input', { placeholder: 'חפש קבוצה', autocomplete: 'off' });
-    search.setAttribute('aria-label', 'חפש קבוצה');
-    search.oninput = () => { query = search.value; draw(); };
-    const hide = h('input', { type: 'checkbox' });
-    hide.onchange = () => { hideUsed = hide.checked; draw(); };
+        return [blockedSet().has(g.id) ? '🚫 חסומה לקבלת נסיעות' : '', others.length ? `גם ב: ${others.join(', ')}` : ''].filter(Boolean).join(' · ');
+      },
+      hide: (g) => hideUsed && !inList.has(g.id) && otherLists(g.id, list.no).length > 0,
+      onToggle: (g) => {
+        if (inList.has(g.id)) inList.delete(g.id);
+        else {
+          if (inList.size >= max) throw new Error(`אפשר עד ${max} קבוצות ברשימה`);
+          inList.add(g.id);
+        }
+        label();
+      },
+      empty: 'אין קבוצה בשם הזה',
+    });
+    const hide = toggle(false, () => {
+      hideUsed = !hideUsed;
+      hide.classList.toggle('on', hideUsed);
+      hide.setAttribute('aria-checked', String(hideUsed));
+      picker.redraw();
+    }, 'להסתיר קבוצות שכבר ברשימה אחרת');
     label();
-    draw();
     sheet(
-      h('h2', null, `הוספה ל"${list.name}"`),
-      h('p', { className: 'muted' }, 'מסמנים כמה קבוצות ולוחצים להוסיף. הן נכנסות בסוף הרשימה.'),
-      search,
-      h('label', { className: 'item' }, hide, h('span', null, 'להסתיר קבוצות שכבר ברשימה אחרת')),
-      box,
+      h('h2', null, `קבוצות ב"${list.name}"`),
+      h('p', { className: 'muted' }, 'מתג דולק = הקבוצה ברשימה. חדשות נכנסות בסוף, ואת הסדר משנים בגרירה.'),
+      count,
+      picker.search,
+      h('div', { className: 'item' }, h('div', null, 'להסתיר קבוצות שכבר ברשימה אחרת'), hide),
+      picker.list,
       go,
       button('ביטול', closeSheet, 'link wide'));
+  }
+
+  // גרירה לסידור: לחיצה ארוכה על קבוצה (או גרירה מהידית ⠿) ומזיזים למעלה או למטה
+  let suppressClick = false;
+  function attachDrag(box, list, items) {
+    let drag = null;
+    const clear = () => {
+      if (!drag) return;
+      clearTimeout(drag.timer);
+      drag.it.el.classList.remove('dragging');
+      drag.it.el.style.transform = '';
+      for (const o of items) o.el.classList.remove('drop-target');
+      box.classList.remove('reordering');
+      drag = null;
+    };
+    const begin = (it, y, now) => {
+      clear();
+      drag = { it, startY: y, active: false, target: it.i, timer: null };
+      const go = () => {
+        if (!drag) return;
+        drag.active = true;
+        it.el.classList.add('dragging');
+        box.classList.add('reordering');
+        if (navigator.vibrate) navigator.vibrate(25);
+      };
+      if (now) go();
+      else drag.timer = setTimeout(go, 450);
+    };
+    const move = (y, event) => {
+      if (!drag) return;
+      if (!drag.active) {
+        // תזוזה לפני הלחיצה הארוכה = גלילה רגילה
+        if (Math.abs(y - drag.startY) > 10) clear();
+        return;
+      }
+      event.preventDefault();
+      drag.it.el.style.transform = `translateY(${y - drag.startY}px)`;
+      const others = items.filter((o) => o !== drag.it);
+      let target = 0;
+      for (const o of others) {
+        const r = o.el.getBoundingClientRect();
+        if (y > r.top + r.height / 2) target++;
+      }
+      drag.target = target;
+      for (const o of items) o.el.classList.remove('drop-target');
+      if (others[target]) others[target].el.classList.add('drop-target');
+    };
+    const end = async () => {
+      if (!drag) return;
+      const d = drag;
+      clear();
+      if (!d.active) return;
+      suppressClick = true;
+      setTimeout(() => { suppressClick = false; }, 450);
+      if (d.target !== d.it.i) await moveTo(list, d.it.g, d.target + 1, `הוזזה למקום ${d.target + 1}`).catch((err) => toast(err.message));
+    };
+    for (const it of items) {
+      it.el.addEventListener('touchstart', (e) => begin(it, e.touches[0].clientY, Boolean(e.target.closest('.grip'))), { passive: true });
+      it.el.addEventListener('touchmove', (e) => move(e.touches[0].clientY, e), { passive: false });
+      it.el.addEventListener('touchend', end);
+      it.el.addEventListener('touchcancel', clear);
+      it.el.addEventListener('contextmenu', (e) => e.preventDefault());
+      it.el.addEventListener('click', (e) => {
+        if (!suppressClick) return;
+        e.stopPropagation();
+        e.preventDefault();
+      }, true);
+    }
   }
 
   function listScreen() {
@@ -569,16 +677,25 @@ window.createPublish = function createPublish(ctx) {
     const rows = h('div', { className: 'group-order' });
     const draw = () => {
       const shown = list.groups.map((g, i) => [g, i]).filter(([g]) => !filter || g.name.includes(filter));
-      rows.replaceChildren(...(shown.length ? shown.map(([g, i]) => h('div', { className: `order-row${blocked.has(g.id) ? ' blocked' : ''}` },
-        button([
-          h('span', { className: 'pos' }, String(i + 1)),
-          h('div', null,
-            h('strong', null, g.name),
-            h('span', { className: 'muted' }, blocked.has(g.id) ? '🚫 חסומה לקבלת נסיעות' : i === 0 ? 'מקבלת ראשונה' : `מקום ${i + 1}`)),
-        ], () => groupSheet(list, g, i), 'order-main', `${g.name}, פעולות`),
-        i > 0 ? button('▲', () => moveTo(list, g, i), 'round small', 'למעלה') : h('span', { className: 'round-gap' }),
-        i < list.groups.length - 1 ? button('▼', () => moveTo(list, g, i + 2), 'round small', 'למטה') : h('span', { className: 'round-gap' })))
-        : [h('p', { className: 'muted' }, list.groups.length ? 'אין קבוצה בשם הזה' : 'הרשימה ריקה. לחצו "הוסף קבוצות".')]));
+      const items = shown.map(([g, i]) => {
+        const grip = h('span', { className: 'grip' }, '⠿');
+        grip.setAttribute('aria-hidden', 'true');
+        const el = h('div', { className: `order-row${blocked.has(g.id) ? ' blocked' : ''}` },
+          filter ? null : grip,
+          button([
+            h('span', { className: 'pos' }, String(i + 1)),
+            h('div', null,
+              h('strong', null, g.name),
+              h('span', { className: 'muted' }, blocked.has(g.id) ? `מקום ${i + 1} · 🚫 חסומה לקבלת נסיעות` : i === 0 ? 'מקום 1 · מקבלת ראשונה' : `מקום ${i + 1}`)),
+          ], () => groupSheet(list, g, i), 'order-main', `${g.name}, מקום ${i + 1}, פעולות`),
+          i > 0 ? button('▲', () => moveTo(list, g, i), 'round small', 'למעלה') : h('span', { className: 'round-gap' }),
+          i < list.groups.length - 1 ? button('▼', () => moveTo(list, g, i + 2), 'round small', 'למטה') : h('span', { className: 'round-gap' }));
+        return { el, g, i };
+      });
+      rows.replaceChildren(...(items.length ? items.map((it) => it.el)
+        : [h('p', { className: 'muted' }, list.groups.length ? 'אין קבוצה בשם הזה' : 'הרשימה ריקה. לחצו "בחירת קבוצות".')]));
+      // גרירה רק כשרואים את כל הרשימה (בלי חיפוש)
+      if (!filter && items.length > 1) attachDrag(rows, list, items);
     };
     const search = h('input', { id: 'publish-group-filter', placeholder: 'חיפוש ברשימה...', value: filter, autocomplete: 'off' });
     search.setAttribute('aria-label', 'חיפוש ברשימה');
@@ -594,14 +711,25 @@ window.createPublish = function createPublish(ctx) {
         : null,
       groupsError ? h('p', { className: 'banner' }, groupsError) : null,
       list.groups.length > 6 ? search : null,
-      h('p', { className: 'muted' }, 'הקבוצה העליונה מקבלת ראשונה. ▲▼ להזזה, לחיצה על קבוצה לעוד פעולות.'),
+      h('p', { className: 'muted' }, 'הקבוצה העליונה מקבלת ראשונה. המספר = המקום בתור. לחיצה ארוכה וגרירה (או ⠿) לסידור, ▲▼ צעד אחד, לחיצה על קבוצה לעוד פעולות.'),
       rows,
       titleBox,
-      button('➕ הוסף קבוצות', () => addSheet(list), 'primary wide sticky'),
+      button('➕ בחירת קבוצות', () => groupsSheet(list), 'primary wide sticky'),
     ];
   }
 
   // ---------- מהירות והיסטוריה (במסך הראשי) ----------
+  // window.confirm לא עובד בתוך האפליקציה (תמיד "ביטול"), ולכן אישור בחלון של האפליקציה
+  async function setSpeed(id) {
+    const speeds = data.speeds || [];
+    const chosen = speeds.find((s) => s.id === id);
+    if (!chosen) return;
+    const result = await api('POST', '/publish/settings', { speed: id });
+    data.settings = result.settings || { ...(data.settings || {}), speed: id };
+    toast(`⚡ מהירות: ${chosen.label}`);
+    await load();
+  }
+
   function speedSection() {
     const speeds = data.speeds || [];
     if (!speeds.length) return null;
@@ -611,8 +739,20 @@ window.createPublish = function createPublish(ctx) {
       h('h2', null, '⚡ מהירות הפצה'),
       segments(speeds.map((s) => [s.id, s.label]), current, async (id) => {
         if (id === current) return;
-        if (id !== 'normal' && !window.confirm('מהירות גבוהה מגדילה את הסיכון שוואטסאפ יחסום את המספר שלך. להמשיך?')) return;
-        await act('/publish/settings', { speed: id }, `מהירות: ${speeds.find((s) => s.id === id).label}`);
+        const chosen = speeds.find((s) => s.id === id);
+        if (id === 'normal') {
+          await setSpeed(id);
+          return;
+        }
+        sheet(
+          h('h2', null, `⚡ לעבור למהירות "${chosen.label}"?`),
+          h('p', { className: 'warn' }, chosen.note),
+          h('p', { className: 'muted' }, 'מהירות גבוהה מגדילה את הסיכון שוואטסאפ יחסום את המספר שלך. אפשר לחזור ל"רגיל" בכל רגע.'),
+          button(`כן, ${chosen.label}`, async () => {
+            await setSpeed(id);
+            closeSheet();
+          }, 'primary wide'),
+          button('ביטול', closeSheet, 'link wide'));
       }),
       info ? h('p', { className: current === 'normal' ? 'muted' : 'warn' }, info.note) : null);
   }
