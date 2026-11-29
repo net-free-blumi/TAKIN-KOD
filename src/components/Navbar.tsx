@@ -48,6 +48,8 @@ interface NavbarProps {
   onOpenBroadcastModal?: () => void;
   onOpenAppLinkBroadcast?: () => void;
   onOpenBillingModal?: () => void;
+  onOpenSupportModal?: () => void;
+  supportUnread?: number;
   onOpenBugModal?: () => void;
   onOpenLegalModal?: (tab?: 'about' | 'accessibility' | 'terms' | 'privacy') => void;
   onLogout: () => void;
@@ -78,6 +80,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenBroadcastModal,
   onOpenAppLinkBroadcast,
   onOpenBillingModal,
+  onOpenSupportModal,
+  supportUnread = 0,
   onOpenBugModal,
   onOpenLegalModal,
   onLogout,
@@ -246,6 +250,21 @@ export const Navbar: React.FC<NavbarProps> = ({
             >
               <span aria-hidden="true">💳</span>
               <span className="hidden sm:inline">מנויים</span>
+            </button>
+          )}
+
+          {/* פניות של נהגים */}
+          {onOpenSupportModal && (
+            <button
+              onClick={onOpenSupportModal}
+              className="relative inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-amber-950/40 hover:bg-amber-900/50 border border-amber-500/40 text-amber-300 hover:text-amber-200 transition-colors cursor-pointer"
+              title="פניות של נהגים מהאפליקציה: קריאה ותשובה"
+            >
+              <span aria-hidden="true">📩</span>
+              <span className="hidden sm:inline">פניות</span>
+              {supportUnread > 0 && (
+                <span className="absolute -top-1.5 -left-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold leading-[18px] text-center">{supportUnread}</span>
+              )}
             </button>
           )}
 

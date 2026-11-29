@@ -369,6 +369,12 @@ final class Bridge {
         }
     }
 
+    /** The latest app from our own site, never another address. */
+    @JavascriptInterface
+    public void openUpdate() {
+        activity.runOnUiThread(() -> activity.openExternal(BuildInfo.SERVER + "/nahagim.apk"));
+    }
+
     @JavascriptInterface
     public void navigate(String url) {
         if (url != null && url.startsWith("https://waze.com/")) {

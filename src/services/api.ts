@@ -853,13 +853,14 @@ export async function simulateRideApi(customRide?: any): Promise<{ ok: boolean; 
   }
 }
 
-export async function fetchAnalyticsApi(approvedUsers?: ApprovedUser[]): Promise<AnalyticsSummary> {
+// נתונים אמיתיים בלבד. נתוני דוגמה רק במצב הדגמה (לא מסתירים תקלה מאחורי מספרים מומצאים)
+export async function fetchAnalyticsApi(approvedUsers?: ApprovedUser[], days = 7): Promise<AnalyticsSummary> {
   const cfg = loadConfig();
   if (cfg.useDemoMode) {
     return getMockAnalytics(approvedUsers);
   }
-  try {
-    const res = await request<AnalyticsSummary>('/api/analytics');
+  {
+    const res = await request<AnalyticsSummary>(`/api/analytics?days=${days}`);
     if (res && res.ok) {
       // If server returned driverActivity, ensure names are filled from approvedUsers if missing
       if (res.driverActivity && approvedUsers && approvedUsers.length > 0) {
@@ -873,9 +874,7 @@ export async function fetchAnalyticsApi(approvedUsers?: ApprovedUser[]): Promise
       }
       return res;
     }
-    return getMockAnalytics(approvedUsers);
-  } catch {
-    return getMockAnalytics(approvedUsers);
+    throw new Error((res as any)?.error || 'השרת לא החזיר נתונים');
   }
 }
 
@@ -1050,4 +1049,47 @@ export async function billingClaimDecision(id: number, decision: 'approve' | 're
 
 export async function billingAnnounce(body: { endDate: string; message: string; enable: boolean; send: boolean; targetType: 'all' | 'connected' }): Promise<BillingData> {
   return await request<BillingData>('/api/billing/announce', { method: 'POST', body: JSON.stringify(body) });
+}
+
+// ===== פניות של נהגים למנהל (support-tickets.js בשרת) =====
+export interface SupportMessage {
+  from: 'driver' | 'admin';
+  text: string;
+  at: number;
+  via: string;
+}
+
+export interface SupportTicket {
+  id: number;
+  phone: string;
+  name: string;
+  status: 'open' | 'answered' | 'closed';
+  createdAt: number;
+  updatedAt: number;
+  messages: SupportMessage[];
+  unread: number;
+  appVersion: string;
+}
+
+export interface SupportData {
+  ok: boolean;
+  tickets: SupportTicket[];
+  unread: number;
+  whatsapp?: boolean;
+}
+
+export async function getSupport(): Promise<SupportData> {
+  return await request<SupportData>('/api/support');
+}
+
+export async function replySupport(id: number, text: string, close = false): Promise<SupportData> {
+  return await request<SupportData>('/api/support/reply', { method: 'POST', body: JSON.stringify({ id, text, close }) });
+}
+
+export async function setSupportStatus(id: number, status: SupportTicket['status']): Promise<SupportData> {
+  return await request<SupportData>('/api/support/status', { method: 'POST', body: JSON.stringify({ id, status }) });
+}
+
+export async function markSupportSeen(id: number): Promise<{ ok: boolean; unread: number }> {
+  return await request<{ ok: boolean; unread: number }>('/api/support/seen', { method: 'POST', body: JSON.stringify({ id }) });
 }

@@ -7,7 +7,7 @@ window.createSettings = function createSettings(ctx) {
     filters: 'נסיעות וסינון', groups: 'קבוצות', claim: 'בקשת נסיעה', location: 'מיקום ומרחק',
     speech: 'הקראה קולית', alerts: 'התראות', display: 'תצוגה', help: 'מדריכים', telegram: 'טלגרם', colors: 'צבעים', chatMute: 'התראות מצ\'אטים',
     tgGroups: 'קבוצות וערוצים בטלגרם', report: 'דיווח על תקלה',
-    subscription: 'מנוי ותשלום', week: 'השבוע שלי', style: 'נוסח ההודעות',
+    subscription: 'מנוי ותשלום', week: 'השבוע שלי', style: 'נוסח ההודעות', support: 'פניות למנהל',
   };
   // נטען מהשרת כשנכנסים למסך
   let weekData = null;
@@ -65,6 +65,7 @@ window.createSettings = function createSettings(ctx) {
     if (name === 'week') loadWeek();
     if (name === 'style') loadStyle();
     if (name === 'subscription') ctx.load();
+    if (name === 'support') { supportOpen = null; loadSupport(); }
     ctx.render();
   }
 
@@ -797,6 +798,7 @@ window.createSettings = function createSettings(ctx) {
     subscription: subscriptionScreen,
     week: weekScreen,
     style: styleScreen,
+    support: () => supportScreen(),
 
     colors() {
       const PALETTE = ['#f5c542', '#ff8a00', '#e53935', '#d81b60', '#8e24aa', '#3949ab', '#1e88e5', '#229ed9',
@@ -834,21 +836,102 @@ window.createSettings = function createSettings(ctx) {
     },
   };
 
-  // צ'אט עם המנהל: וואטסאפ ישיר, או חיוג
+  // ---------- פניות למנהל: כותבים מכאן, התשובה מגיעה לכאן ולוואטסאפ ----------
   const ADMIN_PHONE = '0515157166';
+  let supportData = null; // { tickets } | { error }
+  let supportOpen = null; // מספר הפנייה שפתוחה, או 'new'
+  let supportDraft = '';
+
+  async function loadSupport() {
+    try {
+      supportData = await api('GET', '/support');
+    } catch (err) {
+      supportData = { error: err.status === 404 ? 'צריך לעדכן את השרת' : err.message };
+    }
+    if (page === 'support') ctx.render();
+  }
+
   function adminCard() {
-    const intl = `972${ADMIN_PHONE.slice(1)}`;
+    const unread = ctx.me()?.support?.unread || 0;
     const avatar = h('span', { className: 'admin-avatar' }, '💬');
     avatar.setAttribute('aria-hidden', 'true');
-    return h('div', { className: 'admin-card' },
+    const card = h('div', { className: 'admin-card' },
       h('div', { className: 'admin-card-head' },
         avatar,
         h('div', null,
-          h('strong', null, 'התכתב עם המנהל'),
-          h('p', { className: 'muted' }, 'שאלה, בקשה או רעיון? כתוב לנו בוואטסאפ ונחזור אליך'))),
+          h('strong', null, 'פניות למנהל', unread ? h('span', { className: 'count inline' }, unread) : null),
+          h('p', { className: 'muted' }, unread ? `יש ${unread === 1 ? 'תשובה חדשה' : `${unread} תשובות חדשות`} מהמנהל` : 'שאלה, בקשה או תקלה? כתוב מכאן, והתשובה תגיע לכאן ולוואטסאפ שלך'))),
       h('div', { className: 'admin-card-actions' },
-        button([icon('chat'), h('span', null, 'וואטסאפ')], () => native.whatsapp(intl), 'primary', 'התכתב עם המנהל בוואטסאפ'),
-        button([icon('phone'), h('span', null, local(intl))], () => native.dial(ADMIN_PHONE), 'second', 'חייג למנהל')));
+        button([icon('chat'), h('span', null, ctx.me()?.features?.support ? 'כתוב למנהל' : 'וואטסאפ')],
+          () => (ctx.me()?.features?.support ? go('support') : native.whatsapp(`972${ADMIN_PHONE.slice(1)}`)), 'primary', 'כתוב למנהל'),
+        button([icon('phone'), h('span', null, ADMIN_PHONE)], () => native.dial(ADMIN_PHONE), 'second', 'חייג למנהל')));
+    return card;
+  }
+
+  const STATUS_TEXT = { open: '⏳ מחכה לתשובה', answered: '💬 נענתה', closed: '🔒 סגורה' };
+
+  function supportComposer(id) {
+    const area = h('textarea', { id: 'support-text', rows: 4, maxLength: 1500, value: supportDraft, placeholder: id ? 'כתוב עוד הודעה בפנייה הזו...' : 'מה תרצה לכתוב למנהל? לדוגמה: לא מגיעות לי נסיעות מקבוצה מסוימת' });
+    area.setAttribute('aria-label', 'הודעה למנהל');
+    area.oninput = () => { supportDraft = area.value; };
+    return [area, button(id ? 'שלח' : 'שלח למנהל', async () => {
+      const text = area.value.trim();
+      if (text.length < 2) throw new Error('כתוב את ההודעה');
+      const body = await api('POST', '/support', id ? { id, text } : { text });
+      supportDraft = '';
+      supportData = { tickets: body.tickets };
+      supportOpen = body.ticket.id;
+      toast(body.delivered ? `נשלח. פנייה #${body.ticket.id}` : `נשמר כפנייה #${body.ticket.id}. המנהל יראה אותה באתר`);
+      ctx.render();
+    }, 'primary wide')];
+  }
+
+  function supportScreen() {
+    if (!supportData) return [h('p', { className: 'muted' }, 'טוען...')];
+    if (supportData.error) return [h('p', { className: 'banner' }, supportData.error), button('נסה שוב', loadSupport, 'wide')];
+    const tickets = supportData.tickets || [];
+    const open = supportOpen && supportOpen !== 'new' ? tickets.find((t) => t.id === supportOpen) : null;
+    if (open) {
+      if (open.unread) {
+        api('POST', '/support/seen', { id: open.id }).then(() => { open.unread = 0; ctx.load(); }).catch(() => {});
+      }
+      const thread = h('div', { className: 'thread support-thread' }, open.messages.map((m) => h('div', { className: m.from === 'driver' ? 'bubble out' : 'bubble in' },
+        m.from === 'driver' ? null : h('div', { className: 'bubble-name' }, 'המנהל'),
+        h('div', { className: 'bubble-text' }, m.text),
+        h('div', { className: 'bubble-meta' }, ctx.clock(m.at)))));
+      return [
+        h('p', { className: 'notice' }, `פנייה #${open.id} · ${STATUS_TEXT[open.status] || ''}`),
+        thread,
+        section(open.status === 'closed' ? h('p', { className: 'muted' }, 'הפנייה נסגרה. הודעה חדשה תפתח אותה שוב.') : null, supportComposer(open.id)),
+        button('כל הפניות', () => { supportOpen = null; ctx.render(); }, 'link wide'),
+      ];
+    }
+    return [
+      section(h('h2', null, 'פנייה חדשה'),
+        h('p', { className: 'muted' }, 'ההודעה מגיעה למנהל בוואטסאפ ובאתר, עם מספר פנייה. התשובה תגיע לכאן וגם לוואטסאפ שלך.'),
+        supportComposer(null)),
+      tickets.length ? section(h('h2', null, 'הפניות שלי'),
+        tickets.map((t) => button([
+          h('div', null,
+            h('strong', null, `#${t.id} · ${t.subject}`),
+            h('p', { className: 'muted' }, `${STATUS_TEXT[t.status] || ''} · ${ctx.clock(t.updatedAt)}`)),
+          t.unread ? h('span', { className: 'count inline' }, t.unread) : icon('forward'),
+        ], () => { supportOpen = t.id; supportDraft = ''; ctx.render(); }, 'menu-row'))) : null,
+      section(h('p', { className: 'muted' }, 'דחוף? אפשר גם להתקשר או לכתוב בוואטסאפ:'),
+        h('div', { className: 'actions' },
+          button([icon('phone'), ADMIN_PHONE], () => native.dial(ADMIN_PHONE)),
+          button([icon('chat'), 'וואטסאפ'], () => native.whatsapp(`972${ADMIN_PHONE.slice(1)}`)))),
+    ];
+  }
+
+  // עדכון אפליקציה זמין: שורה בולטת בראש ההגדרות
+  function updateRow() {
+    const update = ctx.me()?.appUpdate;
+    if (!update) return null;
+    return button([
+      h('div', null, h('strong', null, `📲 עדכון זמין: גרסה ${update.version}`), h('p', { className: 'muted' }, 'מומלץ לעדכן. לחץ לפרטים')),
+      icon('forward'),
+    ], () => ctx.updateSheet(update), 'menu-row update-row');
   }
 
   function home() {
@@ -864,6 +947,7 @@ window.createSettings = function createSettings(ctx) {
         h('p', { className: 'muted' }, me ? local(me.phone) : ''),
         me ? h('p', { className: me.whatsappLinked ? 'ok' : 'bad' },
           me.whatsappLinked ? 'הוואטסאפ מקושר' : 'הוואטסאפ לא מקושר') : null),
+      updateRow(),
       me?.billing?.enabled ? link('subscription', me.billing.blocked ? '⚠️ המנוי הסתיים. לחידוש'
         : me.billing.status === 'exempt' ? 'פטור' : `${me.billing.label} עד ${me.billing.endText} · ${me.billing.price} ₪ לחודש`) : null,
       me?.features?.week ? link('week', `סיכום ההכנסות והנסיעות${me.weeklyOff ? '' : ' · סיכום בוואטסאפ פועל'}`) : null,
@@ -896,6 +980,12 @@ window.createSettings = function createSettings(ctx) {
     go,
     back() {
       if (!page) return false;
+      // בתוך פנייה: חזרה לרשימת הפניות
+      if (page === 'support' && supportOpen) {
+        supportOpen = null;
+        ctx.render();
+        return true;
+      }
       page = page === 'groups' ? 'filters' : page === 'tgGroups' ? (ctx.me()?.telegram?.connected ? 'filters' : 'telegram') : page === 'chatMute' ? 'alerts' : null;
       if (page === 'telegram') tg.loaded = false;
       if (page === null) tg.stage = 'idle';

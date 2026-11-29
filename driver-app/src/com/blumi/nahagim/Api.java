@@ -39,6 +39,8 @@ final class Api {
         c.setInstanceFollowRedirects(false);
         c.setUseCaches(false);
         c.setRequestProperty("Accept", "application/json");
+        // The server offers an update when a newer version is out
+        c.setRequestProperty("X-App-Version", BuildInfo.VERSION);
         if (!token.isEmpty()) c.setRequestProperty("Authorization", "Bearer " + token);
         return c;
     }

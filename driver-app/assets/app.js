@@ -490,7 +490,7 @@
 
   // הקבוצה של הנסיעה, כמו צ'אט: ההודעות האחרונות שהבוט ראה
   async function groupSheet(ride) {
-    if (!ride.groupJid) throw new Error('אפשר לראות רק קבוצות וואטסאפ');
+    if (!ride.groupJid) throw new Error('ההודעות של הקבוצה הזו לא זמינות');
     if (!chats.isPaired()) {
       sheet(h('h2', null, ride.group || 'קבוצה'),
         h('p', null, 'כדי לראות את הקבוצה, חבר קודם את הצ\'אטים בלשונית וואטסאפ. כך ההודעות עוברות מוצפנות.'),
@@ -924,7 +924,9 @@
     const fresh = freshRides().length;
     const unread = chats.unread();
     return TABS.map(([id, label, glyph]) => {
-      const count = id === 'rides' ? fresh : id === 'chats' ? unread : 0;
+      // בהגדרות: תשובות חדשות מהמנהל, ועדכון אפליקציה זמין
+      const settingsCount = (state.me?.support?.unread || 0) + (state.me?.appUpdate ? 1 : 0);
+      const count = id === 'rides' ? fresh : id === 'chats' ? unread : id === 'settings' ? settingsCount : 0;
       return button([h('span', { className: 'pill' }, icon(glyph)), label, count ? h('span', { className: 'count' }, count) : null],
         () => {
           if (state.tab === id && id === 'settings') settings.back();
@@ -1019,6 +1021,33 @@
     // לא מוחקים לנהג את מה שהוא מקליד
     if (!typing()) render();
     if (!state.offline) openFromNotification();
+    if (!state.offline) offerUpdate();
+  }
+
+  // גרסה חדשה של האפליקציה: מציעים פעם אחת לכל גרסה (לא חובה). אחר כך זה נשאר כשורה בהגדרות
+  let updateOffered = false;
+  function offerUpdate() {
+    const update = state.me?.appUpdate;
+    if (!update || updateOffered || typing() || document.querySelector('.overlay')) return;
+    if (pref('updateSkipped', '') === update.version) return;
+    updateOffered = true;
+    updateSheet(update);
+  }
+  function updateSheet(update) {
+    sheet(
+      h('h2', null, `📲 גרסה חדשה: ${update.version}`),
+      h('p', { className: 'muted' }, `אצלך גרסה ${device().version}. מומלץ לעדכן, לא חובה.`),
+      update.notes?.length ? h('ul', { className: 'update-notes' }, update.notes.map((n) => h('li', null, n))) : null,
+      button('עדכן עכשיו', () => {
+        closeSheet();
+        if (native.openUpdate) native.openUpdate();
+        toast('ההורדה נפתחת. אחרי שהיא מסתיימת, לוחצים על הקובץ ומתקינים.');
+      }, 'primary wide'),
+      button('אחר כך', () => {
+        setPref('updateSkipped', update.version);
+        closeSheet();
+        toast('אפשר לעדכן בכל רגע מההגדרות');
+      }, 'link wide'));
   }
 
   async function start() {
@@ -1100,6 +1129,7 @@
       const km = native.distance(ride.pickup.lat, ride.pickup.lng);
       return km >= 0 ? etaMinutes(km) : null;
     },
+    updateSheet: (update) => updateSheet(update),
     // בורר קבוצות אחיד, לקבלת נסיעות ולרשימות הפצה: חיפוש, ושורה לכל קבוצה עם מתג (ועוד כפתור אם צריך)
     groupPicker({ groups, isOn, onToggle, note = () => '', extra = null, empty = 'אין קבוצות', query = '', onQuery = null, hide = null }) {
       const box = h('div', { className: 'group-list group-pick' });

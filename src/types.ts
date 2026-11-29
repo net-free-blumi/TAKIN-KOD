@@ -266,6 +266,9 @@ export interface DriverSearchHistoryItem {
   durationMinutes: number;
   status: 'active' | 'completed' | 'cancelled';
   matchesCount: number;
+  claimsCount?: number;
+  startedAtMs?: number;
+  endedAtMs?: number;
 }
 
 export interface DriverActivityItem {
@@ -276,6 +279,15 @@ export interface DriverActivityItem {
   currentSearch?: string;
   lastActive: string;
   status: string;
+  avgSearchMinutes?: number;
+  avgMinutesPerDay?: number;
+  activeDays?: number;
+  ridesReceived?: number;
+  claims?: number;
+  appVersion?: string;
+  appLastActive?: string;
+  appDays?: number;
+  lastSearch?: string;
   recentSearches?: DriverSearchHistoryItem[];
   hourlyActivity?: HourlyTrafficPoint[];
   searchCategories?: SearchCategoryStat[];
@@ -285,6 +297,8 @@ export interface AnalyticsSummary {
   ok: boolean;
   totalSearchesTracked: number;
   avgSearchDurationMinutes: number;
+  periodDays?: number;
+  totalSearchMinutes?: number;
   activeSearchesNow: number;
   peakHour: string;
   topSearchCategory: string;

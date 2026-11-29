@@ -236,7 +236,7 @@ export const MainScreenAnalytics: React.FC<MainScreenAnalyticsProps> = ({
             <Flame className="w-4 h-4 text-amber-400" />
           </div>
           <div className="text-lg sm:text-xl font-black text-amber-400 tracking-wide">
-            {data?.peakHour || '20:00 - 22:30'}
+            {data?.peakHour || 'אין עדיין נתונים'}
           </div>
           <div className="mt-2 text-[11px] text-slate-400">
             עומס הודעות סדרנים מקסימלי
@@ -265,7 +265,7 @@ export const MainScreenAnalytics: React.FC<MainScreenAnalyticsProps> = ({
           </div>
           <div className="flex items-baseline gap-1.5">
             <span className="text-xl sm:text-2xl font-black text-emerald-400">
-              {data?.avgSearchDurationMinutes || 44}
+              {data?.avgSearchDurationMinutes ?? 0}
             </span>
             <span className="text-xs text-slate-300 font-bold">דקות</span>
           </div>
@@ -461,9 +461,9 @@ export const MainScreenAnalytics: React.FC<MainScreenAnalyticsProps> = ({
           <div className="rounded-xl bg-[#090d14] border border-[#1d293a] p-4 sm:p-5">
             <div className="grid grid-cols-7 gap-2 sm:gap-4 items-end h-52 sm:h-64 pt-6 pb-2">
               {data.dailyStats.map((day, idx) => {
-                const maxScanned = Math.max(...data.dailyStats.map((d) => d.scanned), 600);
+                const maxScanned = Math.max(...data.dailyStats.map((d) => d.scanned), 1);
                 const heightPercent = Math.min(100, Math.round((day.scanned / maxScanned) * 100));
-                const sentPercent = Math.min(100, Math.round((day.sent / day.scanned) * 100)) || 18;
+                const sentPercent = day.scanned ? Math.min(100, Math.round((day.sent / day.scanned) * 100)) : 0;
                 const isSelected = selectedDayIndex === idx;
 
                 return (
@@ -607,14 +607,15 @@ export const MainScreenAnalytics: React.FC<MainScreenAnalyticsProps> = ({
             {/* 24-Hour Traffic Histogram */}
             <div className="lg:col-span-7 rounded-xl bg-[#090d14] border border-[#1d293a] p-4 space-y-3">
               <div className="flex items-center justify-between text-xs text-slate-400 border-b border-[#192434] pb-2">
-                <span>עומס נסיעות לאורך שעות היום (שיא ב-20:00–22:30)</span>
-                <span className="text-amber-400 font-bold">שעות ערב פעילות במיוחד</span>
+                <span>נסיעות שנשלחו לפי שעה (7 ימים אחרונים)</span>
+                <span className="text-amber-400 font-bold">שיא: {data?.peakHour || '—'}</span>
               </div>
 
-              <div className="grid grid-cols-10 sm:grid-cols-10 gap-1 sm:gap-1.5 items-end h-36 pt-4">
-                {(data?.hourlyTraffic || []).slice(0, 20).map((hourItem) => {
-                  const isPeak = hourItem.hour >= '20:00' && hourItem.hour <= '22:30';
-                  const height = Math.min(100, Math.round((hourItem.ridesCount / 80) * 100));
+              <div className="grid grid-cols-12 gap-1 sm:gap-1.5 items-end h-36 pt-4">
+                {(data?.hourlyTraffic || []).map((hourItem, _i, all) => {
+                  const maxRides = Math.max(...all.map((x) => x.ridesCount), 1);
+                  const isPeak = hourItem.hour === data?.peakHour;
+                  const height = Math.min(100, Math.round((hourItem.ridesCount / maxRides) * 100));
 
                   return (
                     <div

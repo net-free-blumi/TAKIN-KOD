@@ -24,7 +24,8 @@ import {
   fetchUsersList,
   fetchErrors,
   clearErrors,
-  sendBroadcast
+  sendBroadcast,
+  getSupport
 } from './services/api.ts';
 import { loadShortcuts, saveShortcuts } from './services/shortcuts.ts';
 import { loadSpamRules, saveSpamRules, cleanRideMessage } from './services/spamCleaner.ts';
@@ -43,6 +44,7 @@ import { UsersManagementModal } from './components/UsersManagementModal.tsx';
 import { BugTrackerModal } from './components/BugTrackerModal.tsx';
 import { BroadcastModal } from './components/BroadcastModal.tsx';
 import { BillingModal } from './components/BillingModal.tsx';
+import { SupportModal } from './components/SupportModal.tsx';
 import { AnalyticsModal } from './components/AnalyticsModal.tsx';
 import { MainScreenAnalytics } from './components/MainScreenAnalytics.tsx';
 import { LoginScreen } from './components/LoginScreen.tsx';
@@ -87,6 +89,9 @@ export default function App() {
   const [telegramTargetPhone, setTelegramTargetPhone] = useState<string>('');
   const [broadcastModalOpen, setBroadcastModalOpen] = useState(false);
   const [billingModalOpen, setBillingModalOpen] = useState(false);
+  // פניות של נהגים: חלון, ומונה הודעות שהמנהל עוד לא קרא
+  const [supportModalOpen, setSupportModalOpen] = useState(false);
+  const [supportUnread, setSupportUnread] = useState(0);
   // 'app' = נפתח עם הודעה מוכנה וקישור קבוע להורדת אפליקציית הנהגים
   const [broadcastPreset, setBroadcastPreset] = useState<'app' | null>(null);
   const [analyticsModalOpen, setAnalyticsModalOpen] = useState(false);
@@ -214,6 +219,15 @@ export default function App() {
       if (pollTimerRef.current) clearInterval(pollTimerRef.current);
     };
   }, [token, currentInterval, config.useDemoMode, refreshData]);
+
+  // פניות חדשות מנהגים: בדיקה כל דקה
+  useEffect(() => {
+    if (!token || config.useDemoMode) return;
+    const check = () => getSupport().then((r) => setSupportUnread(r.unread || 0)).catch(() => {});
+    check();
+    const t = setInterval(check, 60000);
+    return () => clearInterval(t);
+  }, [token, config.useDemoMode]);
 
   // Handle Login
   const handleLogin = async (password: string) => {
@@ -421,6 +435,8 @@ export default function App() {
         onOpenBroadcastModal={() => { setBroadcastPreset(null); setBroadcastModalOpen(true); }}
         onOpenAppLinkBroadcast={() => { setBroadcastPreset('app'); setBroadcastModalOpen(true); }}
         onOpenBillingModal={() => setBillingModalOpen(true)}
+        onOpenSupportModal={config.useDemoMode ? undefined : () => setSupportModalOpen(true)}
+        supportUnread={supportUnread}
         onOpenAnalyticsModal={() => setAnalyticsModalOpen(true)}
         onOpenBugModal={() => setBugModalOpen(true)}
         onOpenLegalModal={handleOpenLegalTab}
@@ -637,6 +653,12 @@ export default function App() {
       <BillingModal
         isOpen={billingModalOpen}
         onClose={() => setBillingModalOpen(false)}
+      />
+
+      <SupportModal
+        isOpen={supportModalOpen}
+        onClose={() => setSupportModalOpen(false)}
+        onUnreadChange={setSupportUnread}
       />
 
       {/* Analytics & Graphs Modal */}

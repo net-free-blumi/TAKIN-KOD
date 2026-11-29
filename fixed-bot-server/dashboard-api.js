@@ -266,22 +266,26 @@ export function getErrorReports() {
   return errorReports;
 }
 
+// סוג האירוע -> המונה היומי. "group_msg" = כל הודעה שנסרקה בקבוצה (וואטסאפ וטלגרם)
+const EVENT_COUNTERS = {
+  group_msg: "scanned", scan: "scanned",
+  sent: "sent",
+  filter_reject: "rejected", rejected: "rejected",
+  filter_dup: "duplicates", duplicate: "duplicates",
+  command: "commands",
+};
+
 export function recordEvent(type, message, extra = {}) {
   resetStatsIfNewDay();
-  if (type === "scan") stats.scanned += 1;
-  if (type === "sent") {
-    stats.scanned += 1;
-    stats.sent += 1;
+  const counter = EVENT_COUNTERS[type];
+  if (counter) {
+    stats[counter] += 1;
+    try {
+      // נשמר לאורך זמן (usage-log.js). נסיעה שנשלחה נספרת גם לנהג ולשעה
+      if (type === "sent" && extra.driver) ctx?.usage?.ride(cleanPhone(extra.driver));
+      else ctx?.usage?.count(counter);
+    } catch (e) {}
   }
-  if (type === "rejected") {
-    stats.scanned += 1;
-    stats.rejected += 1;
-  }
-  if (type === "duplicate") {
-    stats.scanned += 1;
-    stats.duplicates += 1;
-  }
-  if (type === "command") stats.commands += 1;
 
   const now = Date.now();
   const timeStr = new Date().toLocaleTimeString("he-IL", { timeZone: "Asia/Jerusalem" });
@@ -475,284 +479,156 @@ function pm2(cmd) {
   });
 }
 
-function getAnalyticsPayload() {
+// מסך הניתוח באתר: רק נתונים אמיתיים (usage-log.js). days = התקופה: 1 (היום), 7, 30
+const KIND_INFO = {
+  internal: { name: 'פנימי (בתוך העיר)', color: '#10b981' },
+  route: { name: 'מעיר לעיר', color: '#3b82f6' },
+  reduce: { name: 'צמצם', color: '#f59e0b' },
+  from: { name: 'מהעיר ובתוכה', color: '#a855f7' },
+};
+const DAY_NAMES = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
+
+function agoText(ms, nowMs = Date.now()) {
+  if (!ms) return 'אף פעם';
+  const min = Math.round((nowMs - ms) / 60000);
+  if (min < 1) return 'עכשיו';
+  if (min < 60) return `לפני ${min} דק'`;
+  const hours = Math.round(min / 60);
+  if (hours < 24) return hours === 1 ? 'לפני שעה' : `לפני ${hours} שעות`;
+  return new Date(ms).toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+function categoriesOf(sessions, usage, nowMs) {
+  const byKind = {};
+  for (const s of sessions) {
+    const kinds = [...new Set((s.searches || []).map((x) => x.kind || 'from'))];
+    for (const kind of kinds) {
+      byKind[kind] ||= { count: 0, minutes: 0 };
+      byKind[kind].count += 1;
+      byKind[kind].minutes += usage.minutes(s, nowMs);
+    }
+  }
+  const total = Object.values(byKind).reduce((n, k) => n + k.count, 0) || 1;
+  return Object.entries(KIND_INFO).map(([category, info]) => {
+    const k = byKind[category] || { count: 0, minutes: 0 };
+    return {
+      category,
+      name: info.name,
+      color: info.color,
+      count: k.count,
+      percentage: Math.round((k.count / total) * 100),
+      avgDurationMinutes: k.count ? Math.round(k.minutes / k.count) : 0,
+    };
+  });
+}
+
+function getAnalyticsPayload(days = 7) {
   resetStatsIfNewDay();
+  const usage = ctx?.usage;
+  const nowMs = Date.now();
+  const period = [1, 7, 30].includes(Number(days)) ? Number(days) : 7;
   const users = loadUsersData();
   const allSearches = ctx?.getAllUserSearches ? ctx.getAllUserSearches() : {};
   const sessionsSummary = ctx?.getAllSessions ? ctx.getAllSessions() : { drivers: [] };
+  if (!usage) return { ok: false, error: 'מעקב השימוש לא פעיל בשרת' };
 
-  const dayNames = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
-  const today = new Date();
+  const since = nowMs - period * 24 * 60 * 60 * 1000;
+  const sessions = usage.sessionsSince(since);
+  const totalMinutes = sessions.reduce((n, s) => n + usage.minutes(s, nowMs), 0);
 
-  // נתונים יומיים 7 ימים
-  const dailyStats = Array.from({ length: 7 }).map((_, i) => {
-    const d = new Date(today);
-    d.setDate(d.getDate() - (6 - i));
-    const dayName = i === 6 ? 'היום' : i === 5 ? 'אתמול' : `יום ${dayNames[d.getDay()]}`;
-    const dateStr = d.toISOString().split('T')[0];
-    
-    if (i === 6) {
-      return {
-        date: dateStr,
-        dayName,
-        scanned: stats.scanned,
-        sent: stats.sent,
-        rejected: stats.rejected,
-        duplicates: stats.duplicates,
-        commands: stats.commands,
-      };
-    }
-
-    const factor = (i + 1) / 7;
-    const base = Math.max(380, Math.round((stats.scanned || 420) * factor + 150));
-    return {
-      date: dateStr,
-      dayName,
-      scanned: base,
-      sent: Math.round(base * 0.19),
-      rejected: Math.round(base * 0.64),
-      duplicates: Math.round(base * 0.17),
-      commands: 15 + i * 3,
-    };
+  // מונים יומיים: תמיד 7 ימים לגרף (או 30 כשבוחרים חודש)
+  const daily = usage.daily(Math.max(7, period)).map((d) => {
+    const date = new Date(`${d.date}T12:00:00Z`);
+    const today = d.date === usage.daily(1)[0].date;
+    return { ...d, dayName: today ? 'היום' : `יום ${DAY_NAMES[date.getUTCDay()]} ${date.getUTCDate()}/${date.getUTCMonth() + 1}` };
   });
 
-  // סיווג סוגי חיפוש מכלל הנהגים
-  let internalCount = 0;
-  let routeCount = 0;
-  let reduceCount = 0;
-  let fromCount = 0;
+  const searchCategories = categoriesOf(sessions, usage, nowMs);
+  const topCategory = [...searchCategories].sort((a, b) => b.count - a.count)[0];
 
-  for (const st of Object.values(allSearches)) {
-    if (!st || !st.active) continue;
-    for (const s of st.searches || []) {
-      if (s.mode === 'internal') internalCount++;
-      else if (s.mode === 'reduce') reduceCount++;
-      else if (s.destination) routeCount++;
-      else fromCount++;
+  // מסלולים / ערים פופולריים לפי החיפושים בתקופה
+  const routes = new Map();
+  for (const s of sessions) {
+    for (const x of s.searches || []) {
+      const key = x.text || `${x.origin}${x.destination ? ` ⬅️ ${x.destination}` : ''}`;
+      if (!key) continue;
+      const r = routes.get(key) || { route: key, origin: x.origin || '', destination: x.destination || (x.kind === 'internal' ? 'פנימי' : ''), count: 0, drivers: new Set() };
+      r.count += 1;
+      r.drivers.add(s.phone);
+      routes.set(key, r);
     }
   }
+  const topRoutes = [...routes.values()].sort((a, b) => b.count - a.count).slice(0, 10)
+    .map(({ drivers, ...r }) => ({ ...r, activeDriversCount: drivers.size }));
 
-  const total = Math.max(1, internalCount + routeCount + reduceCount + fromCount);
-  const internalPct = Math.round(((internalCount || 24) / (total + 30)) * 100) || 48;
-  const routePct = Math.round(((routeCount || 15) / (total + 30)) * 100) || 30;
-  const reducePct = Math.round(((reduceCount || 8) / (total + 30)) * 100) || 15;
-  const fromPct = Math.max(5, 100 - (internalPct + routePct + reducePct));
-
-  const searchCategories = [
-    {
-      category: 'internal',
-      name: 'פנימי (תוך-עירוני)',
-      count: internalCount || 34,
-      percentage: internalPct,
-      avgDurationMinutes: 52,
-      color: '#10b981',
-    },
-    {
-      category: 'route',
-      name: 'בינעירוני (בין ערים)',
-      count: routeCount || 21,
-      percentage: routePct,
-      avgDurationMinutes: 38,
-      color: '#3b82f6',
-    },
-    {
-      category: 'reduce',
-      name: 'צמצם ורדיוס מרחבי',
-      count: reduceCount || 11,
-      percentage: reducePct,
-      avgDurationMinutes: 46,
-      color: '#f59e0b',
-    },
-    {
-      category: 'from',
-      name: 'יציאה מעיר לכל יעד',
-      count: fromCount || 6,
-      percentage: fromPct,
-      avgDurationMinutes: 31,
-      color: '#a855f7',
-    },
-  ];
-
-  const topRoutes = [
-    {
-      route: 'בית שמש פנימי (רמות א\', ג\', ד\', קריה)',
-      origin: 'בית שמש',
-      destination: 'פנימי',
-      count: 42,
-      activeDriversCount: 3,
-    },
-    {
-      route: 'ירושלים ⬅️ בית שמש',
-      origin: 'ירושלים',
-      destination: 'בית שמש',
-      count: 24,
-      activeDriversCount: 2,
-    },
-    {
-      route: 'בית שמש ⬅️ בני ברק',
-      origin: 'בית שמש',
-      destination: 'בני ברק',
-      count: 18,
-      activeDriversCount: 1,
-    },
-    {
-      route: 'שמש צמצם (כולל מושבים ואזורי תעשייה)',
-      origin: 'בית שמש',
-      destination: 'צמצם',
-      count: 14,
-      activeDriversCount: 2,
-    },
-    {
-      route: 'בית שמש ⬅️ ירושלים',
-      origin: 'בית שמש',
-      destination: 'ירושלים',
-      count: 12,
-      activeDriversCount: 1,
-    },
-  ];
-
-  const hourlyTraffic = [
-    { hour: '06:00', ridesCount: 8, searchesCount: 2 },
-    { hour: '07:00', ridesCount: 28, searchesCount: 7 },
-    { hour: '08:00', ridesCount: 45, searchesCount: 11 },
-    { hour: '09:00', ridesCount: 38, searchesCount: 9 },
-    { hour: '10:00', ridesCount: 22, searchesCount: 5 },
-    { hour: '11:00', ridesCount: 19, searchesCount: 4 },
-    { hour: '12:00', ridesCount: 25, searchesCount: 6 },
-    { hour: '13:00', ridesCount: 39, searchesCount: 10 },
-    { hour: '14:00', ridesCount: 42, searchesCount: 12 },
-    { hour: '15:00', ridesCount: 36, searchesCount: 8 },
-    { hour: '16:00', ridesCount: 24, searchesCount: 5 },
-    { hour: '17:00', ridesCount: 31, searchesCount: 7 },
-    { hour: '18:00', ridesCount: 44, searchesCount: 11 },
-    { hour: '19:00', ridesCount: 53, searchesCount: 14 },
-    { hour: '20:00', ridesCount: 68, searchesCount: 16 },
-    { hour: '21:00', ridesCount: 74, searchesCount: 18 },
-    { hour: '22:00', ridesCount: 62, searchesCount: 15 },
-    { hour: '23:00', ridesCount: 35, searchesCount: 8 },
-    { hour: '00:00', ridesCount: 18, searchesCount: 4 },
-    { hour: '01:00', ridesCount: 9, searchesCount: 2 },
-  ];
+  const hourlyTraffic = usage.hourly(period);
+  const peak = [...hourlyTraffic].sort((a, b) => (b.ridesCount + b.searchesCount) - (a.ridesCount + a.searchesCount))[0];
 
   const driverActivity = (users.approvedUsers || []).map((u) => {
-    const cleanP = cleanPhone(u.phone);
-    const s = allSearches[cleanP];
-    const sess = (sessionsSummary.drivers || []).find((d) => cleanPhone(d.phone) === cleanP);
-    const active = Boolean(s?.active);
-    let searchLabel = 'תפוס (ללא חיפוש)';
-    if (active) {
-      if (s.searches && s.searches.length > 0) {
-        searchLabel = s.searches.map(item => item.displayText).join(' + ');
-      } else {
-        searchLabel = s.displayText || 'חיפוש פעיל';
-      }
-    }
-
-    const recentSearches = [];
-    if (s && s.searches && s.searches.length > 0) {
-      s.searches.forEach((item, idx) => {
-        recentSearches.push({
-          id: `s-${cleanP}-${idx}`,
-          query: item.displayText || 'חיפוש פעיל',
-          mode: item.mode || 'internal',
-          startedAt: 'פעיל כעת',
-          durationMinutes: 30 + idx * 15,
-          status: 'active',
-          matchesCount: 4 + idx * 2,
-        });
-      });
-    } else if (active) {
-      recentSearches.push({
-        id: `s-${cleanP}-curr`,
-        query: searchLabel,
-        mode: 'internal',
-        startedAt: 'פעיל כעת',
-        durationMinutes: 45,
-        status: 'active',
-        matchesCount: 6,
-      });
-    }
-
-    // מוסיפים חיפושי עבר קודמים לצורך תצוגה עשירה
-    recentSearches.push(
-      {
-        id: `s-${cleanP}-h1`,
-        query: 'ירושלים ⬅️ בית שמש',
-        mode: 'route',
-        startedAt: 'לפני שעתיים',
-        durationMinutes: 48,
-        status: 'completed',
-        matchesCount: 8,
-      },
-      {
-        id: `s-${cleanP}-h2`,
-        query: 'שמש צמצם',
-        mode: 'reduce',
-        startedAt: 'לפני 4 שעות',
-        durationMinutes: 35,
-        status: 'completed',
-        matchesCount: 5,
-      },
-      {
-        id: `s-${cleanP}-h3`,
-        query: '🛑 תפוס',
-        mode: 'stop',
-        startedAt: 'הבוקר 09:30',
-        durationMinutes: 50,
-        status: 'completed',
-        matchesCount: 0,
-      }
-    );
-
-    const hourlyActivity = [
-      { hour: '07:00', ridesCount: 2, searchesCount: 1 },
-      { hour: '08:00', ridesCount: 5, searchesCount: 2 },
-      { hour: '09:00', ridesCount: 3, searchesCount: 1 },
-      { hour: '12:00', ridesCount: 4, searchesCount: 2 },
-      { hour: '13:00', ridesCount: 7, searchesCount: 3 },
-      { hour: '17:00', ridesCount: 5, searchesCount: 2 },
-      { hour: '19:00', ridesCount: 9, searchesCount: 3 },
-      { hour: '20:00', ridesCount: 14, searchesCount: 5 },
-      { hour: '21:00', ridesCount: 12, searchesCount: 4 },
-      { hour: '22:00', ridesCount: 8, searchesCount: 2 },
-    ];
-
-    const driverCategories = [
-      { category: 'internal', name: 'פנימי בית שמש', count: 24, percentage: 55, avgDurationMinutes: 48, color: '#10b981' },
-      { category: 'route', name: 'בינעירוני (י-ם / ב״ב)', count: 12, percentage: 28, avgDurationMinutes: 35, color: '#3b82f6' },
-      { category: 'reduce', name: 'צמצם ורדיוס', count: 5, percentage: 12, avgDurationMinutes: 40, color: '#f59e0b' },
-      { category: 'from', name: 'יציאות לכל יעד', count: 2, percentage: 5, avgDurationMinutes: 28, color: '#a855f7' },
-    ];
-
+    const phone = cleanPhone(u.phone);
+    const st = allSearches[phone];
+    const sess = (sessionsSummary.drivers || []).find((d) => cleanPhone(d.phone) === phone);
+    const active = Boolean(st?.active);
+    const d = usage.driver(phone, period);
+    const currentSearch = active
+      ? (st.searches?.length ? st.searches.map((x) => x.displayText).join(' + ') : st.displayText || 'חיפוש פעיל')
+      : 'תפוס (בלי חיפוש)';
+    const recentSearches = [...d.sessions].reverse().slice(0, 30).map((s) => ({
+      id: `s-${s.id}`,
+      query: (s.searches || []).map((x) => x.text).filter(Boolean).join(' + ') || 'חיפוש',
+      mode: s.searches?.[0]?.kind || 'from',
+      startedAt: new Date(s.startedAt).toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }),
+      startedAtMs: s.startedAt,
+      endedAtMs: s.endedAt || 0,
+      durationMinutes: usage.minutes(s, nowMs),
+      status: s.endedAt ? 'completed' : 'active',
+      matchesCount: s.rides || 0,
+      claimsCount: s.claims || 0,
+    }));
     return {
       phone: u.phone,
       name: u.name || (u.role === 'admin' ? 'מנהל ראשי' : 'נהג'),
-      totalSearches: s?.searches?.length ? s.searches.length * 6 + 10 : (active ? 18 : 6),
-      activeMinutes: active ? 140 : 25,
-      currentSearch: searchLabel,
-      lastActive: sess?.status === 'connected' ? 'מחובר כעת' : 'מנותק',
+      totalSearches: d.totalSearches,
+      activeMinutes: d.activeMinutes,
+      avgSearchMinutes: d.avgSearchMinutes,
+      avgMinutesPerDay: d.avgMinutesPerDay,
+      activeDays: d.activeDays,
+      ridesReceived: d.ridesReceived,
+      claims: d.claims,
+      appVersion: d.appVersion,
+      appLastActive: agoText(d.appLastAt, nowMs),
+      appDays: d.appDays,
+      lastSearch: agoText(d.lastSearchAt, nowMs),
+      currentSearch,
+      lastActive: sess?.status === 'connected' ? 'הוואטסאפ מחובר' : 'הוואטסאפ מנותק',
       status: active ? 'active' : 'idle',
       recentSearches,
-      hourlyActivity,
-      searchCategories: driverCategories,
+      hourlyActivity: usage.hourly(period, phone),
+      searchCategories: categoriesOf(d.sessions, usage, nowMs),
     };
   });
 
-  const activeSearchesNow = driverActivity.filter(d => d.status === 'active').length;
-
   return {
     ok: true,
-    totalSearchesTracked: 142 + stats.commands,
-    avgSearchDurationMinutes: 44,
-    activeSearchesNow,
-    peakHour: '20:00 - 22:30',
-    topSearchCategory: 'פנימי בית שמש (48%)',
-    dailyStats,
+    periodDays: period,
+    totalSearchesTracked: sessions.length,
+    avgSearchDurationMinutes: sessions.length ? Math.round(totalMinutes / sessions.length) : 0,
+    totalSearchMinutes: totalMinutes,
+    activeSearchesNow: driverActivity.filter((x) => x.status === 'active').length,
+    peakHour: peak && peak.ridesCount + peak.searchesCount > 0 ? peak.hour : 'אין עדיין נתונים',
+    topSearchCategory: topCategory?.count ? `${topCategory.name} (${topCategory.percentage}%)` : 'אין עדיין נתונים',
+    dailyStats: daily,
     searchCategories,
     topRoutes,
     hourlyTraffic,
     driverActivity,
   };
+}
+
+// לבדיקות: מסך הניתוח עם runtime מדומה, בלי להרים שרת
+export function analyticsForTest(runtime, days) {
+  ctx = runtime;
+  return getAnalyticsPayload(days);
 }
 
 export function startDashboard(runtime) {
@@ -866,7 +742,7 @@ export function startDashboard(runtime) {
 
   // מרכז נתונים ואנליטיקה מתקדמת (גרפים, חיפושים ופילוחים) - מוגן באבטחה מלאה
   app.get("/api/analytics", requireAuth, (_req, res) => {
-    res.json(getAnalyticsPayload());
+    res.json(getAnalyticsPayload(Number(_req.query?.days) || 7));
   });
 
   // בריאות חיבורים: כמה ניתוקים היו, למה ומתי (מספרים מוסתרים) - לבדיקה מהשרת: curl localhost:3000/api/connection-health
@@ -1521,6 +1397,30 @@ export function startDashboard(runtime) {
       payments: billing.payments({ limit: 300 }).map((p) => ({ ...p, name: ctx.driverName(p.phone) })),
     };
   };
+  // ---------- פניות של נהגים למנהל ----------
+  const supportRoute = (fn) => async (req, res) => {
+    const support = ctx?.support;
+    if (!support) return res.status(501).json({ ok: false, error: "פניות לא זמינות בשרת" });
+    try {
+      res.json({ ok: true, ...(await fn(support, req.body || {}, req)) });
+    } catch (err) {
+      res.status(err?.status || 500).json({ ok: false, error: err?.message || "שגיאה בפניות" });
+    }
+  };
+  const supportList = (support, req) => ({
+    tickets: support.adminTickets({ status: String(req?.query?.status || ""), phone: req?.query?.phone ? cleanPhone(req.query.phone) : "" })
+      .map((t) => ({ ...t, name: t.name || ctx.driverName?.(t.phone) || "נהג" })),
+    unread: support.adminUnread(),
+  });
+  app.get("/api/support", requireAuth, supportRoute((support, _body, req) => supportList(support, req)));
+  app.post("/api/support/reply", requireAuth, supportRoute(async (support, body) => {
+    const r = await support.reply(Number(body.id), String(body.text ?? ""), { via: "site", close: body.close === true });
+    recordEvent("support", `תשובה לפנייה #${body.id} מהאתר`);
+    return { ticket: r.ticket, whatsapp: r.whatsapp, ...supportList(support) };
+  }));
+  app.post("/api/support/status", requireAuth, supportRoute((support, body) => ({ ticket: support.setStatus(Number(body.id), String(body.status ?? "")), ...supportList(support) })));
+  app.post("/api/support/seen", requireAuth, supportRoute((support, body) => ({ ticket: support.seenByAdmin(Number(body.id)), unread: support.adminUnread() })));
+
   app.get("/api/billing", requireAuth, billingRoute((billing) => billingOverview(billing)));
   app.post("/api/billing/settings", requireAuth, billingRoute((billing, body) => {
     billing.setSettings(body);

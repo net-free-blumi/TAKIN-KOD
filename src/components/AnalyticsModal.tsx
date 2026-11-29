@@ -43,14 +43,19 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
   const [hoveredDay, setHoveredDay] = useState<number | null>(null);
   const [hoveredHour, setHoveredHour] = useState<number | null>(null);
   const [selectedDriverPhone, setSelectedDriverPhone] = useState<string>(initialSelectedDriverPhone);
+  // התקופה: היום, 7 ימים או 30 ימים. כל המספרים אמיתיים מהשרת (usage-log.js)
+  const [days, setDays] = useState<1 | 7 | 30>(7);
+  const [loadError, setLoadError] = useState('');
+  const periodText = days === 1 ? 'היום' : `ב-${days} הימים האחרונים`;
 
-  const loadData = async () => {
+  const loadData = async (period: number = days) => {
     setLoading(true);
+    setLoadError('');
     try {
-      const res = await fetchAnalyticsApi(approvedUsers);
+      const res = await fetchAnalyticsApi(approvedUsers, period);
       setData(res);
-    } catch {
-      // fallback handled in fetchAnalyticsApi
+    } catch (e: any) {
+      setLoadError(e?.message || 'לא הצלחתי לטעון נתונים מהשרת');
     } finally {
       setLoading(false);
     }
@@ -126,7 +131,7 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
 
           <div className="flex items-center gap-2">
             <button
-              onClick={loadData}
+              onClick={() => loadData()}
               disabled={loading}
               className="p-2 rounded-xl bg-[#141d2b] hover:bg-[#1b273a] text-slate-300 hover:text-white border border-[#24354c] transition-all cursor-pointer"
               title="רענן נתונים"
@@ -152,6 +157,17 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
               <Filter className="w-3.5 h-3.5 text-teal-400" />
               סינון נתונים לפי:
             </span>
+
+            {/* התקופה */}
+            {([1, 7, 30] as const).map((p) => (
+              <button
+                key={p}
+                onClick={() => { setDays(p); loadData(p); }}
+                className={`px-2.5 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer ${days === p ? 'bg-sky-500 text-slate-950' : 'bg-[#121a26] text-slate-300 hover:text-white border border-[#223348]'}`}
+              >
+                {p === 1 ? 'היום' : `${p} ימים`}
+              </button>
+            ))}
 
             {/* All Drivers Button */}
             <button
@@ -220,6 +236,10 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
           )}
         </div>
 
+        {loadError && (
+          <div className="mx-4 mt-3 px-3 py-2 rounded-lg bg-rose-950/60 border border-rose-500/40 text-rose-200 text-sm shrink-0">{loadError}</div>
+        )}
+
         {/* Quick KPI Cards (Dynamically changes between All Drivers & Specific Driver) */}
         <div className="p-4 sm:p-5 grid grid-cols-2 lg:grid-cols-4 gap-3 bg-[#080d14] border-b border-[#1a2636] shrink-0">
           {selectedDriverObj ? (
@@ -241,27 +261,27 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
 
               <div className="p-3.5 rounded-xl bg-[#0e1623] border border-[#1e2d42] relative overflow-hidden">
                 <div className="flex items-center justify-between text-slate-400 text-[11px] mb-1">
-                  <span>זמן פעילות היום</span>
+                  <span>זמן חיפוש {periodText}</span>
                   <Clock className="w-3.5 h-3.5 text-blue-400" />
                 </div>
                 <div className="text-xl sm:text-2xl font-black text-blue-300 font-mono flex items-baseline gap-1">
                   {selectedDriverObj.activeMinutes} <span className="text-xs font-sans text-slate-400 font-normal">דקות</span>
                 </div>
                 <div className="text-[10px] text-slate-400 mt-1">
-                  זמן חיפוש מצטבר היום
+                  ממוצע לחיפוש: {selectedDriverObj.avgSearchMinutes ?? 0} דק' · ליום פעיל: {selectedDriverObj.avgMinutesPerDay ?? 0} דק'
                 </div>
               </div>
 
               <div className="p-3.5 rounded-xl bg-[#0e1623] border border-[#1e2d42] relative overflow-hidden">
                 <div className="flex items-center justify-between text-slate-400 text-[11px] mb-1">
-                  <span>סך חיפושים שבוצעו</span>
+                  <span>חיפושים {periodText}</span>
                   <Flame className="w-3.5 h-3.5 text-amber-400" />
                 </div>
                 <div className="text-xl sm:text-2xl font-black text-amber-300 font-mono">
                   {selectedDriverObj.totalSearches} <span className="text-xs font-sans text-slate-400 font-normal">חיפושים</span>
                 </div>
                 <div className="text-[10px] text-amber-400/80 mt-1">
-                  פקודות שנשלחו לבוט היום
+                  {selectedDriverObj.activeDays ?? 0} ימים פעילים · {selectedDriverObj.ridesReceived ?? 0} נסיעות הגיעו · {selectedDriverObj.claims ?? 0} בקשות
                 </div>
               </div>
 
@@ -274,8 +294,11 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
                   <span className={`w-2.5 h-2.5 rounded-full ${selectedDriverObj.lastActive.includes('מחובר') ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'}`} />
                   <span>{selectedDriverObj.lastActive}</span>
                 </div>
-                <div className="text-[10px] text-slate-400 mt-1 font-mono">
-                  {selectedDriverObj.phone}
+                <div className="text-[10px] text-slate-400 mt-1">
+                  חיפוש אחרון: {selectedDriverObj.lastSearch || '—'}
+                </div>
+                <div className="text-[10px] text-slate-400 mt-0.5">
+                  אפליקציה: {selectedDriverObj.appVersion ? `גרסה ${selectedDriverObj.appVersion} · ` : ''}{selectedDriverObj.appLastActive || 'לא בשימוש'}
                 </div>
               </div>
             </>
@@ -288,11 +311,11 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
                   <Clock className="w-3.5 h-3.5 text-teal-400" />
                 </div>
                 <div className="text-xl sm:text-2xl font-black text-white font-mono flex items-baseline gap-1">
-                  {data?.avgSearchDurationMinutes || 44} <span className="text-xs font-sans text-slate-400 font-normal">דקות</span>
+                  {data?.avgSearchDurationMinutes ?? 0} <span className="text-xs font-sans text-slate-400 font-normal">דקות</span>
                 </div>
                 <div className="text-[10px] text-teal-400 mt-1 flex items-center gap-1 font-medium">
                   <TrendingUp className="w-3 h-3" />
-                  עד קבלת נסיעה או מעבר לתפוס
+                  {data?.totalSearchesTracked ?? 0} חיפושים {periodText}
                 </div>
               </div>
 
@@ -302,10 +325,10 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
                   <Compass className="w-3.5 h-3.5 text-blue-400" />
                 </div>
                 <div className="text-base sm:text-lg font-black text-blue-300 truncate">
-                  {data?.topSearchCategory || 'פנימי בית שמש'}
+                  {data?.topSearchCategory || 'אין עדיין נתונים'}
                 </div>
                 <div className="text-[10px] text-slate-400 mt-1">
-                  כ-48% מכלל פקודות החיפוש בבוט
+                  מכל החיפושים {periodText}
                 </div>
               </div>
 
@@ -315,10 +338,10 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
                   <Flame className="w-3.5 h-3.5 text-amber-400" />
                 </div>
                 <div className="text-lg sm:text-xl font-black text-amber-300 font-mono">
-                  {data?.peakHour || '20:00 - 22:30'}
+                  {data?.peakHour || 'אין עדיין נתונים'}
                 </div>
                 <div className="text-[10px] text-amber-400/80 mt-1">
-                  עומס מודעות סדרנים מקסימלי
+                  הכי הרבה נסיעות וחיפושים {periodText}
                 </div>
               </div>
 
@@ -328,7 +351,7 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
                   <Users className="w-3.5 h-3.5 text-emerald-400" />
                 </div>
                 <div className="text-xl sm:text-2xl font-black text-emerald-400 font-mono flex items-baseline gap-1">
-                  {data?.activeSearchesNow || 4} <span className="text-xs font-sans text-slate-400 font-normal">נהגים מקבילים</span>
+                  {data?.activeSearchesNow ?? 0} <span className="text-xs font-sans text-slate-400 font-normal">נהגים מקבילים</span>
                 </div>
                 <div className="text-[10px] text-emerald-400 mt-1 flex items-center gap-1 font-medium">
                   <CheckCircle2 className="w-3 h-3" />
@@ -365,7 +388,7 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
             }`}
           >
             <Calendar className="w-3.5 h-3.5" />
-            מגמות יומיות (7 ימים)
+            מגמות יומיות ({data?.dailyStats?.length || 7} ימים)
           </button>
 
           <button
@@ -468,7 +491,7 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
                     </p>
                   </div>
                   <span className="px-2 py-0.5 rounded-lg bg-teal-500/10 border border-teal-500/30 text-teal-300 text-[10px] font-bold">
-                    {selectedDriverObj.recentSearches?.length || 4} חיפושים אחרונים
+                    {selectedDriverObj.recentSearches?.length ?? 0} חיפושים {periodText}
                   </span>
                 </div>
 
@@ -530,7 +553,7 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
                   <div>
                     <h3 className="font-bold text-sm text-white flex items-center gap-2">
                       <BarChart3 className="w-4 h-4 text-blue-400" />
-                      גרף שעות פעילות וחיפוש של {selectedDriverObj.name} לאורך היום
+                      באילו שעות {selectedDriverObj.name} מתחיל לחפש {periodText}
                     </h3>
                     <p className="text-[11px] text-slate-400 mt-0.5">
                       כמות החיפושים והנסיעות שהנהג קיבל בכל שעה
@@ -863,7 +886,7 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
                       <th className="pb-2.5 font-bold">טלפון</th>
                       <th className="pb-2.5 font-bold">חיפוש נוכחי</th>
                       <th className="pb-2.5 font-bold text-center">חיפושים שבוצעו</th>
-                      <th className="pb-2.5 font-bold text-center">זמן פעיל היום</th>
+                      <th className="pb-2.5 font-bold text-center">זמן חיפוש {periodText}</th>
                       <th className="pb-2.5 font-bold">סטטוס</th>
                       <th className="pb-2.5 font-bold text-left">אנליטיקה אישית</th>
                     </tr>

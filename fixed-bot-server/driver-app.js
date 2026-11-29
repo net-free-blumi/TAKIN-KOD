@@ -26,6 +26,14 @@ const TELEGRAM_GUIDE_GAP_MS = 60 * 1000;
 const APPROVAL_RE = /^(ק|קיבלת|קבלת|קיבלתה|שלך|סגור|סגרנו|אושר|מאושר|אוקי|אוקיי|ok|okay|לך|קח|תיקח|תקח|כן|יאללה|סע|👍)(?=[\s!.,👍🙏]|$)/iu;
 
 
+// "1.9.2" מול "1.10.0": מספר מספר
+export function compareVersions(a, b) {
+  const pa = String(a).split(".").map(Number);
+  const pb = String(b).split(".").map(Number);
+  for (let i = 0; i < 3; i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+  return 0;
+}
+
 export function createDriverApp({
   dir,
   isApproved,
@@ -53,6 +61,14 @@ export function createDriverApp({
   billing = null,
   // "שילמתי" מהאפליקציה: (phone, claim) -> הודעה למנהל עם אישור / דחייה
   notifyPaid = async () => false,
+  // פניות למנהל (support-tickets.js). null = אין פניות בשרת
+  support = null,
+  // כל בקשה מהאפליקציה: (phone, version) -> למעקב באתר
+  onAppRequest = () => {},
+  // הגרסה האחרונה של האפליקציה: () -> { version, notes, url } או null
+  latestApp = () => null,
+  // אפליקציה ישנה בלי הצעת עדכון: (phone, latest) -> הודעה בוואטסאפ, פעם אחת לכל גרסה
+  suggestUpdate = async () => false,
   onError = console.error,
   now = Date.now,
 }) {
@@ -69,10 +85,13 @@ export function createDriverApp({
   // אירועי הפצה להתראה בטלפון: מבקש חדש וסיכום. רק בזיכרון
   const publishFeed = new Map(); // phone -> { seq, items }
 
+  // קבוצת וואטסאפ (...@g.us) או קבוצה / ערוץ בטלגרם (tg:...)
+  const isGroupId = (jid) => /^[\d-]{5,40}@g\.us$/.test(String(jid)) || /^tg:\d{3,20}$/.test(String(jid));
+
   function groupMessage(rawPhone, jid, message) {
     try {
       const phone = normalizeMobile(rawPhone);
-      if (!phone || !String(jid).endsWith("@g.us") || !hasDevice(phone)) return;
+      if (!phone || !isGroupId(jid) || !hasDevice(phone)) return;
       const text = String(message.text || "").slice(0, 1500);
       if (!text) return;
       let groups = groupLog.get(phone);
@@ -125,7 +144,7 @@ export function createDriverApp({
     // הקבוצה של נסיעה: ההודעות האחרונות שהבוט ראה מאז שעלה
     async group({ device, args }) {
       const jid = String(args.jid || "");
-      if (!/^[\d-]{5,40}@g\.us$/.test(jid)) throw new AppError(400, "קבוצה לא תקינה");
+      if (!isGroupId(jid)) throw new AppError(400, "קבוצה לא תקינה");
       const entry = groupLog.get(device.phone)?.get(jid);
       return { name: entry?.name || "", messages: entry ? [...entry.messages] : [] };
     },
@@ -616,6 +635,49 @@ export function createDriverApp({
     return favs.some((f) => numbers.includes(f.phone));
   }
 
+  // ---------- גרסת האפליקציה והצעת עדכון ----------
+  // מוחזר רק כשיש גרסה חדשה מזו שבטלפון. גרסה לא ידועה (אפליקציה ישנה) = מציעים
+  function updateFor(version) {
+    let latest = null;
+    try {
+      latest = latestApp();
+    } catch (err) {
+      onError(err);
+    }
+    if (!latest?.version || (version && compareVersions(version, latest.version) >= 0)) return null;
+    return { version: latest.version, notes: Array.isArray(latest.notes) ? latest.notes.slice(0, 12) : [], url: latest.url || "" };
+  }
+  function appSeen(phone, version) {
+    try {
+      onAppRequest(phone, version);
+    } catch (err) {
+      onError(err);
+    }
+    // אפליקציה ישנה (בלי מסך הצעת עדכון): הודעה בוואטסאפ, פעם אחת לכל גרסה חדשה
+    if (version) return;
+    const update = updateFor("");
+    if (!update) return;
+    const data = store.driver(phone);
+    if (data.updateOffered === update.version) return;
+    data.updateOffered = update.version;
+    store.changed(phone);
+    Promise.resolve().then(() => suggestUpdate(phone, update)).catch(onError);
+  }
+
+  // ---------- פניות למנהל ----------
+  function requireSupport() {
+    if (!support) throw new AppError(501, "פניות למנהל לא זמינות בשרת");
+    return support;
+  }
+  async function viaSupport(fn) {
+    try {
+      return await fn(requireSupport());
+    } catch (err) {
+      if (err?.status && !(err instanceof AppError)) throw new AppError(err.status, err.message);
+      throw err;
+    }
+  }
+
   // ---------- מנוי ----------
   function billingState(phone) {
     if (!billing) return { enabled: false };
@@ -652,11 +714,14 @@ export function createDriverApp({
   };
 
   const privateRoutes = {
-    "GET /me": ({ device }) => ({
+    "GET /me": ({ device, appVersion }) => ({
       phone: device.phone,
       ...getProfile(device.phone),
       search: getSearch().get(device.phone),
-      features: { multiSearch: true, filters: true, chats: true, report: true, telegramGroups: true, publish: Boolean(getPublisher()), week: true, style: true, billing: Boolean(billing) },
+      features: { multiSearch: true, filters: true, chats: true, report: true, telegramGroups: true, publish: Boolean(getPublisher()), week: true, style: true, billing: Boolean(billing), support: Boolean(support) },
+      // גרסה חדשה של האפליקציה (לא חובה לעדכן)
+      appUpdate: updateFor(appVersion),
+      support: support ? { unread: support.driverUnread(device.phone) } : null,
       filters: readFilters(store.driver(device.phone).filters),
       chatsReady: chats.isReady(device.id),
       stats: statsFor(device.phone),
@@ -679,6 +744,18 @@ export function createDriverApp({
       return { style: styleState(device.phone) };
     },
     "GET /billing": ({ device }) => ({ billing: billingState(device.phone) }),
+    // פניות למנהל: הנהג כותב, המנהל עונה באתר או בוואטסאפ, והתשובה מגיעה לכאן ולוואטסאפ של הנהג
+    "GET /support": ({ device }) => viaSupport((s) => ({ tickets: s.driverTickets(device.phone) })),
+    "POST /support": ({ device, body, appVersion }) => viaSupport(async (s) => {
+      const r = await s.fromDriver(device.phone, {
+        text: String(body.text ?? ""),
+        id: body.id ? Number(body.id) : undefined,
+        name: getProfile(device.phone)?.name || "",
+        appVersion,
+      });
+      return { ticket: r.ticket, delivered: r.delivered, tickets: s.driverTickets(device.phone) };
+    }),
+    "POST /support/seen": ({ device, body }) => viaSupport((s) => ({ ticket: s.seenByDriver(device.phone, Number(body.id)) })),
     // "שילמתי": בקשה למנהל. הצילום עצמו נשלח לבוט בוואטסאפ
     "POST /billing/paid": async ({ device, body }) => {
       if (!billing?.settings().enabled) throw new AppError(409, "אין כרגע מנוי לתשלום");
@@ -868,6 +945,9 @@ export function createDriverApp({
       } else {
         args.device = auth.authenticate(req.headers.authorization);
         if (!args.device) throw new AppError(401, "צריך להתחבר מחדש");
+        // מגרסה 1.9.2 האפליקציה שולחת את מספר הגרסה שלה. ישנה = בלי
+        args.appVersion = /^\d+\.\d+\.\d+$/.test(String(req.headers["x-app-version"] || "")) ? String(req.headers["x-app-version"]) : "";
+        appSeen(args.device.phone, args.appVersion);
         if (!Object.hasOwn(privateRoutes, key)) throw new AppError(404, "לא נמצא");
         route = privateRoutes[key];
       }
@@ -892,5 +972,12 @@ export function createDriverApp({
     detectApproval(upsert, phone);
   }
 
-  return { handle, addRide, linkAlert, moveRideGroup, markRequested, filterRide, ingestChats, groupMessage, publishEvent, publishChanged, shutdown, weekStats, isWeeklyOff, setWeeklyOff, getStyle, setStyle, styleState, favoritesOf, setFavorite, isFavorite, setGroupBlocked, preferredGroupsOf, setGroupPreferred, blockedGroupsOf: (p) => { const phone = normalizeMobile(p); return phone ? readFilters(store.driver(phone).filters).blockedGroups : []; } };
+  // תשובה חדשה בפנייה: האפליקציה הפתוחה מתעדכנת מיד (הבקשה הממתינה חוזרת)
+  function supportChanged(rawPhone) {
+    const phone = normalizeMobile(rawPhone);
+    if (!phone) return;
+    for (const waiter of [...waiters.values()]) if (waiter.phone === phone) waiter.finish();
+  }
+
+  return { handle, addRide, linkAlert, moveRideGroup, supportChanged, markRequested, filterRide, ingestChats, groupMessage, publishEvent, publishChanged, shutdown, weekStats, isWeeklyOff, setWeeklyOff, getStyle, setStyle, styleState, favoritesOf, setFavorite, isFavorite, setGroupBlocked, preferredGroupsOf, setGroupPreferred, blockedGroupsOf: (p) => { const phone = normalizeMobile(p); return phone ? readFilters(store.driver(phone).filters).blockedGroups : []; } };
 }

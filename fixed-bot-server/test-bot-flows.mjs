@@ -27,7 +27,7 @@ patch("session-manager.js", "export function getMainBotSock() {", "export functi
 patch("session-manager.js", "export function getMainBotStatus() {", "export function getMainBotStatus() {\n  return { ...mainBotStatus, connected: globalThis.__mainUp };");
 patch("telegram-manager.js", "export async function claimTelegramRide(", "export async function claimTelegramRide() { return globalThis.__tgClaim(); }\nasync function claimTelegramRideReal(");
 patch("telegram-manager.js", "export async function requestTelegramCode(", "export async function requestTelegramCode() { return { ok: true }; }\nasync function requestTelegramCodeReal(");
-fs.appendFileSync(path.join(tmp, "index.js"), "\nexport { handleIncomingMessage as __handle, sentAlertsCache as __alerts, billing as __billing };\n");
+fs.appendFileSync(path.join(tmp, "index.js"), "\nexport { handleIncomingMessage as __handle, sentAlertsCache as __alerts, billing as __billing, support as __support };\n");
 
 const ADMIN = "972500000001";
 const DRIVER = "972500000002";
@@ -865,6 +865,26 @@ try {
     check("מנהל: פטור", billing.get(DRIVER).status === "exempt", textOf(r));
     r = await type(ADMIN, "מנויים");
     check("מנהל: מנויים מציג מצב כללי", /פטור 1/.test(textOf(r)), textOf(r));
+
+    // פניות: הנהג כותב מהאפליקציה, המנהל מקבל מהבוט ועונה בוואטסאפ, והתשובה מגיעה לנהג
+    mark = out.length;
+    const { ticket } = await bot.__support.fromDriver(DRIVER, { text: "לא מגיעות נסיעות מטלגרם", name: "נהג" });
+    const toAdminMsg = out.slice(mark).find((m) => m.jid.startsWith(ADMIN));
+    check("פנייה: מגיעה למנהל עם מספר פנייה, שם, טלפון והטקסט", toAdminMsg && new RegExp(`פנייה חדשה #${ticket.id}`).test(toAdminMsg.text) && /050-0000002/.test(toAdminMsg.text) && /לא מגיעות נסיעות מטלגרם/.test(toAdminMsg.text), textOf(out.slice(mark)));
+    mark = out.length;
+    r = await receive(ADMIN, { extendedTextMessage: { text: "בודק עכשיו", contextInfo: { stanzaId: `T${out.indexOf(toAdminMsg) + 1}` } } });
+    const toDriverMsg = out.slice(mark).find((m) => m.jid.startsWith(DRIVER));
+    check("פנייה: תשובה בציטוט מגיעה לנהג בוואטסאפ", toDriverMsg && new RegExp(`תשובה מהמנהל לפנייה #${ticket.id}`).test(toDriverMsg.text) && /בודק עכשיו/.test(toDriverMsg.text), textOf(out.slice(mark)));
+    check("פנייה: המנהל מקבל אישור", /נשלחה/.test(textOf(r)), textOf(r));
+    check("פנייה: התשובה שמורה גם לאפליקציה", bot.__support.driverTickets(DRIVER)[0].messages.at(-1).text === "בודק עכשיו" && bot.__support.driverUnread(DRIVER) === 1);
+    r = await type(ADMIN, `ענה ${ticket.id} תוקן, תבדוק שוב`);
+    check("פנייה: ענה <מספר> <תשובה>", bot.__support.driverTickets(DRIVER)[0].messages.at(-1).text === "תוקן, תבדוק שוב", textOf(r));
+    r = await type(ADMIN, "פניות");
+    check("פנייה: רשימת פניות פתוחות", new RegExp(`#${ticket.id}`).test(textOf(r)), textOf(r));
+    r = await type(ADMIN, `סגור פנייה ${ticket.id}`);
+    check("פנייה: סגירה", bot.__support.driverTickets(DRIVER)[0].status === "closed", textOf(r));
+    r = await type(ADMIN, "ענה 99999 היי");
+    check("פנייה: מספר שלא קיים", /אין פנייה מספר 99999/.test(textOf(r)), textOf(r));
 
     // סיכום שבועי בבוט
     r = await type(DRIVER, "סיכום שבועי");

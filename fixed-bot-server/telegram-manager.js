@@ -573,6 +573,12 @@ async function handleIncomingTelegramMessage(client, driverPhone, message, sourc
       }
     } catch (e) {}
 
+    // חלון הקבוצה באפליקציה: 20 ההודעות האחרונות, כמו בקבוצות וואטסאפ (רק בזיכרון)
+    try {
+      const key = telegramGroupKey(rawChatId);
+      if (key) systemCallbacks.groupMessage?.(driverPhone, key, { text, at: msgDateSec ? msgDateSec * 1000 : Date.now(), fromMe: false, sender: senderName, groupName });
+    } catch (e) {}
+
     // ניקוי ספאם וכותרות ערוצים
     const cleanedText = systemCallbacks.cleanSpamFromRide(text);
 

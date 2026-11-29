@@ -519,3 +519,7 @@ button.round.small, .round-gap { flex: none; width: 40px; min-height: 40px; padd
 .group-pick .star { flex: none; width: 40px; min-height: 40px; padding: 0; font-size: 1.2rem; background: transparent; border-color: transparent; }
 .group-pick .star.on { color: var(--taxi); }
 .pick-count { position: sticky; top: 0; z-index: 2; }
+.count.inline { display: inline-block; min-width: 20px; margin-right: 6px; padding: 0 6px; border-radius: 10px; background: #e53935; color: #fff; font-size: 12px; line-height: 20px; text-align: center; vertical-align: middle; }
+.update-row { border: 2px solid var(--taxi); border-radius: 14px; margin: 8px 0; }
+.update-notes { margin: 6px 0 12px; padding-right: 20px; line-height: 1.6; }
+.support-thread { max-height: 55vh; overflow-y: auto; margin-bottom: 10px; }

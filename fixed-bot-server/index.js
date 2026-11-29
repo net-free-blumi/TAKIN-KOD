@@ -127,6 +127,8 @@ import { SPEEDS as PUBLISH_SPEEDS } from "./ride-publisher.js";
 import { createRidePublisher, PublishError, splitCustomerPhone, quotedIdOf, listNoForLetter, LIMITS as PUBLISH_LIMITS } from "./ride-publisher.js";
 import { createBilling, BillingError, normalizePhone as billingPhone, localPhone as billingLocal, METHODS as PAY_METHOD_LABELS } from "./billing.js";
 import { buildWeeklySummaryText } from "./weekly-summary.js";
+import { createSupport, SupportError } from "./support-tickets.js";
+import { createUsageLog } from "./usage-log.js";
 import { buildRideAlertText, buildPostText, createRideCounter, ALERT_FIELDS, POST_FIELDS } from "./ride-alert-text.js";
 
 const DEBUG_FILTER = true;
@@ -463,6 +465,11 @@ async function sendWhatsAppClaim(info, phone, { claimText = "תן", privateOnly 
     }
   }
   result.sent = result.sentInGroup || result.sentDirect;
+  if (result.sent) {
+    try {
+      usage.claim(cleanPhone(phone));
+    } catch (e) {}
+  }
   return result;
 }
 
@@ -1773,6 +1780,8 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
       if (isAdmin) {
         // מנויים: אשר / דחה תשלום, שולם, הארך, פטור, חינם, תזכורת, מנויים, חיוב פועל / כבוי
         if (await handleBillingAdminCommand(sock, jid, m, text, norm, senderPhone)) continue;
+        // פניות של נהגים: "ענה 1001 <תשובה>", "סגור פנייה 1001", "פניות", או תשובה בציטוט להודעת הפנייה
+        if (await handleSupportAdminCommand(sock, jid, m, text, norm)) continue;
 
         // אישור שקט ללא שליחת הודעה לנהג: "אשר ללא 0556706325", "אשר שקט 0556706325", "אשר ללא הודעה 0556706325"
         const silentApproveMatch = text.match(/^(?:אשר\s+ללא(?:\s+הודעה)?|אשר\s+שקט)\s+([0-9+\s-]+)$/);
@@ -2812,6 +2821,105 @@ const billing = createBilling({
 });
 const blockedNoticeAt = new Map(); // phone -> ms
 const adminJid = () => `${cleanPhone(loadUsersData().adminPhone || "972515157166")}@s.whatsapp.net`;
+
+// ==========================================
+// פניות של נהגים למנהל (support-tickets.js)
+// הנהג כותב באפליקציה -> המנהל מקבל מהבוט בוואטסאפ ובאתר. תשובה בציטוט / "ענה 1001 ..." / מהאתר
+// -> הנהג מקבל באפליקציה ובוואטסאפ האישי
+// ==========================================
+const supportAdminText = (t, message) => {
+  const isNew = t.messages.length === 1;
+  return `📩 *${isNew ? "פנייה חדשה" : "הודעה נוספת בפנייה"} #${t.id}*\n` +
+    `👤 ${t.name || driverName(t.phone) || "נהג"} · ${formatIsraeliPhone(t.phone)}${t.appVersion ? ` · אפליקציה ${t.appVersion}` : ""}\n\n` +
+    `${message.text}\n\n` +
+    `↩️ לתשובה: השב בציטוט להודעה הזו, או כתוב *ענה ${t.id}* ואחריו התשובה.\n🔒 לסגירה: *סגור פנייה ${t.id}*`;
+};
+const support = createSupport({
+  file: path.join(__dirname, "driver-app-data", "support.json"),
+  notifyAdmin: async (t, message) => {
+    const sock = getMainBotSock();
+    recordEvent("support", `פנייה #${t.id} מ-${t.phone}: ${message.text.slice(0, 60)}`);
+    if (!sock || !getMainBotStatus().connected) return null;
+    const sent = await sock.sendMessage(adminJid(), { text: supportAdminText(t, message) });
+    return sent?.key?.id || "sent";
+  },
+  notifyDriver: async (t, message) => {
+    const sent = await sendToDriver(t.phone, {
+      text: `💬 *תשובה מהמנהל לפנייה #${t.id}:*\n\n${message.text}\n\n` +
+        (t.status === "closed" ? "🔒 הפנייה נסגרה. אפשר לפתוח פנייה חדשה באפליקציה." : "אפשר להמשיך לכתוב באפליקציה: הגדרות > פניות למנהל."),
+    }).catch(() => null);
+    return Boolean(sent);
+  },
+  onChange: (t) => driverApp?.supportChanged?.(t.phone),
+  onError: (err) => recordError("support", err),
+});
+
+async function handleSupportAdminCommand(sock, jid, m, text, norm) {
+  try {
+    const quotedId = m?.message?.extendedTextMessage?.contextInfo?.stanzaId;
+    const quotedTicket = support.ticketForAdminMessage(quotedId);
+    let match = String(text || "").match(/^\s*ענה\s+(\d{4,6})\s+([\s\S]+)$/);
+    let id = match ? Number(match[1]) : quotedTicket;
+    let body = match ? match[2] : quotedTicket ? String(text || "") : "";
+    if ((match = norm.match(/^סגור פנייה (\d{4,6})$/))) {
+      support.setStatus(Number(match[1]), "closed");
+      await sock.sendMessage(jid, { text: `🔒 פנייה #${match[1]} נסגרה.` });
+      return true;
+    }
+    if (norm === "פניות" || norm === "פניות פתוחות") {
+      const open = support.adminTickets().filter((t) => t.status !== "closed").slice(0, 15);
+      await sock.sendMessage(jid, {
+        text: open.length
+          ? `📩 *פניות פתוחות (${open.length})*\n\n${open.map((t) => `#${t.id} · ${t.name || driverName(t.phone)} · ${t.status === "answered" ? "נענתה" : "מחכה לתשובה"}\n${t.messages.at(-1)?.text.slice(0, 80)}`).join("\n\n")}\n\nלתשובה: *ענה 1001* ואחריו התשובה`
+          : "📩 אין פניות פתוחות.",
+      });
+      return true;
+    }
+    if (!id || !body.trim()) return false;
+    const r = await support.reply(id, body, { via: "whatsapp" });
+    await sock.sendMessage(jid, { text: `✅ התשובה לפנייה #${id} נשלחה ל${r.ticket.name || "נהג"}: באפליקציה${r.whatsapp ? " ובוואטסאפ" : " (בוואטסאפ לא נשלחה)"}.` });
+    return true;
+  } catch (err) {
+    if (!(err instanceof SupportError)) recordError("support_admin", err);
+    await sock.sendMessage(jid, { text: `⚠️ ${err?.message || "משהו השתבש"}` });
+    return true;
+  }
+}
+
+// ==========================================
+// הגרסה האחרונה של האפליקציה: public/app-version.json (מתעדכן עם כל שחרור)
+// ==========================================
+const APP_VERSION_FILE = path.join(__dirname, "..", "public", "app-version.json");
+const APP_DOWNLOAD_URL = process.env.APP_DOWNLOAD_URL || "https://nsiot.vercel.app/nahagim.apk";
+let latestAppCache = { at: 0, value: null };
+function latestApp() {
+  if (Date.now() - latestAppCache.at < 60 * 1000) return latestAppCache.value;
+  let value = null;
+  try {
+    const info = JSON.parse(fs.readFileSync(APP_VERSION_FILE, "utf8"));
+    if (/^\d+\.\d+\.\d+$/.test(info.version)) value = { version: info.version, notes: info.notes || [], url: APP_DOWNLOAD_URL };
+  } catch (e) {}
+  latestAppCache = { at: Date.now(), value };
+  return value;
+}
+async function suggestAppUpdate(phone, update) {
+  const notes = (update.notes || []).slice(0, 6).map((n) => `• ${n}`).join("\n");
+  const sent = await sendToDriver(phone, {
+    text: `📲 *גרסה חדשה של האפליקציה: ${update.version}*\n\n${notes ? `מה חדש:\n${notes}\n\n` : ""}מומלץ לעדכן (לא חובה):\n${update.url}`,
+  }).catch(() => null);
+  if (sent) recordEvent("system", `הצעת עדכון לגרסה ${update.version} נשלחה ל-${phone}`);
+  return Boolean(sent);
+}
+
+// מעקב שימוש לאתר: כל דקה, מי מחפש ומה
+const usage = createUsageLog({ file: path.join(__dirname, "driver-app-data", "usage-log.json"), onError: (err) => recordError("usage_log", err) });
+setInterval(() => {
+  try {
+    usage.sample(getAllUserSearches());
+  } catch (err) {
+    recordError("usage_sample", err);
+  }
+}, 60 * 1000).unref?.();
 const driverName = (phone) => {
   const p = cleanPhone(phone);
   return (loadUsersData().approvedUsers || []).find((u) => cleanPhone(u.phone) === p)?.name || "נהג";
@@ -3235,6 +3343,10 @@ const LIST_LETTERS_UI = ["", "ב", "ג", "ד", "ה", "ו", "ז", "ח", "ט", "י
 // אפליקציית הנהגים: הבוט הראשי שולח את קוד הכניסה
 const driverApp = createDriverApp({
   billing,
+  support,
+  onAppRequest: (phone, version) => usage.app(phone, version),
+  latestApp,
+  suggestUpdate: suggestAppUpdate,
   // "שילמתי" באפליקציה: המנהל מקבל מיד, והנהג מתבקש בוואטסאפ לשלוח צילום מסך
   notifyPaid: async (phone, claim) => {
     const ok = await notifyAdminOfClaim(claim);
@@ -3298,7 +3410,8 @@ const driverApp = createDriverApp({
       ...describeRoute(text),
       group: data.groupName || "",
       source: data.isTelegram ? "telegram" : "whatsapp",
-      groupJid: String(data.groupJid || "").endsWith("@g.us") ? data.groupJid : null,
+      // מזהה הקבוצה לחלון ההודעות האחרונות: וואטסאפ (@g.us) או טלגרם (tg:...)
+      groupJid: String(data.groupJid || "").endsWith("@g.us") ? data.groupJid : data.isTelegram ? telegramGroupKey(data.telegramChatId) : null,
       dispatcher: data.senderName || "",
       contact: contact || null,
       chatJid: data.senderJid && !String(data.senderJid).endsWith("@g.us") ? data.senderJid : null,
@@ -3349,6 +3462,9 @@ const driverApp = createDriverApp({
 // הפעלת לוח הבקרה ו-API ישירות בתוך הבוט
 const dashboardRuntime = {
   driverApp,
+  // מעקב שימוש אמיתי ופניות של נהגים, למסכים באתר
+  usage,
+  support,
   // מסך המנויים באתר
   billing,
   billablePhones,
@@ -3531,6 +3647,8 @@ async function boot() {
     getUserSearch,
     matchesAnySearch,
     filterRide: driverApp.filterRide,
+    // חלון הקבוצה באפליקציה: גם הודעות מקבוצות טלגרם
+    groupMessage: driverApp.groupMessage,
     deliverRideAlert,
     cleanSpamFromRide,
     detectNonRide,
