@@ -83,7 +83,7 @@ window.createSettings = function createSettings(ctx) {
     styleData = null;
     styleDraft = {};
     try {
-      styleData = (await api('GET', '/style')).style;
+      styleData = await ctx.wa.loadStyle(true);
     } catch (err) {
       styleData = { error: err.message };
     }
@@ -160,40 +160,28 @@ window.createSettings = function createSettings(ctx) {
     ];
   }
 
-  // ---------- נוסח ההודעות ----------
-  function styleEditor(key, title, note) {
-    const s = styleData;
-    const value = styleDraft[key] ?? (s[key] || s.defaults[key]);
-    const area = h('textarea', { id: `style-${key}`, rows: 9, maxLength: 1000, value, dir: 'rtl' });
-    area.setAttribute('aria-label', title);
-    area.oninput = () => { styleDraft[key] = area.value; };
+  // ---------- נוסח ההודעות: כרטיס עם בועת וואטסאפ, ועריכה ידידותית בחלון ----------
+  function styleCard(title, note, custom, text, bubbleOpts, edit) {
     return section(
       h('h2', null, title),
       h('p', { className: 'muted' }, note),
-      area,
-      h('p', { className: 'muted' }, `שדות: ${s.fields[key].map((f) => `{${f}}`).join(' ')}. חובה {נסיעה}. שורה עם שדה ריק לא נשלחת.`),
-      h('p', { className: 'muted' }, s[key] ? 'כך זה נראה עכשיו (הנוסח שלך):' : 'כך זה נראה עכשיו (המראה הרגיל):'),
-      h('pre', { className: 'preview' }, s.preview[key]),
-      button('שמור', async () => {
-        const body = await api('POST', '/style', { [key]: area.value === s.defaults[key] ? '' : area.value });
-        styleData = body.style;
-        delete styleDraft[key];
-        toast('נשמר. מעכשיו כך זה ייראה');
-        ctx.render();
-      }, 'primary wide'),
-      s[key] ? button('חזרה למראה הרגיל', async () => {
-        styleData = (await api('POST', '/style', { [key]: '' })).style;
-        delete styleDraft[key];
-        ctx.render();
-      }, 'link wide') : null);
+      h('p', { className: 'wa-caption' }, custom ? '👁️ כך זה נראה עכשיו (הנוסח שלך)' : '👁️ כך זה נראה עכשיו (ברירת המחדל)'),
+      ctx.wa.bubble(text, bubbleOpts),
+      button('✏️ עריכה', edit, 'primary wide'));
   }
   function styleScreen() {
     if (!styleData) return [h('p', { className: 'muted' }, 'טוען...')];
     if (styleData.error) return [h('p', { className: 'bad' }, styleData.error)];
+    const refresh = () => {
+      styleData = ctx.wa.style();
+      ctx.render();
+    };
     return [
-      h('p', { className: 'notice' }, 'כותבים פעם אחת, וזה נשמר לתמיד. אפשר גם בבוט: "נוסח התראה" או "נוסח פרסום".'),
-      styleEditor('alert', 'התראה על נסיעה', 'איך נראית נסיעה שהבוט שולח לך בוואטסאפ.'),
-      styleEditor('post', 'נסיעה שאתה מפיץ', 'איך נראית בקבוצות נסיעה שאתה מפיץ.'),
+      h('p', { className: 'notice' }, 'כותבים פעם אחת, וזה נשמר לתמיד. בכל רגע אפשר לחזור לברירת המחדל.'),
+      styleCard('🔔 התראה על נסיעה', 'איך נראית נסיעה שהבוט שולח לך בוואטסאפ.', Boolean(styleData.alert), ctx.wa.alertPreview() ?? styleData.preview.alert,
+        { out: false, sender: 'תפסתי בוט' }, () => ctx.wa.editAlert({ onSaved: refresh })),
+      styleCard('🚕 נסיעה שאתה מפיץ', 'איך נראית בקבוצות נסיעה שאתה מפיץ. ברירת המחדל: רק פרטי הנסיעה. אפשר להוסיף חתימה קבועה, כמו שם התחנה והטלפון.', Boolean(styleData.post), ctx.wa.postPreview() ?? styleData.preview.post,
+        { out: true }, () => ctx.wa.editPost({ onSaved: refresh })),
     ];
   }
 

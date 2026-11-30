@@ -9,7 +9,7 @@ import { AppError, createDriverAuth, normalizeMobile } from "./driver-app-auth.j
 import { createDriverLog, israelDate, summarize } from "./driver-app-log.js";
 import { rangeText, rideWeekStats, weekDays } from "./weekly-summary.js";
 import { SPEEDS } from "./ride-publisher.js";
-import { ALERT_FIELDS, DEFAULT_ALERT_TEMPLATE, DEFAULT_POST_TEMPLATE, POST_FIELDS, buildPostText, buildRideAlertText, cleanTemplate } from "./ride-alert-text.js";
+import { ALERT_FIELDS, DEFAULT_ALERT_TEMPLATE, DEFAULT_POST_TEMPLATE, POST_FIELDS, alertValues, buildPostText, buildRideAlertText, cleanTemplate, postValues } from "./ride-alert-text.js";
 import { MAX_REPORT_TEXT, buildReport, cleanDeviceInfo, createReportLimiter } from "./driver-app-report.js";
 
 export { summarize };
@@ -621,8 +621,14 @@ export function createDriverApp({
   function styleState(phone) {
     const style = getStyle(phone);
     const name = getProfile(phone)?.name || "";
+    const sampleAlert = { cleanedText: "שמש ים 180\nריש לקיש 12", groupName: "נהגי בית שמש", senderName: "משה", senderPhone: "0521234567" };
     return {
       ...style,
+      // ערכים לדוגמה לכל שדה: האפליקציה מציגה מהם תצוגה חיה בזמן העריכה
+      samples: {
+        alert: alertValues(sampleAlert, { rideNo: 1234 }),
+        post: postValues({ text: "שמש ים 180\nריש לקיש 12", name, phone, id: "4821" }),
+      },
       defaults: { alert: DEFAULT_ALERT_TEMPLATE, post: DEFAULT_POST_TEMPLATE },
       fields: { alert: ALERT_FIELDS, post: POST_FIELDS },
       preview: {

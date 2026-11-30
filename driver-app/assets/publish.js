@@ -46,7 +46,7 @@ window.createPublish = function createPublish(ctx) {
   async function load() {
     const mine = ++seq;
     try {
-      const body = await api('GET', '/publish');
+      const [body] = await Promise.all([api('GET', '/publish'), ctx.wa.style() ? null : ctx.wa.loadStyle().catch(() => null)]);
       if (mine !== seq) return;
       data = body;
       error = '';
@@ -83,7 +83,24 @@ window.createPublish = function createPublish(ctx) {
       id: 'publish-text', rows: 5, maxLength: 1000, value: draft.text,
       placeholder: 'פרטי הנסיעה, כמו שהיית כותב בקבוצה.\nלדוגמה: שמש ים 180 עכשיו',
     });
-    text.oninput = () => { draft.text = text.value; };
+    // תצוגה חיה: בדיוק מה שייצא לקבוצות, כולל התוספת הקבועה שלך
+    const preview = ctx.wa.bubble('');
+    const previewBox = h('div', { className: 'wa-live' }, h('p', { className: 'wa-caption' }, '👁️ כך זה ייצא לקבוצות'), preview);
+    const drawPreview = () => {
+      const out = ctx.wa.postPreview(draft.text);
+      previewBox.hidden = !draft.text.trim() || out === null;
+      if (out !== null) preview.set(out);
+    };
+    text.oninput = () => { draft.text = text.value; drawPreview(); };
+    drawPreview();
+    const st = ctx.wa.style();
+    const custom = Boolean(st?.post);
+    const styleRow = button([
+      h('div', null,
+        h('strong', null, custom ? '✍️ התוספת הקבועה שלך' : '✍️ להוסיף חתימה קבועה'),
+        h('span', null, custom ? 'נוספת לכל הפצה. לחץ לעריכה' : "עכשיו: רק פרטי הנסיעה. אפשר להוסיף תחנה, טלפון וכו'")),
+      icon('edit')],
+    () => ctx.wa.editPost({ rideText: draft.text, onSaved: () => ctx.render() }), 'field');
     const customer = h('input', { id: 'publish-customer', type: 'tel', inputMode: 'tel', value: draft.customer, placeholder: 'טלפון הלקוח (לא חובה)', autocomplete: 'off' });
     customer.setAttribute('aria-label', 'טלפון הלקוח');
     customer.oninput = () => { draft.customer = customer.value; };
@@ -93,7 +110,7 @@ window.createPublish = function createPublish(ctx) {
       const list = data.lists.find((l) => l.no === draft.list);
       sheet(
         h('h2', null, `להפיץ ל-${list.groups.length} קבוצות?`),
-        h('p', { className: 'ride-text' }, draft.text.trim()),
+        ctx.wa.postPreview(draft.text) !== null ? ctx.wa.bubble(ctx.wa.postPreview(draft.text)) : h('p', { className: 'ride-text' }, draft.text.trim()),
         h('p', { className: 'muted' }, `רשימה: ${list.name}. קבוצה כל 8–15 שניות, מהוואטסאפ שלך.`),
         button('כן, להפיץ', async () => {
           await api('POST', '/publish/start', { text: draft.text, list: draft.list, customerPhone: draft.customer || undefined });
@@ -110,6 +127,8 @@ window.createPublish = function createPublish(ctx) {
     return h('section', { className: 'section' },
       h('h2', null, 'נסיעה להפצה'),
       text,
+      previewBox,
+      styleRow,
       customer,
       h('p', { className: 'muted' }, 'המספר לא יפורסם. הוא נשלח רק למי שתיתן לו את הנסיעה.'),
       // 2-3 רשימות: כפתורי בחירה. יותר: שבבים שנשברים לשורות
@@ -366,6 +385,7 @@ window.createPublish = function createPublish(ctx) {
       mode = m;
       drawModes();
       drawMode();
+      drawPreview();
     }));
     drawModes();
     drawMode();
@@ -381,20 +401,46 @@ window.createPublish = function createPublish(ctx) {
     let custom = Boolean(s.template);
     const template = h('textarea', { id: 'publish-template', rows: 10, maxLength: 1500, value: s.template || data.defaultTemplate || '' });
     template.setAttribute('aria-label', 'נוסח ההודעה');
-    template.oninput = () => { custom = true; };
-    const insert = (field) => {
-      const at = template.selectionStart ?? template.value.length;
-      template.value = `${template.value.slice(0, at)}{${field}}${template.value.slice(template.selectionEnd ?? at)}`;
-      custom = true;
-      template.focus();
+    // תצוגה חיה בבועת וואטסאפ, לנסיעה לדוגמה של 180 ₪. מתעדכנת עם כל שינוי בעמלה, בתשלום ובנוסח
+    const preview = ctx.wa.bubble('');
+    const drawPreview = () => {
+      const n = Number(amount.value) || 0;
+      const fee = mode === 'percent' ? Math.round(180 * n) / 100 : n;
+      const values = {
+        'שם': 'יוסי', 'נסיעה': 'שמש ים 180\nרמה ד לגבעת שאול', 'מספר': '4821', 'מחיר': '180 ₪',
+        'עמלה': fee ? `${fee} ₪` : '', 'אחוז': mode === 'percent' && n ? `${n}%` : '',
+        ...Object.fromEntries(inputs.map(([key, , el]) => [{ bit: 'ביט', paybox: 'פייבוקס', bank: 'העברה', other: 'אחר' }[key], el.value.trim()])),
+      };
+      let t = template.value;
+      if (!t.includes('{מספר}')) {
+        const lines = t.split('\n');
+        const at = lines.findIndex((l) => l.includes('{נסיעה}'));
+        if (at < 0) lines.push('🆔 נסיעה מספר {מספר}');
+        else lines.splice(at + 1, 0, '🆔 נסיעה מספר {מספר}');
+        t = lines.join('\n');
+      }
+      preview.set(ctx.wa.fill(t, values, { strict: true }));
     };
-    const fields = h('div', { className: 'chips' }, (data.templateFields || []).map((f) => button(`{${f}}`, () => insert(f), 'chip')));
-    const resetTemplate = button('חזרה להודעה המוכנה', () => {
+    template.oninput = () => { custom = true; drawPreview(); };
+    const FIELD_LABEL = { 'שם': '👤 שם הנהג', 'נסיעה': '🚕 הנסיעה', 'מספר': '🔢 מספר', 'מחיר': '💵 מחיר', 'עמלה': '💰 עמלה', 'אחוז': '% אחוז', 'ביט': 'ביט', 'פייבוקס': 'פייבוקס', 'העברה': '🏦 העברה', 'אחר': 'אחר' };
+    const insert = (field) => {
+      ctx.wa.insertLine(template, `{${field}}`);
+      custom = true;
+      drawPreview();
+    };
+    const fields = h('div', { className: 'chips wa-chips' },
+      (data.templateFields || []).map((f) => button(FIELD_LABEL[f] || `{${f}}`, () => insert(f), 'chip')),
+      button('𝗕 מודגש', () => { ctx.wa.wrapSelection(template, '*'); custom = true; drawPreview(); }, 'chip'));
+    const resetTemplate = button('↩️ חזרה להודעה המוכנה', () => {
       template.value = data.defaultTemplate || '';
       custom = false;
+      drawPreview();
       toast('ההודעה המוכנה תישלח');
     }, 'link');
+    amount.addEventListener('input', drawPreview);
+    for (const [, , el] of inputs) el.addEventListener('input', drawPreview);
 
+    drawPreview();
     sheet(
       h('h2', null, 'תשלום ועמלה'),
       h('p', { className: 'muted' }, 'אחרי שנהג ביצע נסיעה שנתת לו, הוא מקבל ממך הודעת תודה עם הסכום ואיך לשלם.'),
@@ -406,9 +452,11 @@ window.createPublish = function createPublish(ctx) {
       h('h3', null, 'תוספת להודעה'),
       extra,
       h('h3', null, 'נוסח ההודעה'),
-      h('p', { className: 'muted' }, 'אפשר לכתוב את כל ההודעה בדיוק כמו שתרצה. לחיצה על שדה מכניסה אותו, והוא מתמלא לבד בכל נסיעה. שורה עם שדה ריק (למשל פייבוקס שלא מילאת) לא נשלחת.'),
-      fields,
+      h('p', { className: 'muted' }, 'כתוב את ההודעה בדיוק כמו שתרצה. הכפתורים מכניסים פרטים שמתמלאים לבד בכל נסיעה. שורה עם פרט ריק (למשל פייבוקס שלא מילאת) לא נשלחת.'),
+      h('p', { className: 'wa-caption' }, '👁️ כך זה ייראה בוואטסאפ (נסיעה של 180 ₪)'),
+      preview,
       template,
+      fields,
       resetTemplate,
       button('שמור', async () => {
         const n = Number(amount.value) || 0;
@@ -435,7 +483,7 @@ window.createPublish = function createPublish(ctx) {
       h('h2', null, 'תשלום ועמלה'),
       h('p', { className: 'muted' }, 'אחרי "ביצע", כפתור אחד שולח לו מהוואטסאפ שלך הודעת תודה עם העמלה ואיך לשלם.'),
       button([h('div', null, h('strong', null, feeSummary(s)), h('span', null, ways || 'אין אמצעי תשלום')), icon('edit')], paymentSheet, 'field'),
-      h('details', null, h('summary', null, 'איך ההודעה נראית (נסיעה של 180 ₪)'), h('p', { className: 'ride-text thanks-preview' }, data.thanksPreview || '')));
+      h('details', null, h('summary', null, '👁️ איך ההודעה נראית בוואטסאפ (נסיעה של 180 ₪)'), ctx.wa.bubble(data.thanksPreview || '')));
   }
 
   function mainScreen() {

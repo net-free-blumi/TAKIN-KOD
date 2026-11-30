@@ -405,7 +405,10 @@ test("נוסח משלך באפליקציה: התראה ופרסום, תצוגה 
     let s = await call(env.app, "GET", "/api/app/style", null, token);
     assert.equal(s.body.style.alert, "");
     assert.match(s.body.style.preview.alert, /^שמש ים 180\nריש לקיש 12\n━+\n📞 \| משה · 052-1234567\n👥 \| נהגי בית שמש$/);
-    assert.equal(s.body.style.preview.post, "שמש ים 180\nריש לקיש 12\n━━━━━━━━━━━━━━");
+    assert.equal(s.body.style.preview.post, "שמש ים 180\nריש לקיש 12");
+    assert.equal(s.body.style.defaults.post, "{נסיעה}");
+    assert.equal(s.body.style.samples.post["נסיעה"], "שמש ים 180\nריש לקיש 12");
+    assert.equal(s.body.style.samples.alert["קבוצה"], "נהגי בית שמש");
     s = await call(env.app, "POST", "/api/app/style", { alert: "🔔 {נסיעה}" }, token);
     assert.equal(s.body.style.preview.alert, "🔔 שמש ים 180\nריש לקיש 12");
     assert.equal(env.app.getStyle("972501234567").alert, "🔔 {נסיעה}");

@@ -627,7 +627,7 @@ try {
     await sleep(200);
     const published = driverOut.slice(before);
     check("הפצה: יצאה לקבוצה הראשונה מהוואטסאפ של הנהג, בלי מספר הלקוח",
-      published.length === 1 && published[0].jid === G1 && /^שמש ים 180\n━+$/.test(published[0].content.text) && !/0543128890|054-312|🆔|נסיעה מספר/.test(published[0].content.text), JSON.stringify(published));
+      published.length === 1 && published[0].jid === G1 && published[0].content.text === "שמש ים 180" && !/0543128890|054-312|🆔|נסיעה מספר/.test(published[0].content.text), JSON.stringify(published));
     check("הפצה: כפתור עצירה", ids(r).some((id) => /^עצור הפצה \d+$/.test(id)), ids(r).join());
 
     // הנהג רואה את ההודעה של עצמו בקבוצה (במראה החדש): לא מגיעה אליו כנסיעה

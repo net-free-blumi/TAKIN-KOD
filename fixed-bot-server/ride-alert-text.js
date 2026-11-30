@@ -22,11 +22,8 @@ export const DEFAULT_ALERT_TEMPLATE = [
   "👥 | {קבוצה}",
 ].join("\n");
 
-// נסיעה שמפיצים לקבוצות: רק הנסיעה וקו. מספר הנסיעה נשאר אצל הנהג (בפרטי ובהודעת התודה)
-export const DEFAULT_POST_TEMPLATE = [
-  "{נסיעה}",
-  ALERT_LINE,
-].join("\n");
+// נסיעה שמפיצים לקבוצות: רק פרטי הנסיעה, בלי שום תוספת. כל נהג יכול להוסיף שורות משלו (תחנה, טלפון...)
+export const DEFAULT_POST_TEMPLATE = "{נסיעה}";
 
 const realGroup = (name) => (name && name !== "קבוצת נסיעות" ? name : "קבוצת וואטסאפ");
 
@@ -53,26 +50,33 @@ export function cleanTemplate(value) {
  * התראה לנהג. rideNo: מספר רץ של הנסיעה. buttons: נשלח עם כפתור "✋ ת".
  * template: הנוסח של הנהג ("" = הרגיל)
  */
-export function buildRideAlertText(rideData, { rideNo = null, buttons = false, template = "" } = {}) {
+export function alertValues(rideData, { rideNo = null, buttons = false } = {}) {
   const group = realGroup(rideData.groupName);
-  return fillText(template || DEFAULT_ALERT_TEMPLATE, {
+  return {
     "נסיעה": String(rideData.cleanedText || "").trim(),
     "סדרן": dispatcherLine(rideData),
     "בקשה": buttons ? "לבקשה: לחץ *✋ ת* או השב *ת* בציטוט" : "לבקשה: השב *ת* בציטוט להודעה הזו",
     "קבוצה": rideData.isTelegram ? `${group} · ✈️ טלגרם` : group,
     "מספר": rideNo ? String(rideNo) : "",
-  });
+  };
+}
+
+export function buildRideAlertText(rideData, { rideNo = null, buttons = false, template = "" } = {}) {
+  return fillText(template || DEFAULT_ALERT_TEMPLATE, alertValues(rideData, { rideNo, buttons }));
 }
 
 /** נסיעה שהנהג מפיץ לקבוצות: name, phone של המפיץ, id = מספר ההפצה */
-export function buildPostText({ text, name = "", phone = "", id = "" }, template = "") {
+export function postValues({ text, name = "", phone = "", id = "" }) {
   const shownPhone = phone ? formatIsraeliPhone(phone) : "";
-  const who = [String(name || "").trim(), shownPhone].filter(Boolean).join(" · ");
-  return fillText(template || DEFAULT_POST_TEMPLATE, {
+  return {
     "נסיעה": String(text || "").trim(),
-    "מפיץ": who,
+    "מפיץ": [String(name || "").trim(), shownPhone].filter(Boolean).join(" · "),
     "מספר": id ? String(id) : "",
-  });
+  };
+}
+
+export function buildPostText(post, template = "") {
+  return fillText(template || DEFAULT_POST_TEMPLATE, postValues(post));
 }
 
 /** מספר נסיעה רץ, נשמר בקובץ כדי שלא יתחיל מ-1 אחרי הפעלה מחדש */

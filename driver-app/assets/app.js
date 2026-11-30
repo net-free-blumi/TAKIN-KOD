@@ -1227,6 +1227,7 @@
       renderLogin();
     },
   };
+  shared.wa = window.createWaEditor(shared);
   const chats = window.createChats(shared);
   const settings = window.createSettings(shared);
   const log = window.createLog(shared);
