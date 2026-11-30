@@ -158,7 +158,7 @@ export function searchToken(s) {
 // ---------- הצטרפות וחיבור ----------
 
 export function awaitingApprovalCard({ name, needsPhone = false }) {
-  let text = `שלום ${name}! 👋\nברוך הבא ל*נסיעות בוט איכותי* 🚕\n\n📩 *בקשת ההצטרפות שלך נשלחה למנהל.*\nברגע שתאושר, תקבל כאן כפתור לחיבור.`;
+  let text = `שלום ${name}! 👋\nברוך הבא ל*תפסתי בוט* 🚕\n\n📩 *בקשת ההצטרפות שלך נשלחה למנהל.*\nברגע שתאושר, תקבל כאן כפתור לחיבור.`;
   if (needsPhone) text += `\n\n📱 המספר שלך מוסתר בוואטסאפ. כדי לזרז, שלח אותו כאן (למשל *0521234567*).`;
   return { text, buttons: [{ id: CMD.requestStatus, text: "🕓 מה מצב הבקשה?" }] };
 }
@@ -193,7 +193,7 @@ export function approvedCard({ name, needsPhone = false }) {
 // עותק בטקסט רגיל, בלי כפתורים, למספר הטלפון עצמו. מגיע גם כשהודעת הכפתורים
 // נתקעת אצל הנהג ב"ממתין להודעה" (הצפנה מול המספר המוסתר שהתחלפה)
 export function approvedPlainText({ name }) {
-  return `🎉 שלום ${name}, אושרת במערכת הנסיעות!\n\nכדי להתחיל, שלח כאן: *חבר אותי*\nלתפריט שלח: *תפריט*`;
+  return `🎉 שלום ${name}, אושרת בתפסתי בוט!\n\nכדי להתחיל, שלח כאן: *חבר אותי*\nלתפריט שלח: *תפריט*`;
 }
 
 export function needPhoneCard() {
@@ -208,7 +208,7 @@ export function pairingCodeCard(code, { waitSec = 0 } = {}) {
   const shown = raw.length === 8 ? `${raw.slice(0, 4)}-${raw.slice(4)}` : raw;
   let text =
     `🔑 *קוד החיבור שלך:  ${shown}*\n\n` +
-    `1. העתק את הקוד\n` +
+    `1. לחץ *📋 העתק קוד* (או לחיצה ארוכה על הקוד בהודעה הבאה)\n` +
     `2. בוואטסאפ: ⋮ או הגדרות ← *מכשירים מקושרים*\n` +
     `3. *קישור מכשיר* ← *קישור באמצעות מספר טלפון*\n` +
     `4. הדבק את הקוד\n\n` +
@@ -265,7 +265,8 @@ export function appLoginCodeCard(code) {
   return {
     text:
       `🔐 *כניסה לתפסתי בוט*\n\n` +
-      `הקוד נשלח בהודעה הבאה, להעתקה והדבקה.\n` +
+      `🔑 הקוד שלך: *${code}*\n\n` +
+      `לחץ *📋 העתק קוד* והדבק באפליקציה. הקוד מופיע גם לבד בהודעה הבאה, להעתקה בלחיצה ארוכה.\n` +
       `⏱️ בתוקף ל-5 דקות. לא ביקשת? אל תעביר אותו לאף אחד.`,
     buttons: [{ text: "📋 העתק קוד", copy: code }],
   };
@@ -341,12 +342,12 @@ export function loggedOutCard() {
 export function menuCard({ linkState, search }) {
   if (!canSearch(linkState)) {
     return {
-      text: `🚕 *נסיעות בוט איכותי*\n\n📲 וואטסאפ: ${LINK_LABEL[linkState]}\nכדי לקבל נסיעות מהקבוצות, חבר את הוואטסאפ.`,
+      text: `🚕 *תפסתי בוט*\n\n📲 וואטסאפ: ${LINK_LABEL[linkState]}\nכדי לקבל נסיעות מהקבוצות, חבר את הוואטסאפ.`,
       buttons: [BTN.connect],
       menu: UNLINKED_MENU,
     };
   }
-  let text = `🚕 *נסיעות בוט איכותי*\n\n`;
+  let text = `🚕 *תפסתי בוט*\n\n`;
   if (linkState === "reconnecting") text += `📲 וואטסאפ: ${LINK_LABEL.reconnecting}\n`;
   text += search.active
     ? `🟢 *מחפש עכשיו:*\n${searchLines(search.searches)}`
@@ -401,6 +402,7 @@ export function howClaimCard() {
       `לחיצה על הציטוט קופצת להודעה בקבוצה.\n` +
       `קיבלת נסיעה לא קשורה? סמן עליה 👎 וזה יעבור לתיקון.\n\n` +
       `לבדיקת מרחק: השב על הנסיעה *מרחק*.\n\n` +
+      `אחרי הבקשה לוחצים *✅ קיבלתי* או *❌ לא קיבלתי*. כשלא קיבלת, הבוט שואל אם למחוק אותה מהרשימה.\n\n` +
       `⭐ *קבוצה מועדפת:* כשאותה נסיעה מגיעה מכמה קבוצות, היא מגיעה אליך פעם אחת, ו*ת* נשלח בקבוצה המועדפת. מוסיפים ב*הקבוצות שלי* ואז *קבוצה מועדפת 4*, או באפליקציה.`,
     buttons: [BTN.menu],
   };

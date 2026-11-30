@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { MAIN_MENU } from "./bot-ui.js";
+import { applyBotTexts } from "./bot-texts.js";
 
 /**
  * חילוץ תגובות כפתורים מתוך מבני הודעה שונים בוואטסאפ
@@ -215,6 +216,8 @@ export function cardToText(card) {
  */
 export async function sendCard(sock, jid, card, { variant, quoted = null } = {}) {
   if (!sock) return null;
+  // העריכות מאתר הניהול (שורות, כפתורים, תפריטים)
+  card = applyBotTexts(card);
   const v = variant || getInteractiveVariant();
   const nativeButtons = (card.buttons || []).map(toNativeButton);
   if (card.menu) nativeButtons.push(toSingleSelect(card.menu.label, card.menu.sections));
@@ -253,7 +256,7 @@ export async function sendInteractiveTest(sock, jid) {
       await relayNativeFlow(sock, jid, {
         title: `🧪 בדיקה ${v}`,
         body: `זו הודעת בדיקה ${v}.\nאם אתה רואה מתחת כפתורים - לחץ *✅ עובד ${v}*.\n(נסה גם לפתוח את התפריט הנפתח)`,
-        footer: "נסיעות בוט איכותי",
+        footer: "תפסתי בוט",
         nativeButtons: [
           toNativeButton({ text: `✅ עובד ${v}`, id: `כפתורים עובדים ${v}` }),
           toSingleSelect("📋 תפריט", [{ title: "בדיקה", rows: [{ id: `כפתורים עובדים ${v}`, title: `✅ התפריט עובד ${v}`, description: "בחירה כאן = התפריט הנפתח עובד" }] }]),
@@ -282,14 +285,15 @@ export async function sendRideAlertInteractive(sock, jid, { body, quoted = null,
   const { generateMessageID } = await import("@whiskeysockets/baileys");
   const messageId = generateMessageID();
 
+  const menu = applyBotTexts({ menu: MAIN_MENU }).menu || MAIN_MENU;
   const nativeButtons = [
     toNativeButton({ text: "✋ ת", id: `${CLAIM_BUTTON_PREFIX}${messageId}` }),
-    toSingleSelect(MAIN_MENU.label, [
+    toSingleSelect(menu.label, [
       {
         title: "הנסיעה הזו",
         rows: [{ id: `${CLAIM_PRIVATE_PREFIX}${messageId}`, title: "🔒 ת לפרטי בלבד", description: "שולח רק בפרטי, לא בקבוצה" }],
       },
-      ...MAIN_MENU.sections,
+      ...menu.sections,
     ]),
   ];
 

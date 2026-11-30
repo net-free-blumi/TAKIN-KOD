@@ -46,6 +46,7 @@ import { AiHandoffModal } from './components/AiHandoffModal.tsx';
 import { UsersManagementModal } from './components/UsersManagementModal.tsx';
 import { BugTrackerModal } from './components/BugTrackerModal.tsx';
 import { BroadcastModal } from './components/BroadcastModal.tsx';
+import { BotEditorModal } from './components/BotEditorModal.tsx';
 import { BillingModal } from './components/BillingModal.tsx';
 import { SupportModal } from './components/SupportModal.tsx';
 import { AnalyticsModal } from './components/AnalyticsModal.tsx';
@@ -91,6 +92,7 @@ export default function App() {
   const [telegramModalOpen, setTelegramModalOpen] = useState(false);
   const [telegramTargetPhone, setTelegramTargetPhone] = useState<string>('');
   const [broadcastModalOpen, setBroadcastModalOpen] = useState(false);
+  const [botEditorOpen, setBotEditorOpen] = useState(false);
   const [billingModalOpen, setBillingModalOpen] = useState(false);
   // פניות של נהגים: חלון, ומונה הודעות שהמנהל עוד לא קרא
   const [supportModalOpen, setSupportModalOpen] = useState(false);
@@ -444,6 +446,7 @@ export default function App() {
         }}
         onOpenBroadcastModal={() => { setBroadcastPreset(null); setBroadcastModalOpen(true); }}
         onOpenAppLinkBroadcast={() => { setBroadcastPreset('app'); setBroadcastModalOpen(true); }}
+        onOpenBotEditor={() => setBotEditorOpen(true)}
         onOpenBillingModal={() => setBillingModalOpen(true)}
         onOpenSupportModal={config.useDemoMode ? undefined : () => setSupportModalOpen(true)}
         supportUnread={supportUnread}
@@ -650,6 +653,8 @@ export default function App() {
         onRefreshErrors={() => refreshData(true)}
         isApiConnected={isApiConnected}
       />
+
+      <BotEditorModal isOpen={botEditorOpen} onClose={() => setBotEditorOpen(false)} />
 
       <BroadcastModal
         isOpen={broadcastModalOpen}

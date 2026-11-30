@@ -895,6 +895,40 @@ export async function fetchLiveRidesApi(phone?: string): Promise<{ ok: boolean; 
   }
 }
 
+// עורך הבוט
+export interface BotTexts {
+  lines: Record<string, string>;
+  buttons: Record<string, string>;
+  rows: Record<string, { title?: string; description?: string }>;
+  order: Record<string, string[]>;
+  hidden: string[];
+}
+export interface BotCard {
+  text: string;
+  buttons?: { id?: string; text: string; url?: string; copy?: string }[];
+  menu?: { label: string; sections: { title: string; rows: { id: string; title: string; description?: string }[] }[] };
+}
+export interface BotScreen {
+  id: string;
+  group: string;
+  title: string;
+  original?: BotCard;
+  edited?: BotCard;
+  error?: string;
+}
+
+export async function fetchBotTexts(): Promise<{ texts: BotTexts; screens: BotScreen[] }> {
+  const data = await request<any>('/api/bot-texts');
+  if (!data?.ok) throw new Error(data?.error || 'הטעינה נכשלה');
+  return { texts: data.texts, screens: data.screens };
+}
+
+export async function saveBotTextsApi(texts: BotTexts): Promise<{ texts: BotTexts; screens: BotScreen[] }> {
+  const data = await request<any>('/api/bot-texts', { method: 'POST', body: JSON.stringify({ texts }) });
+  if (!data?.ok) throw new Error(data?.error || 'השמירה נכשלה');
+  return { texts: data.texts, screens: data.screens };
+}
+
 export interface RecentRide {
   id: string;
   at: number;

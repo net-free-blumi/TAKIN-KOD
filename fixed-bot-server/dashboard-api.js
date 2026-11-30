@@ -1053,6 +1053,29 @@ export function startDashboard(runtime) {
     }
   });
 
+  // עריכת הבוט: כל המסכים עם נתוני דוגמה, והעריכות (שורות, כפתורים, תפריטים)
+  app.get("/api/bot-texts", requireAuth, async (_req, res) => {
+    try {
+      const { botScreens } = await import("./bot-ui-catalog.js");
+      const { getBotTexts } = await import("./bot-texts.js");
+      return res.json({ ok: true, texts: getBotTexts(), screens: botScreens() });
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  app.post("/api/bot-texts", requireAuth, async (req, res) => {
+    try {
+      const { saveBotTexts } = await import("./bot-texts.js");
+      const { botScreens } = await import("./bot-ui-catalog.js");
+      const texts = saveBotTexts(req.body?.texts || {});
+      recordEvent("system", "הטקסטים והכפתורים של הבוט עודכנו מהאתר");
+      return res.json({ ok: true, texts, screens: botScreens() });
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
   // 50 הנסיעות האחרונות שהגיעו לנהג מהחיפוש שלו, עם החיפוש שתפס כל אחת והסיבה
   app.get("/api/rides/recent", requireAuth, (req, res) => {
     try {

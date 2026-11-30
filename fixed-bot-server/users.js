@@ -32,7 +32,7 @@ export function updateUserStatus(phone, status) {
 
 // 4. בניית הודעת מדריך חיבור (כמו בתמונה)
 export function getPairingInstructions() {
-  return `🔗 *חיבור לנסיעות בוט*
+  return `🔗 *חיבור לתפסתי בוט*
 
 📲 *איך מזינים (באותו טלפון):*
 1. וואטסאפ ⬅️ הגדרות ⬅️ מכשירים מקושרים

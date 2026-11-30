@@ -3571,7 +3571,7 @@ const dashboardRuntime = {
         options
       );
     }
-    return await requestDriverPairingCode(
+    const code = await requestDriverPairingCode(
       phone,
       {
         onRideMessage: handleIncomingMessage,
@@ -3581,6 +3581,13 @@ const dashboardRuntime = {
       },
       options
     );
+    // קוד שהופק מהאתר מגיע גם לנהג בוואטסאפ, עם כפתור העתקה, כדי שיוכל להדביק באותו טלפון
+    const mainSock = getMainBotSock();
+    if (code && mainSock && getMainBotStatus().connected) {
+      sendPairingCodeMessages(mainSock, getDestinationJid(cleanPhone(phone)), code)
+        .catch((e) => console.log(`⚠️ קוד החיבור מהאתר לא נשלח לנהג בוואטסאפ: ${e?.message}`));
+    }
+    return code;
   },
   disconnectDriver: (phone) => {
     return disconnectDriverSession(phone);

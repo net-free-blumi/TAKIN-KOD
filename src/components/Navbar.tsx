@@ -47,6 +47,7 @@ interface NavbarProps {
   onOpenTelegramModal?: () => void;
   onOpenBroadcastModal?: () => void;
   onOpenAppLinkBroadcast?: () => void;
+  onOpenBotEditor?: () => void;
   onOpenBillingModal?: () => void;
   onOpenSupportModal?: () => void;
   supportUnread?: number;
@@ -79,6 +80,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenTelegramModal,
   onOpenBroadcastModal,
   onOpenAppLinkBroadcast,
+  onOpenBotEditor,
   onOpenBillingModal,
   onOpenSupportModal,
   supportUnread = 0,
@@ -238,6 +240,18 @@ export const Navbar: React.FC<NavbarProps> = ({
             >
               <span aria-hidden="true">📲</span>
               <span className="hidden sm:inline">קישור לאפליקציה</span>
+            </button>
+          )}
+
+          {/* עורך הבוט: הדמיה ועריכה של כל המסכים */}
+          {onOpenBotEditor && (
+            <button
+              onClick={onOpenBotEditor}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-sky-950/40 hover:bg-sky-900/50 border border-sky-500/40 text-sky-300 hover:text-sky-200 transition-colors cursor-pointer"
+              title="עורך הבוט: הדמיה של כל המסכים, עריכת טקסטים, כפתורים וסדר התפריט"
+            >
+              <span aria-hidden="true">🤖</span>
+              <span className="hidden sm:inline">עורך הבוט</span>
             </button>
           )}
 
