@@ -33,6 +33,7 @@
   ];
 
   const ICONS = {
+    flag: 'M5 21V4M5 4h12l-2.5 4 2.5 4H5',
     car: 'M5 11l2-5h10l2 5M4 11h16v6H4zM7 17v2M17 17v2M7.5 14h1M15.5 14h1',
     search: 'M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14M16.2 16.2L21 21',
     person: 'M12 4a4 4 0 1 0 0 8a4 4 0 1 0 0-8M4 21a8 8 0 0 1 16 0',
@@ -602,13 +603,41 @@
         ride.status !== 'new' && ride.status !== 'done' ? tool('edit', 'עריכה', () => log.editSheet(ride)) : null,
         // "הנסיעות שלי": מחיקה ישר מהנסיעה, בלי להיכנס לעריכה
         ride.status !== 'new' ? tool('trash', 'מחק', () => log.removeSheet(ride)) : null,
-        ride.manual ? null : tool('speak', 'הקרא', () => speak(ride.text)),
+        ride.manual ? null : tool('speak', 'הקרא', () => speak(shortSpeech(ride))),
         ride.manual ? null : tool('copy', 'העתק', () => {
           native.copy(ride.text);
           toast('הנסיעה הועתקה');
         }),
+        // דיווח על הנסיעה: מגיע לקבוצת התיקונים יחד עם הנסיעה
+        ride.manual || !state.me?.features?.report ? null : tool('flag', 'דיווח', () => reportRideSheet(ride)),
         // סדרן מועדף: הנסיעות שלו יגיעו מסומנות ⭐ (גם בוואטסאפ)
         ride.contact && !ride.manual ? button(ride.favorite ? '⭐ הסר ממועדפים' : '☆ סדרן מועדף', () => toggleFavorite(ride)) : null);
+  }
+
+  // הקראה מהכפתור: רק מאיפה לאן והמחיר, כמו בהתראה. לא כל ההודעה
+  function shortSpeech(ride) {
+    const route = ride.spoken || (ride.checked && ride.from && ride.to && ride.from !== ride.to ? `מ${ride.from} ל${ride.to}` : '');
+    const price = ride.checked && ride.price ? `, ${ride.price} שקל` : '';
+    if (route) return route + price;
+    return String(ride.text || '').split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 2).join('. ').slice(0, 120);
+  }
+
+  function reportRideSheet(ride) {
+    native.stopSpeaking();
+    const area = h('textarea', { id: 'ride-report', rows: 4, maxLength: 1000, placeholder: 'מה לא בסדר? לדוגמה: לא מתאימה לחיפוש שלי, המסלול זוהה לא נכון, המחיר לא נכון...' });
+    area.setAttribute('aria-label', 'מה לא בסדר בנסיעה');
+    sheet(
+      h('h2', null, 'דיווח על הנסיעה'),
+      h('p', { className: 'muted' }, 'הדיווח מגיע לקבוצת התיקונים יחד עם הנסיעה הזו והחיפוש שלך.'),
+      area,
+      button('שלח דיווח', async () => {
+        const text = area.value.trim();
+        if (text.length < 3) throw new Error('כתוב מה לא בסדר');
+        await api('POST', '/report', { text, rideId: ride.id, device: { version: device().version } });
+        closeSheet();
+        toast('הדיווח נשלח. תודה!');
+      }, 'primary wide'),
+      button('ביטול', closeSheet, 'link wide'));
   }
 
   async function toggleFavorite(ride) {

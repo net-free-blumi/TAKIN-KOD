@@ -78,14 +78,32 @@ const appLinkMessage = () =>
   `⬇️ *להורדה:*\n${typeof window !== 'undefined' ? window.location.origin : 'https://nsiot.vercel.app'}/app\n\n` +
   `נכנסים עם מספר הטלפון ועם הקוד שהבוט שולח כאן. כבר מותקנת? מתקינים מעליה, שום דבר לא נמחק.`;
 
+// עדכון חדש לאפליקציה: הגרסה ומה חדש מתוך public/app-version.json
+interface AppVersionInfo { version: string; notes?: string[] }
+const appUpdateMessage = (info: AppVersionInfo | null) => {
+  const link = `${typeof window !== 'undefined' ? window.location.origin : 'https://nsiot.vercel.app'}/app`;
+  const notes = (info?.notes || []).slice(0, 6).map((n) => `• ${n}`).join('\n');
+  return (
+    `🆕 *יצא עדכון לאפליקציה${info?.version ? ` · גרסה ${info.version}` : ''}*\n\n` +
+    (notes ? `*מה חדש:*\n${notes}\n\n` : '') +
+    `⬇️ *לעדכון:*\n${link}\n\n` +
+    `מתקינים מעל הגרסה הקיימת, שום דבר לא נמחק.`
+  );
+};
+
 const PRESET_TEMPLATES = [
+  {
+    title: '🆕 עדכון לאפליקציה',
+    text: '',
+    appUpdate: true,
+  },
   {
     title: '📲 קישור לאפליקציה',
     text: appLinkMessage(),
   },
   {
     title: '📢 עדכון גרסה ושדרוג',
-    text: `🚕 *שלום לכל נהגי נסיעות בוט!*\n\nביצענו שדרוג מקיף בשרת הבוט:\n• סינון משופר ומדויק יותר של נסיעות\n• הוספת עשרות מוקדים ושכונות חדשות\n• מניעה מוחלטת של הודעות לא רלוונטיות\n\nלהפעלת חיפוש חדש: שלח למשל *פנוי שמש* או *שמש צמצם*.\nנסיעה בטוחה ומפרנסת! 🍀`
+    text: `🚕 *שלום לכל נהגי תפסתי בוט!*\n\nביצענו שדרוג מקיף בשרת הבוט:\n• סינון משופר ומדויק יותר של נסיעות\n• הוספת עשרות מוקדים ושכונות חדשות\n• מניעה מוחלטת של הודעות לא רלוונטיות\n\nלהפעלת חיפוש חדש: שלח למשל *פנוי שמש* או *שמש צמצם*.\nנסיעה בטוחה ומפרנסת! 🍀`
   },
   {
     title: '🌙 תזכורת תחזוקה לילית',
@@ -181,6 +199,11 @@ export const BroadcastModal: React.FC<BroadcastModalProps> = ({
   const [asStatus, setAsStatus] = useState(false);
   const [statusColor, setStatusColor] = useState(STATUS_COLORS[0]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [appInfo, setAppInfo] = useState<AppVersionInfo | null>(null);
+  useEffect(() => {
+    if (!isOpen || appInfo) return;
+    fetch('/app-version.json', { cache: 'no-store' }).then((r) => r.json()).then(setAppInfo).catch(() => {});
+  }, [isOpen]);
 
   // נפתח מכפתור "קישור לאפליקציה": ההודעה מוכנה ונשלחת לכל הנהגים המאושרים
   useEffect(() => {
@@ -560,12 +583,12 @@ export const BroadcastModal: React.FC<BroadcastModalProps> = ({
                 תבניות מהירות להדבקה בלחיצה:
               </span>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               {PRESET_TEMPLATES.map((tmpl, idx) => (
                 <button
                   key={idx}
                   type="button"
-                  onClick={() => setMessage(tmpl.text)}
+                  onClick={() => setMessage((tmpl as any).appUpdate ? appUpdateMessage(appInfo) : tmpl.text)}
                   className="p-2.5 rounded-xl bg-[#131d2b] hover:bg-[#182436] border border-[#213247] hover:border-amber-500/40 text-right transition-all cursor-pointer text-xs group"
                 >
                   <div className="font-semibold text-slate-200 group-hover:text-amber-300 truncate">

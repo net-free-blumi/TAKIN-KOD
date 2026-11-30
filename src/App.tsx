@@ -445,7 +445,6 @@ export default function App() {
           setTelegramModalOpen(true);
         }}
         onOpenBroadcastModal={() => { setBroadcastPreset(null); setBroadcastModalOpen(true); }}
-        onOpenAppLinkBroadcast={() => { setBroadcastPreset('app'); setBroadcastModalOpen(true); }}
         onOpenBotEditor={() => setBotEditorOpen(true)}
         onOpenBillingModal={() => setBillingModalOpen(true)}
         onOpenSupportModal={config.useDemoMode ? undefined : () => setSupportModalOpen(true)}

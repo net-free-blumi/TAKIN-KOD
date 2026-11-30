@@ -7,7 +7,7 @@ window.createSettings = function createSettings(ctx) {
     filters: 'נסיעות וסינון', groups: 'קבוצות', claim: 'בקשת נסיעה', location: 'מיקום ומרחק',
     speech: 'הקראה קולית', alerts: 'התראות', display: 'תצוגה', help: 'מדריכים', telegram: 'טלגרם', colors: 'צבעים', chatMute: 'התראות מצ\'אטים',
     tgGroups: 'קבוצות וערוצים בטלגרם', report: 'דיווח על תקלה',
-    subscription: 'מנוי ותשלום', week: 'השבוע שלי', style: 'נוסח ההודעות', support: 'פניות למנהל',
+    subscription: 'מנוי ותשלום', week: 'השבוע שלי', style: 'נוסח ההודעות', support: 'פנייה למנהל / דיווח על תקלה',
   };
   // נטען מהשרת כשנכנסים למסך
   let weekData = null;
@@ -778,9 +778,9 @@ window.createSettings = function createSettings(ctx) {
             'הקבוצות: הקלד את מספר הטלגרם (גם אם שונה מהוואטסאפ) ולחץ "שלח קוד". הקוד מגיע באפליקציית טלגרם.',
             'הבוט: לחץ "פתח את הבוט בטלגרם" ואז Start.',
             'הקבוצות והערוצים של טלגרם נמצאים ב"נסיעות וסינון" > "קבוצות וערוצים בטלגרם", ואפשר לכבות כל אחד.'),
-          guide('דיווח על תקלה',
-            'בהגדרות > "דיווח על תקלה" כתוב מה קרה ושלח.',
-            'נשלחים גם הנסיעה האחרונה, החיפוש וההגדרות, כדי שנוכל לבדוק מהר.'),
+          guide('פנייה למנהל / דיווח על תקלה',
+            'בהגדרות > "פנייה למנהל / דיווח על תקלה" כותבים שאלה, בקשה או תקלה. התשובה מגיעה לכאן וגם לוואטסאפ.',
+            'נסיעה לא מתאימה? בנסיעה עצמה לחץ "דיווח" וכתוב מה לא בסדר. זה מגיע לתיקון יחד עם הנסיעה.'),
           guide('קבוצות וסינון',
             'ב"נסיעות וסינון" אפשר לכבות קבוצות, להגדיר מחיר מינימום, משלוחים וסוג רכב.',
             'קבוצה מועדפת (⭐ ליד הקבוצה): כשאותה נסיעה מגיעה מכמה קבוצות, היא מגיעה אליך פעם אחת, ו"ת" נשלח בקבוצה המועדפת. בבוט: "קבוצה מועדפת 4".',
@@ -842,7 +842,6 @@ window.createSettings = function createSettings(ctx) {
   };
 
   // ---------- פניות למנהל: כותבים מכאן, התשובה מגיעה לכאן ולוואטסאפ ----------
-  const ADMIN_PHONE = '0515157166';
   let supportData = null; // { tickets } | { error }
   let supportOpen = null; // מספר הפנייה שפתוחה, או 'new'
   let supportDraft = '';
@@ -864,19 +863,18 @@ window.createSettings = function createSettings(ctx) {
       h('div', { className: 'admin-card-head' },
         avatar,
         h('div', null,
-          h('strong', null, 'פניות למנהל', unread ? h('span', { className: 'count inline' }, unread) : null),
+          h('strong', null, 'פנייה למנהל / דיווח על תקלה', unread ? h('span', { className: 'count inline' }, unread) : null),
           h('p', { className: 'muted' }, unread ? `יש ${unread === 1 ? 'תשובה חדשה' : `${unread} תשובות חדשות`} מהמנהל` : 'שאלה, בקשה או תקלה? כתוב מכאן, והתשובה תגיע לכאן ולוואטסאפ שלך'))),
       h('div', { className: 'admin-card-actions' },
-        button([icon('chat'), h('span', null, ctx.me()?.features?.support ? 'כתוב למנהל' : 'וואטסאפ')],
-          () => (ctx.me()?.features?.support ? go('support') : native.whatsapp(`972${ADMIN_PHONE.slice(1)}`)), 'primary', 'כתוב למנהל'),
-        button([icon('phone'), h('span', null, ADMIN_PHONE)], () => native.dial(ADMIN_PHONE), 'second', 'חייג למנהל')));
+        button([icon('chat'), h('span', null, unread ? 'לתשובות' : 'כתוב למנהל')],
+          () => go(ctx.me()?.features?.support ? 'support' : 'report'), 'primary', 'כתוב למנהל')));
     return card;
   }
 
   const STATUS_TEXT = { open: '⏳ מחכה לתשובה', answered: '💬 נענתה', closed: '🔒 סגורה' };
 
   function supportComposer(id) {
-    const area = h('textarea', { id: 'support-text', rows: 4, maxLength: 1500, value: supportDraft, placeholder: id ? 'כתוב עוד הודעה בפנייה הזו...' : 'מה תרצה לכתוב למנהל? לדוגמה: לא מגיעות לי נסיעות מקבוצה מסוימת' });
+    const area = h('textarea', { id: 'support-text', rows: 4, maxLength: 1500, value: supportDraft, placeholder: id ? 'כתוב עוד הודעה בפנייה הזו...' : 'שאלה, בקשה או תקלה. לדוגמה: לא מגיעות לי נסיעות מקבוצה מסוימת, או ההקראה לא עובדת' });
     area.setAttribute('aria-label', 'הודעה למנהל');
     area.oninput = () => { supportDraft = area.value; };
     return [area, button(id ? 'שלח' : 'שלח למנהל', async () => {
@@ -922,10 +920,6 @@ window.createSettings = function createSettings(ctx) {
             h('p', { className: 'muted' }, `${STATUS_TEXT[t.status] || ''} · ${ctx.clock(t.updatedAt)}`)),
           t.unread ? h('span', { className: 'count inline' }, t.unread) : icon('forward'),
         ], () => { supportOpen = t.id; supportDraft = ''; ctx.render(); }, 'menu-row'))) : null,
-      section(h('p', { className: 'muted' }, 'דחוף? אפשר גם להתקשר או לכתוב בוואטסאפ:'),
-        h('div', { className: 'actions' },
-          button([icon('phone'), ADMIN_PHONE], () => native.dial(ADMIN_PHONE)),
-          button([icon('chat'), 'וואטסאפ'], () => native.whatsapp(`972${ADMIN_PHONE.slice(1)}`)))),
     ];
   }
 
@@ -991,7 +985,6 @@ window.createSettings = function createSettings(ctx) {
       head('עזרה'),
       link('help', 'מדריך לכל נושא'),
       adminCard(),
-      ctx.me()?.features?.report ? link('report', 'משהו לא עובד? כתוב לנו') : null,
       info.chatKey ? button('ניתוק הצ\'אטים מהטלפון הזה', ctx.chatsOff, 'wide') : null,
       button('התנתק', ctx.logout, 'danger wide'),
       h('p', { className: 'muted version' }, `גרסה ${info.version}`),
