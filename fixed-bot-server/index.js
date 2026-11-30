@@ -2943,14 +2943,16 @@ async function handleSupportAdminCommand(sock, jid, m, text, norm) {
 // ==========================================
 // הגרסה האחרונה של האפליקציה: public/app-version.json (מתעדכן עם כל שחרור)
 // ==========================================
-const APP_VERSION_FILE = path.join(__dirname, "..", "public", "app-version.json");
+// בשרת הבוט רץ מתיקיית הפרויקט עצמה (public לידו), ובמחשב מתוך fixed-bot-server (public תיקייה אחת למעלה)
+const APP_VERSION_FILES = [path.join(__dirname, "public", "app-version.json"), path.join(__dirname, "..", "public", "app-version.json")];
 const APP_DOWNLOAD_URL = process.env.APP_DOWNLOAD_URL || "https://nsiot.vercel.app/nahagim.apk";
 let latestAppCache = { at: 0, value: null };
 function latestApp() {
   if (Date.now() - latestAppCache.at < 60 * 1000) return latestAppCache.value;
   let value = null;
   try {
-    const info = JSON.parse(fs.readFileSync(APP_VERSION_FILE, "utf8"));
+    const file = APP_VERSION_FILES.find((f) => fs.existsSync(f));
+    const info = JSON.parse(fs.readFileSync(file, "utf8"));
     if (/^\d+\.\d+\.\d+$/.test(info.version)) value = { version: info.version, notes: info.notes || [], url: APP_DOWNLOAD_URL };
   } catch (e) {}
   latestAppCache = { at: Date.now(), value };
