@@ -234,7 +234,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             <button
               onClick={onOpenAppLinkBroadcast}
               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-amber-950/40 hover:bg-amber-900/50 border border-amber-500/40 text-amber-300 hover:text-amber-200 transition-colors cursor-pointer"
-              title="שליחת קישור להורדת אפליקציית הנהגים לכל הנהגים"
+              title="שליחת קישור להורדת תפסתי בוט לכל הנהגים"
             >
               <span aria-hidden="true">📲</span>
               <span className="hidden sm:inline">קישור לאפליקציה</span>

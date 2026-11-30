@@ -416,7 +416,7 @@ try {
   // הורדת האפליקציה מהתפריט: קישור לדף באתר
   for (const word of ["אפליקציה", "הורד אפליקציה", "הורדת האפליקציה"]) {
     r = await type(DRIVER, word);
-    check(`"${word}": כרטיס האפליקציה עם קישור להורדה`, /אפליקציית הנהגים/.test(textOf(r)) && textOf(r).includes(ui.APP_PAGE_URL), textOf(r).slice(0, 80));
+    check(`"${word}": כרטיס האפליקציה עם קישור להורדה`, /תפסתי בוט/.test(textOf(r)) && textOf(r).includes(ui.APP_PAGE_URL), textOf(r).slice(0, 80));
   }
   const tgLinked = ui.telegramConnectedCard("x", { enabled: true, linked: false, link: "https://t.me/bot?start=abc", username: "bot" });
   check("אחרי חיבור טלגרם: כפתור וקישור לבוט הטלגרם", tgLinked.buttons.some((b) => b.url === "https://t.me/bot?start=abc") && tgLinked.text.includes("https://t.me/bot?start=abc"));

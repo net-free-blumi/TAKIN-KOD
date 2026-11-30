@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>אפליקציית הנהגים · הורדה</title>
-  <meta name="description" content="הורדת הגרסה האחרונה של אפליקציית הנהגים לאנדרואיד">
-  <meta property="og:title" content="אפליקציית הנהגים 🚕">
+  <title>תפסתי בוט · נסיעות לנהגים · הורדה</title>
+  <meta name="description" content="הורדת הגרסה האחרונה של תפסתי בוט · נסיעות לנהגים לאנדרואיד">
+  <meta property="og:title" content="תפסתי בוט · נסיעות לנהגים 🚕">
   <meta property="og:description" content="נסיעות מהקבוצות שלך, התראות, הקראה והפצת נסיעות. לחץ להורדה.">
   <meta name="theme-color" content="#18222f">
   <style>
@@ -44,9 +44,10 @@
   <main class="wrap">
     <div class="hero">
       <div class="logo" aria-hidden="true">🚕</div>
-      <h1>אפליקציית הנהגים</h1>
+      <h1>תפסתי בוט</h1>
+      <p class="version">נסיעות לנהגים</p>
       <p class="lead">נסיעות מהקבוצות שלך עם התראה, הקראה, מרחק וזמן הגעה, והפצה של נסיעות שלך לקבוצות.</p>
-      <a class="download" id="download" href="/nahagim.apk" download="נהגים.apk">⬇️ הורדה לאנדרואיד</a>
+      <a class="download" id="download" href="/nahagim.apk" download="תפסתי בוט.apk">⬇️ הורדה לאנדרואיד</a>
       <p class="version" id="version">הגרסה האחרונה</p>
     </div>
 
@@ -83,7 +84,7 @@
         const link = document.getElementById('download');
         link.href = '/nahagim.apk?v=' + encodeURIComponent(info.version);
         // שם הקובץ בטלפון כולל את הגרסה, למשל "נהגים 1.8.0.apk"
-        link.download = 'נהגים ' + info.version + '.apk';
+        link.download = 'תפסתי בוט ' + info.version + '.apk';
         document.getElementById('version').textContent =
           'גרסה ' + info.version + (info.date ? ' · עודכנה ' + info.date.split('-').reverse().join('/') : '');
         const notes = Array.isArray(info.notes) ? info.notes.slice(0, 6) : [];

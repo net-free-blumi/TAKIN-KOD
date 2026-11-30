@@ -59,10 +59,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             <Logo size="lg" showText={false} />
             <div>
               <h1 className="text-2xl font-black text-white tracking-tight">
-                מרכז שליטה
+                תפסתי בוט
               </h1>
               <p className="text-xs text-slate-400 mt-1">
-                בוט נסיעות WhatsApp · כניסה מאובטחת
+                מרכז שליטה · כניסה מאובטחת
               </p>
             </div>
           </div>
@@ -132,7 +132,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             download="נהגים 1.9.2.apk"
             className="block w-full py-3 rounded-xl border border-amber-400/40 text-amber-300 hover:bg-amber-400/10 font-bold text-sm text-center transition-colors"
           >
-            📲 הורדת אפליקציית הנהגים לאנדרואיד (1.9.2)
+            📲 הורדת תפסתי בוט לאנדרואיד (1.9.2)
           </a>
 
           <p className="text-[11px] text-slate-500 leading-relaxed text-center">

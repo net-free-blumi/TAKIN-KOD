@@ -89,7 +89,7 @@ export function buildReport({ phone, name, text, ride, search, filters, device, 
   const local = String(phone).replace(/^972/, "0");
   const when = new Date(at).toLocaleString("he-IL", { timeZone: "Asia/Jerusalem" });
   return [
-    "📱 *דיווח מאפליקציית הנהגים*",
+    "📱 *דיווח מהאפליקציה (תפסתי בוט)*",
     `👤 ${oneLine(name, 60) || "נהג"} (${local})`,
     `⏱️ ${when}`,
     "━━━━━━━━━━━━━━━━━━━━",

@@ -271,7 +271,7 @@
       ];
     }
     root.replaceChildren(h('div', { className: 'login' },
-      h('div', { className: 'mark' }, icon('car')), h('h1', null, 'נסיעות נהגים'), content, error));
+      h('div', { className: 'mark' }, icon('car')), h('h1', null, 'תפסתי בוט'), content, error));
   }
 
   // חיפושים
