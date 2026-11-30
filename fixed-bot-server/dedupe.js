@@ -106,7 +106,8 @@ export function extractPrice(text) {
   return null;
 }
 
-export function createDeduper(findPlaces, { windowMs = 15 * 60 * 1000 } = {}) {
+// windowFor(driverScope): חלון לכל נהג בנפרד (במילישניות), או null לברירת המחדל
+export function createDeduper(findPlaces, { windowMs = 5 * 60 * 1000, windowFor = null } = {}) {
   const seen = new Map();
 
   function keysFor(text, driverScope = "") {
@@ -160,11 +161,12 @@ export function createDeduper(findPlaces, { windowMs = 15 * 60 * 1000 } = {}) {
   return {
     // ref: מה לזכור על הפעם הראשונה (למשל מאיזו קבוצה ואיזו התראה). בכפילות חוזר ה-ref של הראשונה
     check(text, driverScope = "", now = Date.now(), ref = null) {
-      for (const [k, v] of seen) if (now - v.at > windowMs) seen.delete(k);
+      for (const [k, v] of seen) if (now - v.at > v.win) seen.delete(k);
+      const win = (windowFor && windowFor(driverScope)) || windowMs;
       const keys = keysFor(text, driverScope);
       const hit = keys.find((k) => seen.has(k.key));
       const firstRef = hit ? seen.get(hit.key).ref : ref;
-      for (const k of keys) seen.set(k.key, { at: now, ref: seen.get(k.key)?.ref ?? firstRef });
+      for (const k of keys) seen.set(k.key, { at: now, win, ref: seen.get(k.key)?.ref ?? firstRef });
       return hit ? { duplicate: true, reason: hit.label, ref: firstRef } : { duplicate: false, reason: "", ref };
     },
     clear() {

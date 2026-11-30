@@ -418,6 +418,15 @@ try {
     r = await type(DRIVER, word);
     check(`"${word}": כרטיס האפליקציה עם קישור להורדה`, /תפסתי בוט/.test(textOf(r)) && textOf(r).includes(ui.APP_PAGE_URL), textOf(r).slice(0, 80));
   }
+  // "קיבלתי" / "לא קיבלתי" בהקלדה: על הבקשה האחרונה של הנהג (ביקש נסיעה קודם בבדיקה)
+  r = await type(DRIVER, "קיבלתי");
+  check("\"קיבלתי\" בהקלדה: סימון בלי שאלות", /סימנתי שקיבלת/.test(textOf(r)) && !(r.buttons || []).length, textOf(r).slice(0, 80));
+  r = await type(DRIVER, "לא קיבלתי");
+  check("\"לא קיבלתי\" בהקלדה: שאלה אם למחוק", /למחוק את הנסיעה/.test(textOf(r)), textOf(r).slice(0, 80));
+  r = await type(DRIVER, "השאר ברשימה");
+  check("\"השאר ברשימה\": נשארת", /נשארת ברשימה/.test(textOf(r)), textOf(r).slice(0, 80));
+  r = await type(DRIVER, "miss:NOPE123");
+  check("לא קיבלתי מכפתור: שאלה אם למחוק", /למחוק את הנסיעה/.test(textOf(r)), textOf(r).slice(0, 80));
   const tgLinked = ui.telegramConnectedCard("x", { enabled: true, linked: false, link: "https://t.me/bot?start=abc", username: "bot" });
   check("אחרי חיבור טלגרם: כפתור וקישור לבוט הטלגרם", tgLinked.buttons.some((b) => b.url === "https://t.me/bot?start=abc") && tgLinked.text.includes("https://t.me/bot?start=abc"));
   check("במדריך: כפתור הורדה ותפריט הסברים", ui.guideCard().buttons.some((b) => b.url === ui.APP_PAGE_URL) && ui.guideCard().menu.sections.flatMap((x) => x.rows).some((x) => x.id === "אפליקציה"));

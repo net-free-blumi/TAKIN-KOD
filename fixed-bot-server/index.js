@@ -119,7 +119,7 @@ import {
   isBotAlertGroupTitle,
 } from "./telegram-manager.js";
 import { startTelegramBot, getBotLinkStatus, getTelegramBotInfo } from "./telegram-bot.js";
-import { runBroadcast } from "./broadcast-media.js";
+import { runBroadcast, runStatus } from "./broadcast-media.js";
 import { describeRoute } from "./driver-app-route.js";
 import { CONFIRM_RE } from "./driver-app-secure.js";
 import { createDriverApp } from "./driver-app.js";
@@ -133,7 +133,8 @@ import { createUsageLog } from "./usage-log.js";
 import { buildRideAlertText, buildPostText, createRideCounter, ALERT_FIELDS, POST_FIELDS } from "./ride-alert-text.js";
 
 const DEBUG_FILTER = true;
-const DEDUPE_MINUTES = 15;
+// ברירת מחדל. כל נהג יכול לבחור לעצמו באפליקציה (dedupeMinutes)
+const DEDUPE_MINUTES = 5;
 const NOTIFY_ON_RESET = false;
 
 // קבוצת וואטסאפ ייעודית לתיקוני באגים ונסיעות לא רלוונטיות
@@ -260,6 +261,16 @@ function markClaimed(info, phone) {
   info.claimedAt = Date.now();
   driverApp.markRequested(info.claimedBy, info.msgId);
   persistAlertsCacheNow();
+}
+
+// הנסיעה האחרונה שהנהג ביקש, לתשובה "קיבלתי" שהוקלדה בלי כפתור
+function latestClaimedAlertId(phone) {
+  const clean = cleanPhone(phone);
+  let best = null;
+  for (const info of sentAlertsCache.values()) {
+    if (info?.claimedBy === clean && (!best || (info.claimedAt || 0) > (best.claimedAt || 0))) best = info;
+  }
+  return best?.msgId || null;
 }
 
 function endClaim(info, phone) {
@@ -570,7 +581,13 @@ export function simulateLiveRide(simulated = {}) {
   return rideObj;
 }
 
-const deduper = createDeduper(findPlaces, { windowMs: DEDUPE_MINUTES * 60 * 1000 });
+const deduper = createDeduper(findPlaces, {
+  windowMs: DEDUPE_MINUTES * 60 * 1000,
+  windowFor: (scope) => {
+    const minutes = driverApp.dedupeMinutesOf(String(scope || "").replace(/^tg_/, ""));
+    return minutes ? minutes * 60 * 1000 : null;
+  },
+});
 
 // ניקוי ספאם, פרסומות דרייבוט, טלגרם אדום וקווים מפרידים
 function cleanSpamFromRide(rawText) {
@@ -2092,6 +2109,31 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
 
       // לחיצה על כפתור "✋ ת" בהתראה: המזהה של ההתראה מוטמע בכפתור
       const tapped = String(text || "").trim();
+
+      // אחרי בקשה: "קיבלתי" / "לא קיבלתי", ואחרי "לא קיבלתי" שאלה אחת: למחוק מהרשימה?
+      {
+        const kind = Object.keys(ui.OUTCOME).find((k) => tapped.startsWith(ui.OUTCOME[k]))
+          || Object.keys(ui.OUTCOME_WORDS).find((k) => ui.OUTCOME_WORDS[k].includes(tapped) || ui.OUTCOME_WORDS[k].includes(norm));
+        if (kind) {
+          const alertId = tapped.startsWith(ui.OUTCOME[kind]) ? tapped.slice(ui.OUTCOME[kind].length) : latestClaimedAlertId(senderPhone);
+          if (!alertId) {
+            await sendCard(sock, jid, ui.rideOutcomeMissingCard());
+            continue;
+          }
+          if (kind === "got") {
+            driverApp.setOutcomeByAlert(senderPhone, alertId, "got");
+            await sendCard(sock, jid, ui.rideGotCard());
+          } else if (kind === "missed") {
+            driverApp.setOutcomeByAlert(senderPhone, alertId, "missed");
+            await sendCard(sock, jid, ui.rideMissedAskCard(alertId));
+          } else {
+            driverApp.setOutcomeByAlert(senderPhone, alertId, "missed", { remove: kind === "remove" });
+            await sendCard(sock, jid, kind === "remove" ? ui.rideRemovedCard() : ui.rideKeptCard());
+          }
+          recordEvent("command", `נהג ${senderPhone} סימן נסיעה: ${kind}`);
+          continue;
+        }
+      }
       const claimPrefix = [CLAIM_PRIVATE_PREFIX, CLAIM_BUTTON_PREFIX].find((prefix) => tapped.startsWith(prefix));
       const claimButtonId = claimPrefix ? tapped.slice(claimPrefix.length) : null;
       const privateOnly = claimPrefix === CLAIM_PRIVATE_PREFIX || PRIVATE_CLAIM_WORDS.has(norm);
@@ -2136,7 +2178,7 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
                 claimReply += `🔗 *פתח באפליקציית טלגרם לתפיסה מיידית:*\n${targetAlertInfo.telegramUrl}`;
               }
             }
-            await sock.sendMessage(jid, { text: claimReply.trim() });
+            await sendCard(sock, jid, tgResult.ok ? ui.claimSentCard(claimReply.trim(), targetAlertInfo.msgId) : { text: claimReply.trim() });
             recordEvent("command", `נהג ${senderPhone} תפס נסיעת טלגרם: ${tgResult.ok ? 'הצלחה' : 'נכשל'}`);
             continue;
           }
@@ -2175,7 +2217,7 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
           claimReply += `\n📍 *קבוצה:* ${targetAlertInfo.groupName}\n`;
           claimReply += `👤 *סדרן:* ${targetAlertInfo.senderName} (${targetAlertInfo.senderPhone})`;
 
-          await sock.sendMessage(jid, { text: claimReply });
+          await sendCard(sock, jid, result.sent ? ui.claimSentCard(claimReply, targetAlertInfo.msgId) : { text: claimReply });
           recordEvent("command", `נהג ${senderPhone} תפס נסיעה ${isDriveBot ? 'בדרייבוט' : privateOnly ? 'בפרטי בלבד' : ''} (קבוצה: ${sentInGroup}, פרטי: ${sentDirect})`);
           continue;
         } finally {
@@ -3428,6 +3470,9 @@ const driverApp = createDriverApp({
       contact: contact || null,
       chatJid: data.senderJid && !String(data.senderJid).endsWith("@g.us") ? data.senderJid : null,
       contactIsSender: Boolean(contact) && contact === normalizeMobile(data.senderPhone),
+      // למעקב באתר: איזה חיפוש תפס את הנסיעה ולמה
+      matchSearch: String(data.searchDesc || "").slice(0, 120),
+      matchReason: String(data.matchedReason || "").slice(0, 200),
     };
   },
   claimRide: (phone, alertId, options) => {
@@ -3496,6 +3541,8 @@ const dashboardRuntime = {
   getAllSessions: () => getAllSessionsSummary(),
   getConnectionHealth: () => getConnectionHealth(),
   getLiveRides: (phone) => getLiveRides(phone),
+  // 50 הנסיעות האחרונות שהגיעו לנהג מהחיפוש, למעקב באתר
+  driverRecentRides: (phone, limit) => driverApp.recentRides(phone, limit),
   claimRideFromWeb: (rideId, phone, claimText) => claimRideFromWeb(rideId, phone, claimText),
   simulateLiveRide: (sim) => simulateLiveRide(sim),
   getDriverLocation: (phone) => getDriverLocation(phone),
@@ -3612,6 +3659,12 @@ const dashboardRuntime = {
     }
 
     const what = media.length ? `${media.length} קבצים${cleanMsg ? " וטקסט" : ""}` : "טקסט";
+    // סטטוס בוואטסאפ של הבוט, שרק הנהגים שנבחרו רואים
+    if (options.asStatus) {
+      const status = await runStatus({ sock: mainSock, targets, message: cleanMsg, media, color: options.color, onProgress: options.onProgress });
+      recordEvent("broadcast", `סטטוס (${what}) הועלה ל-${targets.length} נהגים`);
+      return { success: true, ...status };
+    }
     const result = await runBroadcast({
       sock: mainSock,
       targets,

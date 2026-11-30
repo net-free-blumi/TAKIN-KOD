@@ -523,3 +523,4 @@ button.round.small, .round-gap { flex: none; width: 40px; min-height: 40px; padd
 .update-row { border: 2px solid var(--taxi); border-radius: 14px; margin: 8px 0; }
 .update-notes { margin: 6px 0 12px; padding-right: 20px; line-height: 1.6; }
 .support-thread { max-height: 55vh; overflow-y: auto; margin-bottom: 10px; }
+.menu-head { margin: 18px 0 2px; font-size: .78rem; font-weight: 800; color: var(--muted); letter-spacing: .02em; }

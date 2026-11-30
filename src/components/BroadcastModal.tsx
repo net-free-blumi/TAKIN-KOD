@@ -69,6 +69,9 @@ interface Attachment {
 const MAX_ATTACHMENTS = 10;
 
 // הקישור הקבוע לדף ההורדה. תמיד מוריד את הגרסה האחרונה
+// אותם צבעים כמו בשרת (broadcast-media.js STATUS_COLORS)
+const STATUS_COLORS = ['#0F766E', '#1D4ED8', '#7C3AED', '#B91C1C', '#C2410C', '#111827'];
+
 const appLinkMessage = () =>
   `📲 *תפסתי בוט · נסיעות לנהגים - הגרסה האחרונה*\n\n` +
   `נסיעות מהקבוצות שלך עם התראה והקראה, מרחק וזמן הגעה, צ'אט עם הסדרן, ו*הפצת נסיעות* שלך לקבוצות.\n\n` +
@@ -174,6 +177,9 @@ export const BroadcastModal: React.FC<BroadcastModalProps> = ({
   const [progress, setProgress] = useState<BroadcastProgress | null>(null);
   const [sendResult, setSendResult] = useState<SendResult | null>(null);
   const [copied, setCopied] = useState(false);
+  // הודעה בפרטי, או סטטוס בוואטסאפ של הבוט שרק הנהגים שנבחרו רואים
+  const [asStatus, setAsStatus] = useState(false);
+  const [statusColor, setStatusColor] = useState(STATUS_COLORS[0]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // נפתח מכפתור "קישור לאפליקציה": ההודעה מוכנה ונשלחת לכל הנהגים המאושרים
@@ -214,7 +220,9 @@ export const BroadcastModal: React.FC<BroadcastModalProps> = ({
   const uploading = attachments.some((a) => !a.media && !a.error);
   const readyMedia = attachments.filter((a) => a.media);
   const hasContent = Boolean(message.trim()) || readyMedia.length > 0;
-  const canSend = hasContent && !uploading && !isSending && recipientCount > 0 && !attachments.some((a) => a.error);
+  // סטטוס: רק תמונות, סרטונים והקלטות
+  const statusBlocked = asStatus && attachments.some((a) => a.media && a.media.kind === 'document');
+  const canSend = hasContent && !uploading && !isSending && recipientCount > 0 && !attachments.some((a) => a.error) && !statusBlocked;
 
   const updateAttachment = (key: string, patch: Partial<Attachment>) =>
     setAttachments((list) => list.map((a) => (a.key === key ? { ...a, ...patch } : a)));
@@ -294,6 +302,7 @@ export const BroadcastModal: React.FC<BroadcastModalProps> = ({
       phones: targetType === 'selected' ? [...selected] : undefined,
       mediaIds: readyMedia.map((a) => a.media!.id),
       thumbs: Object.fromEntries(readyMedia.filter((a) => a.thumb).map((a) => [a.media!.id, a.thumb!.replace(/^data:image\/jpeg;base64,/, '')])),
+      ...(asStatus ? { asStatus: true, color: statusColor } : {}),
     };
     try {
       const res = await onSendBroadcast(message, targetType, extra, setProgress);
@@ -436,12 +445,60 @@ export const BroadcastModal: React.FC<BroadcastModalProps> = ({
         {/* Content Body */}
         <div className="p-4 sm:p-6 overflow-y-auto space-y-5 flex-1 custom-scrollbar">
 
+          {/* הודעה בפרטי או סטטוס */}
+          <div className="bg-[#131d2b] border border-[#213247] rounded-xl p-3.5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <span className="text-xs font-semibold text-slate-300">איך לשלוח:</span>
+              <div className="flex flex-wrap items-center gap-2">
+                {([[false, '💬 הודעה בפרטי'], [true, '⭕ סטטוס בוואטסאפ']] as const).map(([value, label]) => (
+                  <button
+                    key={label}
+                    type="button"
+                    onClick={() => setAsStatus(value)}
+                    disabled={isSending}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                      asStatus === value
+                        ? 'bg-emerald-500/20 text-emerald-200 border-emerald-500/50'
+                        : 'bg-[#182333] text-slate-300 border-slate-700/50 hover:bg-[#202f45]'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {asStatus && (
+              <div className="border-t border-[#213247] pt-3 space-y-2 text-xs text-slate-400">
+                <p>
+                  הסטטוס עולה בוואטסאפ של הבוט ונעלם אחרי 24 שעות. רק הנהגים שתבחר למטה יראו אותו
+                  (כמו שמירת אנשי קשר). כל תמונה או סרטון הם סטטוס נפרד, והטקסט מופיע ככיתוב של הראשון.
+                </p>
+                {!attachments.length && (
+                  <div className="flex items-center gap-2">
+                    <span>צבע רקע לסטטוס טקסט:</span>
+                    {STATUS_COLORS.map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => setStatusColor(c)}
+                        aria-label={`צבע ${c}`}
+                        className={`w-6 h-6 rounded-full border-2 cursor-pointer ${statusColor === c ? 'border-white' : 'border-transparent'}`}
+                        style={{ backgroundColor: c }}
+                      />
+                    ))}
+                  </div>
+                )}
+                {statusBlocked && <p className="text-rose-300">לסטטוס אפשר לצרף רק תמונות, סרטונים והקלטות. הסר את הקבצים האחרים.</p>}
+              </div>
+            )}
+          </div>
+
           {/* Target Audience Selector */}
           <div className="bg-[#131d2b] border border-[#213247] rounded-xl p-3.5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <span className="text-xs font-semibold text-slate-300 flex items-center gap-2">
                 <Users className="w-4 h-4 text-emerald-400" />
-                למי לשלוח:
+                {asStatus ? 'מי יראה את הסטטוס:' : 'למי לשלוח:'}
               </span>
               <div className="flex flex-wrap items-center gap-2">
                 {targetButton('connected', <Radio className="w-3.5 h-3.5 text-emerald-400 animate-pulse" />, `מחוברים כעת (${activeSessionsCount})`)}
@@ -698,7 +755,7 @@ export const BroadcastModal: React.FC<BroadcastModalProps> = ({
               <div className="flex-1">
                 {sendResult.ok ? (
                   <div className="font-semibold">
-                    🎉 ההודעה נשלחה ל-{sendResult.sentCount ?? 0} נהגים
+                    🎉 {asStatus ? 'הסטטוס הועלה, וגלוי ל-' : 'ההודעה נשלחה ל-'}{sendResult.sentCount ?? 0} נהגים
                     {sendResult.failedCount ? ` (${sendResult.failedCount} נכשלו)` : ''}
                   </div>
                 ) : (
@@ -721,7 +778,7 @@ export const BroadcastModal: React.FC<BroadcastModalProps> = ({
                 ? 'מחכה שהקבצים יסיימו לעלות...'
                 : targetType === 'selected' && !selected.size
                   ? 'בחר לפחות נהג אחד'
-                  : <>ההודעה תישלח ל-<strong>{recipientCount}</strong> נהגים{readyMedia.length ? `, עם ${readyMedia.length} קבצים` : ''}.</>}
+                  : <>{asStatus ? 'הסטטוס יוצג ל-' : 'ההודעה תישלח ל-'}<strong>{recipientCount}</strong> נהגים{readyMedia.length ? `, עם ${readyMedia.length} קבצים` : ''}.</>}
             </span>
           </div>
 
@@ -747,12 +804,12 @@ export const BroadcastModal: React.FC<BroadcastModalProps> = ({
               {isSending ? (
                 <>
                   <RefreshCw className="w-4 h-4 animate-spin" />
-                  <span>משדר לנהגים...</span>
+                  <span>{asStatus ? 'מעלה סטטוס...' : 'משדר לנהגים...'}</span>
                 </>
               ) : (
                 <>
                   <Send className="w-4 h-4" />
-                  <span>שלח עכשיו ל-{recipientCount} נהגים</span>
+                  <span>{asStatus ? `העלה סטטוס (${recipientCount} נהגים)` : `שלח עכשיו ל-${recipientCount} נהגים`}</span>
                 </>
               )}
             </button>

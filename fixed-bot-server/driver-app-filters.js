@@ -15,7 +15,11 @@ export const DEFAULT_FILTERS = Object.freeze({
   maxAheadMin: 0,
   blockedWords: [],
   claimText: "תן",
+  // חסימת הודעה חוזרת: אותה נסיעה שוב בתוך כמה דקות לא נשלחת שוב
+  dedupeMinutes: 5,
 });
+
+export const DEDUPE_CHOICES = [2, 5, 10, 15, 30];
 
 const word = (body) => new RegExp(`(?<![א-ת0-9])[והבלמ]?(?:${body})(?![א-ת0-9])`);
 const DELIVERY = word("משלוח|משלוחים|חבילה|חבילות|חבילת|מעטפה|שליחות");
@@ -68,6 +72,11 @@ export function parseFilters(body, current) {
     next.deliveries = body.deliveries;
   }
   if (has("claimText")) next.claimText = cleanClaimText(body.claimText);
+  if (has("dedupeMinutes")) {
+    const minutes = Number(body.dedupeMinutes);
+    if (!DEDUPE_CHOICES.includes(minutes)) throw new FilterError("ההגדרה לא תקינה");
+    next.dedupeMinutes = minutes;
+  }
   return next;
 }
 

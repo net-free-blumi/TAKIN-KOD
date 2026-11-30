@@ -199,7 +199,7 @@ export function cardToText(card) {
   const links = [];
   for (const b of card.buttons || []) {
     if (b.url) links.push(`${b.text}: ${b.url}`);
-    else if (!b.copy) add(b.id, b.text);
+    else if (!b.copy) add(b.say || b.id, b.text);
   }
   for (const sec of card.menu?.sections || []) {
     for (const r of sec.rows) add(r.id, r.description ? `${r.title}, ${r.description}` : r.title);

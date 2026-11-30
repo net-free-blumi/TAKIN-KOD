@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import type { ApprovedUser } from '../types.ts';
+import { RecentRidesPanel } from './RecentRidesPanel.tsx';
 import {
   X,
   Radio,
@@ -77,6 +79,8 @@ function renderClickableText(content: string) {
 
 interface DriverRadarModalProps {
   isOpen: boolean;
+  /** לבחירת נהג ב"50 הנסיעות האחרונות" */
+  drivers?: ApprovedUser[];
   onClose: () => void;
   selectedDriverPhone?: string;
   driverName?: string;
@@ -87,7 +91,9 @@ export function DriverRadarModal({
   onClose,
   selectedDriverPhone,
   driverName = 'נהג',
+  drivers = [],
 }: DriverRadarModalProps) {
+  const [showRecent, setShowRecent] = useState(false);
   // Current driver location (defaults to Rama D in Beit Shemesh)
   const [driverLocation, setDriverLocation] = useState<DriverGeoLocation>(() => {
     const saved = localStorage.getItem('rides_driver_gps');
@@ -644,6 +650,16 @@ export function DriverRadarModal({
     <div className={`fixed inset-0 z-50 bg-[#06090e] text-slate-100 flex flex-col overflow-hidden font-sans select-none animate-in fade-in duration-200 ${
       isCockpitMode ? 'p-0' : ''
     }`}>
+      {/* 50 הנסיעות האחרונות של נהג שבוחרים */}
+      <button
+        onClick={() => setShowRecent(true)}
+        className="fixed bottom-4 left-4 z-[100] px-3.5 py-2.5 rounded-full bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold shadow-lg border border-white/30 cursor-pointer"
+        title="הנסיעות האחרונות שהגיעו לנהג מהחיפוש"
+      >
+        📜 50 הנסיעות האחרונות
+      </button>
+      {showRecent && <RecentRidesPanel drivers={drivers} initialPhone={selectedDriverPhone} onClose={() => setShowRecent(false)} />}
+
       {/* לחצן סגירה קבוע במצב רגיל בלבד */}
       {!isCockpitMode && (
         <button

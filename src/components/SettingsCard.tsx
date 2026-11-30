@@ -29,7 +29,7 @@ export const SettingsCard: React.FC<SettingsCardProps> = ({ settings = {}, stats
           <div className="text-base font-bold text-white font-mono flex items-center gap-1.5">
             {settings.dedupeMinutes !== undefined ? `${settings.dedupeMinutes} דקות` : '—'}
           </div>
-          <span className="text-[10px] text-slate-500 block">חסימת הודעות חוזרות</span>
+          <span className="text-[10px] text-slate-500 block">ברירת מחדל · כל נהג יכול לשנות באפליקציה</span>
         </div>
 
         {/* Default City */}

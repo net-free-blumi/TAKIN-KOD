@@ -684,6 +684,7 @@ export default function App() {
         isOpen={radarModalOpen}
         onClose={() => setRadarModalOpen(false)}
         selectedDriverPhone={selectedDriverPhone}
+        drivers={approvedUsersList}
         driverName={approvedUsersList.find(u => u.phone === selectedDriverPhone)?.name || 'נהג'}
       />
 

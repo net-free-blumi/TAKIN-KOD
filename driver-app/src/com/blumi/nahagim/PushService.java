@@ -30,6 +30,7 @@ public final class PushService extends Service {
 
     private final Object retrySignal = new Object();
     private final ExecutorService chatWorker = Executors.newSingleThreadExecutor();
+    private static volatile boolean alive;
     private volatile boolean running;
     private volatile HttpURLConnection current;
     private volatile boolean connected;
@@ -38,9 +39,19 @@ public final class PushService extends Service {
     private ConnectivityManager.NetworkCallback networkCallback;
 
     /** Starts or stops the service according to login state and the driver's setting. */
+    static boolean isAlive() {
+        return alive;
+    }
+
     static void sync(Context context) {
         Session session = new Session(context);
         Intent intent = new Intent(context, PushService.class);
+        // The watchdog notices a search started from WhatsApp or the site, and a service the system killed
+        if (session.loggedIn() && session.alertsEnabled()) {
+            Watchdog.schedule(context, session.searching() ? Watchdog.RUNNING_CHECK_MS : Watchdog.IDLE_CHECK_MS);
+        } else {
+            Watchdog.cancel(context);
+        }
         // Busy = asleep: no background connection, no location, no battery
         if (!session.loggedIn() || !session.alertsEnabled() || !session.searching()) {
             context.stopService(intent);
@@ -56,6 +67,7 @@ public final class PushService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        alive = true;
         Notifications.createChannels(this);
         showForeground();
 
@@ -163,6 +175,7 @@ public final class PushService extends Service {
                 if (!response.body.optBoolean("searching", true)) {
                     // Busy, or the nightly stop: sleep until the driver searches again in the app
                     session.setSearching(false);
+                    Watchdog.schedule(this, Watchdog.IDLE_CHECK_MS);
                     stopSelf();
                     break;
                 }
@@ -294,6 +307,7 @@ public final class PushService extends Service {
 
     @Override
     public void onDestroy() {
+        alive = false;
         running = false;
         chatWorker.shutdownNow();
         Locator.get(this).use("service", false);

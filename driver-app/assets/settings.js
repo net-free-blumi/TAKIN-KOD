@@ -504,6 +504,11 @@ window.createSettings = function createSettings(ctx) {
             () => askNumber('עד כמה דקות קדימה?', '0 = הכול. כשיש הגבלה, גם נסיעות של מחר לא יגיעו', f.maxAheadMin, 720,
               (n) => save({ maxAheadMin: n })))),
         section(
+          h('h2', null, 'הודעות חוזרות'),
+          h('p', { className: 'muted' }, 'אותה נסיעה שמתפרסמת שוב (או בכמה קבוצות) לא תגיע שוב בתוך:'),
+          segments([2, 5, 10, 15, 30].map((n) => [n, `${n} דק'`]), f.dedupeMinutes ?? 5,
+            (value) => save({ dedupeMinutes: value }))),
+        section(
           h('h2', null, 'סוג רכב'),
           h('p', { className: 'muted' }, 'כבוי = נסיעות שמבקשות רכב כזה לא יגיעו.'),
           VEHICLES.map(([key, label]) => {
@@ -934,6 +939,20 @@ window.createSettings = function createSettings(ctx) {
     ], () => ctx.updateSheet(update), 'menu-row update-row');
   }
 
+  const head = (text) => h('h3', { className: 'menu-head' }, text);
+
+  // ההתראות עלולות להתפספס ברקע: שורה אחת בולטת שמובילה לתיקון
+  function alertsHealthRow(info) {
+    if (!info.alerts) return null;
+    const problem = !info.notifications ? 'ההתראות חסומות בטלפון'
+      : !info.battery ? 'הגבלת סוללה עלולה להרדים את ההתראות' : '';
+    if (!problem) return null;
+    return button([
+      h('div', null, h('strong', null, `⚠️ ${problem}`), h('p', { className: 'muted' }, 'לחץ לתיקון, כדי שלא תפספס נסיעות')),
+      icon('forward'),
+    ], () => (!info.notifications ? native.fixNotifications() : native.fixBattery()), 'menu-row update-row');
+  }
+
   function home() {
     const me = ctx.me();
     const info = ctx.device();
@@ -948,22 +967,28 @@ window.createSettings = function createSettings(ctx) {
         me ? h('p', { className: me.whatsappLinked ? 'ok' : 'bad' },
           me.whatsappLinked ? 'הוואטסאפ מקושר' : 'הוואטסאפ לא מקושר') : null),
       updateRow(),
-      me?.billing?.enabled ? link('subscription', me.billing.blocked ? '⚠️ המנוי הסתיים. לחידוש'
-        : me.billing.status === 'exempt' ? 'פטור' : `${me.billing.label} עד ${me.billing.endText} · ${me.billing.price} ₪ לחודש`) : null,
-      me?.features?.week ? link('week', `סיכום ההכנסות והנסיעות${me.weeklyOff ? '' : ' · סיכום בוואטסאפ פועל'}`) : null,
+      alertsHealthRow(info),
+      head('נסיעות'),
       link('filters', 'קבוצות, מחיר, משלוחים, רכב, זמן ומילים'),
       link('claim', me?.filters ? `נשלח: ${me.filters.claimText}` : 'נוסח וזמן הגעה'),
+      me?.features?.week ? link('week', `סיכום ההכנסות והנסיעות${me.weeklyOff ? '' : ' · סיכום בוואטסאפ פועל'}`) : null,
       me?.features?.publish ? button([
         h('div', null, h('strong', null, 'תשלום ועמלה'), h('p', { className: 'muted' }, 'עמלה קבועה או באחוזים, ביט, פייבוקס, העברה')),
         icon('forward'),
       ], ctx.openPayments, 'menu-row') : null,
-      link('location', info.location && info.locationAllowed ? 'פועל' : 'כבוי'),
-      link('speech', info.speech ? (info.speakScreenOff ? 'פועלת, גם כשהמסך כבוי' : 'פועלת, רק כשהמסך דלוק') : 'כבויה'),
+      head('התראות וקול'),
       link('alerts', info.alerts ? 'פועלות' : 'כבויות'),
+      link('speech', info.speech ? (info.speakScreenOff ? 'פועלת, גם כשהמסך כבוי' : 'פועלת, רק כשהמסך דלוק') : 'כבויה'),
+      link('location', info.location && info.locationAllowed ? 'פועל' : 'כבוי'),
+      head('תצוגה'),
       link('display', 'מצב כהה, גודל טקסט, מרחק וזמן'),
-      me?.features?.style ? link('style', 'איך נראות ההתראות והנסיעות שאתה מפיץ') : null,
       link('colors', 'צבע לכל כפתור ולנסיעות טלגרם'),
+      me?.features?.style ? link('style', 'איך נראות ההתראות והנסיעות שאתה מפיץ') : null,
+      head('חיבורים וחשבון'),
       link('telegram', ctx.me()?.telegram?.connected ? 'מחובר · קבוצות, בוט וניתוק' : 'חיבור הקבוצות והבוט מכאן'),
+      me?.billing?.enabled ? link('subscription', me.billing.blocked ? '⚠️ המנוי הסתיים. לחידוש'
+        : me.billing.status === 'exempt' ? 'פטור' : `${me.billing.label} עד ${me.billing.endText} · ${me.billing.price} ₪ לחודש`) : null,
+      head('עזרה'),
       link('help', 'מדריך לכל נושא'),
       adminCard(),
       ctx.me()?.features?.report ? link('report', 'משהו לא עובד? כתוב לנו') : null,

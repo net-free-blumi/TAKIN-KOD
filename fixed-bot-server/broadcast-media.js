@@ -156,3 +156,41 @@ export async function runBroadcast({ sock, targets, message, media = [], jidOf, 
   }
   return result;
 }
+
+// סטטוס בוואטסאפ של הבוט: כל קובץ הוא סטטוס אחד, והטקסט כיתוב של הראשון.
+// בלי קבצים: סטטוס טקסט על רקע צבעוני. רק הנהגים שנבחרו רואים אותו (statusJidList)
+export const STATUS_JID = "status@broadcast";
+export const STATUS_COLORS = ["#0F766E", "#1D4ED8", "#7C3AED", "#B91C1C", "#C2410C", "#111827"];
+
+export function planStatus(message, media = []) {
+  const text = String(message || "").trim();
+  const usable = media.filter((m) => m.kind === "image" || m.kind === "video" || m.kind === "audio");
+  if (usable.length !== media.length) throw new Error("לסטטוס אפשר לצרף רק תמונות, סרטונים והקלטות (לא קבצים)");
+  if (!usable.length) return text ? [{ text }] : [];
+  const captionAt = usable.findIndex((m) => m.kind !== "audio");
+  const steps = usable.map((m, i) => ({ media: m, caption: i === captionAt ? text : "" }));
+  // יש רק הקלטות: הטקסט יוצא כסטטוס טקסט נפרד
+  if (text && captionAt === -1) steps.unshift({ text });
+  return steps;
+}
+
+export async function runStatus({ sock, targets, message, media = [], color, onProgress = () => {}, readFile = fs.readFileSync }) {
+  const plan = planStatus(message, media);
+  if (!plan.length) throw new Error("אין מה להעלות");
+  const statusJidList = [...new Set(targets.map((t) => `${t.phone}@s.whatsapp.net`))];
+  if (!statusJidList.length) throw new Error("לא נבחרו נהגים שיראו את הסטטוס");
+  const backgroundColor = STATUS_COLORS.includes(color) ? color : STATUS_COLORS[0];
+  const result = { total: targets.length, sentCount: 0, failedCount: 0, recipients: [], items: plan.length, posted: 0 };
+  for (const step of plan) {
+    const content = step.text
+      ? { text: step.text }
+      : contentFor(step.media, readFile(step.media.path), step.caption, step.media.thumb || null);
+    const options = step.text ? { statusJidList, backgroundColor, font: 1 } : { statusJidList };
+    await sock.sendMessage(STATUS_JID, content, options);
+    result.posted++;
+    onProgress({ ...result, sentCount: Math.round((result.posted / plan.length) * targets.length) });
+  }
+  result.sentCount = targets.length;
+  result.recipients = targets.map((t) => ({ phone: t.phone, name: t.name || "נהג", status: "sent" }));
+  return result;
+}

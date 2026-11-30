@@ -234,7 +234,7 @@ export function normalizeStatusPayload(raw: any): StatusPayload {
     },
     stats,
     settings: raw.settings || {
-      dedupeMinutes: 15,
+      dedupeMinutes: 5,
       defaultCity: 'בית שמש',
       strictDirection: true,
       debugFilter: true,
@@ -676,6 +676,10 @@ export interface BroadcastExtra {
   phones?: string[];
   mediaIds?: string[];
   thumbs?: Record<string, string>;
+  /** סטטוס בוואטסאפ של הבוט במקום הודעה בפרטי. רק הנהגים שנבחרו רואים אותו */
+  asStatus?: boolean;
+  /** צבע הרקע של סטטוס טקסט */
+  color?: string;
 }
 export interface BroadcastProgress {
   total: number;
@@ -889,6 +893,29 @@ export async function fetchLiveRidesApi(phone?: string): Promise<{ ok: boolean; 
     // Graceful fallback: If remote server returns 404 (endpoint pending deployment on VPS) or network error, return demo/cached rides
     return { ok: true, rides: DEFAULT_DEMO_LIVE_RIDES };
   }
+}
+
+export interface RecentRide {
+  id: string;
+  at: number;
+  text: string;
+  group: string;
+  dispatcher: string;
+  source: string;
+  from: string;
+  to: string;
+  price: number | null;
+  status: string;
+  removed: boolean;
+  search: string;
+  reason: string;
+}
+
+// 50 הנסיעות האחרונות שהגיעו לנהג מהחיפוש שלו
+export async function fetchRecentRidesApi(phone: string): Promise<RecentRide[]> {
+  const data = await request<any>(`/api/rides/recent?phone=${encodeURIComponent(phone)}&limit=50`);
+  if (!data?.ok) throw new Error(data?.error || 'הטעינה נכשלה');
+  return Array.isArray(data.rides) ? data.rides : [];
 }
 
 export async function claimRideApi(rideId: string, driverPhone?: string, claimText = 'תן'): Promise<{

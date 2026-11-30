@@ -220,6 +220,47 @@ export function pairingCodeCard(code, { waitSec = 0 } = {}) {
   };
 }
 
+// אחרי בקשת נסיעה: רק "קיבלתי" / "לא קיבלתי". שאלה נוספת רק כשלא קיבלת
+export const OUTCOME = { got: "got:", missed: "miss:", remove: "del:", keep: "keep:" };
+export const OUTCOME_WORDS = { got: ["קיבלתי", "קבלתי", "✅ קיבלתי"], missed: ["לא קיבלתי", "לא קבלתי", "❌ לא קיבלתי"], remove: ["מחק מהרשימה"], keep: ["השאר ברשימה"] };
+
+export function claimSentCard(text, alertId) {
+  if (!alertId) return { text };
+  return {
+    text: `${text}\n\nקיבלת את הנסיעה? לחץ כשתדע.`,
+    buttons: [
+      { id: `${OUTCOME.got}${alertId}`, text: "✅ קיבלתי", say: "קיבלתי" },
+      { id: `${OUTCOME.missed}${alertId}`, text: "❌ לא קיבלתי", say: "לא קיבלתי" },
+    ],
+  };
+}
+
+export function rideGotCard() {
+  return { text: "✅ *מעולה, סימנתי שקיבלת.* נסיעה טובה! 🚕" };
+}
+
+export function rideMissedAskCard(alertId) {
+  return {
+    text: "❌ *סימנתי שלא קיבלת.*\n\nלמחוק את הנסיעה מהרשימה?",
+    buttons: [
+      { id: `${OUTCOME.remove}${alertId}`, text: "🗑️ כן, מחק", say: "מחק מהרשימה" },
+      { id: `${OUTCOME.keep}${alertId}`, text: "📌 השאר ברשימה", say: "השאר ברשימה" },
+    ],
+  };
+}
+
+export function rideRemovedCard() {
+  return { text: "🗑️ הנסיעה נמחקה מהרשימה." };
+}
+
+export function rideKeptCard() {
+  return { text: "📌 הנסיעה נשארת ברשימה, מסומנת \"לא קיבלתי\". קיבלת בכל זאת? כתוב *קיבלתי*." };
+}
+
+export function rideOutcomeMissingCard() {
+  return { text: "לא מצאתי נסיעה שביקשת לאחרונה. אפשר לסמן ב\"הנסיעות שלי\" באפליקציה." };
+}
+
 export function appLoginCodeCard(code) {
   return {
     text:

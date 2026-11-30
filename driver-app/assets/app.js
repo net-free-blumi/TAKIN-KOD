@@ -531,12 +531,12 @@
     if (ride.status === 'requested') {
       actions.push(
         button('קיבלתי', () => outcome(ride, 'got'), 'primary main'),
-        button('לא קיבלתי', () => outcome(ride, 'missed')));
+        button('לא קיבלתי', () => missedDialog(ride)));
     }
     if (ride.status === 'got') {
       actions.push(
         button('סיימתי', () => finishDialog(ride), 'primary main'),
-        button('התבטלה', () => outcome(ride, 'missed')));
+        button('התבטלה', () => missedDialog(ride, true)));
     }
     if (ride.status === 'done') actions.push(button([icon('edit'), ' עריכה'], () => log.editSheet(ride)));
     if (ride.status === 'missed') actions.push(button('בכל זאת קיבלתי', () => outcome(ride, 'got')));
@@ -661,10 +661,23 @@
       button('ביטול', closeSheet, 'link wide'));
   }
 
-  async function outcome(ride, status, price) {
-    await api('POST', '/rides/outcome', { id: ride.id, status, price });
+  async function outcome(ride, status, price, extra = {}) {
+    await api('POST', '/rides/outcome', { id: ride.id, status, price, ...extra });
     closeSheet();
     await load();
+  }
+
+  // לא קיבלתי: שאלה אחת בלבד, אם למחוק את הנסיעה מהרשימה
+  function missedDialog(ride, cancelled = false) {
+    sheet(
+      h('h2', null, cancelled ? 'הנסיעה התבטלה' : 'לא קיבלת את הנסיעה'),
+      h('p', { className: 'muted' }, 'למחוק אותה מהרשימה?'),
+      button('מחק מהרשימה', async () => {
+        await outcome(ride, 'missed', undefined, { remove: true });
+        toast('הנסיעה נמחקה מהרשימה');
+      }, 'primary wide'),
+      button('השאר ברשימה', () => outcome(ride, 'missed'), 'wide'),
+      button('ביטול', closeSheet, 'link wide'));
   }
 
   function finishDialog(ride) {

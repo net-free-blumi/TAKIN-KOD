@@ -283,7 +283,7 @@ export function createDriverApp({
   }
 
   function publicRide(ride) {
-    const { alertId, chatJid, contactIsSender, pickupCity, pickupPhrase, dropCity, dropPhrase, ...rest } = ride;
+    const { alertId, chatJid, contactIsSender, pickupCity, pickupPhrase, dropCity, dropPhrase, matchSearch, matchReason, ...rest } = ride;
     rest.canChat = Boolean(ride.contact || chatJid);
     return { ...rest, canClaim: ride.status === "new" && now() - ride.at < CLAIM_WINDOW_MS };
   }
@@ -355,6 +355,61 @@ export function createDriverApp({
       store.changed(phone);
     } catch (err) {
       onError(err);
+    }
+  }
+
+  // הנסיעות האחרונות שהגיעו לנהג מהחיפוש (לא ידניות), החדשה ראשונה. לאתר הניהול
+  function recentRides(rawPhone, limit = 50) {
+    const phone = normalizeMobile(rawPhone);
+    if (!phone) return [];
+    const max = Math.min(200, Math.max(1, Number(limit) || 50));
+    return store.driver(phone).rides
+      .filter((r) => !r.manual)
+      .slice(-max)
+      .reverse()
+      .map((r) => ({
+        id: r.id,
+        at: r.at,
+        text: r.text || "",
+        group: r.group || "",
+        dispatcher: r.dispatcher || "",
+        source: r.source || "whatsapp",
+        from: r.from || "",
+        to: r.to || "",
+        price: r.checked ? r.price ?? null : null,
+        status: r.status,
+        removed: Boolean(r.removed),
+        search: r.matchSearch || "",
+        reason: r.matchReason || "",
+      }));
+  }
+
+  // חלון חסימת הודעות חוזרות שהנהג בחר (ברירת מחדל 5 דקות)
+  function dedupeMinutesOf(rawPhone) {
+    try {
+      const phone = normalizeMobile(rawPhone);
+      return phone ? readFilters(store.driver(phone).filters).dedupeMinutes : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // הנהג ענה בבוט "קיבלתי" / "לא קיבלתי" (ואם למחוק). אותה רשומה כמו באפליקציה
+  function setOutcomeByAlert(rawPhone, alertId, status, { remove = false } = {}) {
+    try {
+      const phone = normalizeMobile(rawPhone);
+      if (!phone || !alertId || !OUTCOMES.has(status)) return false;
+      const ride = store.driver(phone).rides.find((r) => r.alertId === alertId);
+      if (!ride) return false;
+      ride.status = status;
+      if (status === "got") ride.removed = false;
+      if (remove) ride.removed = true;
+      store.changed(phone);
+      for (const waiter of [...waiters.values()]) if (waiter.phone === phone) waiter.finish();
+      return true;
+    } catch (err) {
+      onError(err);
+      return false;
     }
   }
 
@@ -884,6 +939,9 @@ export function createDriverApp({
       if (hasPrice) ride.price = price;
       if (body.status === "done" && ride.status !== "done") ride.doneAt = now();
       ride.status = body.status;
+      // "לא קיבלתי" ומחיקה מהרשימה. נשאר לסטטיסטיקה של מה שנשלח
+      if (body.remove === true && body.status === "missed") ride.removed = true;
+      if (body.status === "got") ride.removed = false;
       store.changed(device.phone);
       return { ride: publicRide(ride) };
     },
@@ -979,5 +1037,5 @@ export function createDriverApp({
     for (const waiter of [...waiters.values()]) if (waiter.phone === phone) waiter.finish();
   }
 
-  return { handle, addRide, linkAlert, moveRideGroup, supportChanged, markRequested, filterRide, ingestChats, groupMessage, publishEvent, publishChanged, shutdown, weekStats, isWeeklyOff, setWeeklyOff, getStyle, setStyle, styleState, favoritesOf, setFavorite, isFavorite, setGroupBlocked, preferredGroupsOf, setGroupPreferred, blockedGroupsOf: (p) => { const phone = normalizeMobile(p); return phone ? readFilters(store.driver(phone).filters).blockedGroups : []; } };
+  return { handle, addRide, linkAlert, moveRideGroup, supportChanged, markRequested, setOutcomeByAlert, filterRide, dedupeMinutesOf, recentRides, ingestChats, groupMessage, publishEvent, publishChanged, shutdown, weekStats, isWeeklyOff, setWeeklyOff, getStyle, setStyle, styleState, favoritesOf, setFavorite, isFavorite, setGroupBlocked, preferredGroupsOf, setGroupPreferred, blockedGroupsOf: (p) => { const phone = normalizeMobile(p); return phone ? readFilters(store.driver(phone).filters).blockedGroups : []; } };
 }

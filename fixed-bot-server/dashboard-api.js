@@ -466,7 +466,7 @@ function getUnifiedStatus(requestedPhone, isAuthenticated = false) {
     },
     settings: ctx?.settings || {
       defaultCity: "בית שמש",
-      dedupeMinutes: 15,
+      dedupeMinutes: 5,
       strictDirection: true,
       debugFilter: true,
     },
@@ -1053,6 +1053,18 @@ export function startDashboard(runtime) {
     }
   });
 
+  // 50 הנסיעות האחרונות שהגיעו לנהג מהחיפוש שלו, עם החיפוש שתפס כל אחת והסיבה
+  app.get("/api/rides/recent", requireAuth, (req, res) => {
+    try {
+      const phone = cleanPhone(req.query.phone || "");
+      if (!phone) return res.status(400).json({ ok: false, error: "בחר נהג" });
+      if (typeof ctx?.driverRecentRides !== "function") return res.status(501).json({ ok: false, error: "לא זמין בשרת" });
+      return res.json({ ok: true, rides: ctx.driverRecentRides(phone, Number(req.query.limit) || 50) });
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
   // תפיסת נסיעה מהירה מהאתר ("תן") - מוגן באבטחה מלאה
   app.post("/api/rides/claim", requireAuth, async (req, res) => {
     try {
@@ -1400,7 +1412,8 @@ export function startDashboard(runtime) {
       if (typeof ctx?.broadcastToDrivers !== "function") {
         return res.status(500).json({ ok: false, error: "פונקציית שידור אינה מוגדרת בשרת" });
       }
-      const options = { phones: type === "selected" ? phones.slice(0, 2000) : undefined, media };
+      const asStatus = req.body?.asStatus === true;
+      const options = { phones: type === "selected" ? phones.slice(0, 2000) : undefined, media, asStatus, color: typeof req.body?.color === "string" ? req.body.color : undefined };
 
       // שידור ארוך (קבצים, הרבה נהגים): רץ ברקע, והאתר שואל מה המצב
       if (req.body?.background) {
