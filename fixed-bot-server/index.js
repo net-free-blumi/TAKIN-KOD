@@ -3127,6 +3127,23 @@ setMainSocketHook((sock) => {
     for (const u of views) u.key = { ...u.key, participant: await toPhoneJid(viewerOf(u)) };
     if (statusTracker.onMessageUpdates(views)) console.log(`👁️ צפייה בסטטוס (${views.length})`);
   });
+  // אישורי קריאה גולמיים מוואטסאפ על הסטטוסים שלנו: לא תלויים באיך Baileys ממפה אותם לאירועים.
+  // נרשם גם ללוג (מזהה + סוג), כדי לראות בדיוק מה מגיע
+  sock.ws?.on?.("CB:receipt", async (node) => {
+    try {
+      const a = node?.attrs || {};
+      const ids = [a.id, ...((node.content?.[0]?.content || []).filter((c) => c?.tag === "item").map((c) => c.attrs?.id))].filter(Boolean);
+      const mine = ids.filter((id) => statusTracker.hasPost(id));
+      if (!mine.length) return;
+      console.log(`👁️ אישור על סטטוס: type=${a.type || "delivery"} from=${String(a.from || "").slice(-18)} participant=${String(a.participant || "").slice(-18)} ids=${mine.length}`);
+      if (!["read", "played", "read-self"].includes(a.type)) return;
+      const raw = a.participant || (a.from !== "status@broadcast" ? a.from : null);
+      const viewer = await toPhoneJid(raw);
+      let added = 0;
+      for (const id of mine) if (statusTracker.addView(id, viewer, Number(a.t) * 1000 || Date.now())) added++;
+      if (added) console.log(`👁️ צפייה חדשה בסטטוס נספרה`);
+    } catch (e) {}
+  });
   // סטטוס שהועלה מהטלפון של הבוט מגיע לבוט כהודעה שלו ב-status@broadcast: גם הוא נכנס לרשימה (צפיות ומחיקה)
   sock.ev.on("messages.upsert", ({ messages }) => {
     for (const m of messages || []) {
@@ -3134,7 +3151,7 @@ setMainSocketHook((sock) => {
       const msg = m.message;
       const kind = msg.imageMessage ? "image" : msg.videoMessage ? "video" : msg.audioMessage ? "audio" : "text";
       const preview = msg.conversation || msg.extendedTextMessage?.text || msg.imageMessage?.caption || msg.videoMessage?.caption || "";
-      statusTracker.addPost({ id: m.key.id, kind, preview, at: Number(m.messageTimestamp) * 1000 || Date.now(), source: "phone" });
+      statusTracker.addPost({ id: m.key.id, key: m.key, kind, preview, at: Number(m.messageTimestamp) * 1000 || Date.now(), source: "phone" });
     }
   });
 });
@@ -3156,7 +3173,10 @@ async function deleteStatus(id) {
   if (!statusTracker.hasPost(id)) throw new Error("הסטטוס לא נמצא");
   const { audience, botPhone } = statusAudience();
   const statusJidList = [...audience.map((p) => `${p}@s.whatsapp.net`), ...(botPhone ? [`${botPhone}@s.whatsapp.net`] : [])];
-  await sock.sendMessage("status@broadcast", { delete: { remoteJid: "status@broadcast", fromMe: true, id } }, { statusJidList });
+  // המפתח המלא של הסטטוס כולל את הבוט כ-participant - בלעדיו הטלפון של הבוט לא מזהה את המחיקה
+  const meJid = `${cleanPhone(sock.user?.id || botPhone)}@s.whatsapp.net`;
+  const key = statusTracker.keyOf(id) || { remoteJid: "status@broadcast", fromMe: true, id };
+  await sock.sendMessage("status@broadcast", { delete: { remoteJid: "status@broadcast", fromMe: true, id, participant: key.participant || meJid } }, { statusJidList });
   statusTracker.removePost(id);
   recordEvent("broadcast", "סטטוס נמחק מהאתר");
   return { ok: true };

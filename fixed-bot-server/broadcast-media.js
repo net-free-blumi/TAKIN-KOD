@@ -192,7 +192,7 @@ export async function runStatus({ sock, targets = [], audience = null, selfJid =
     const options = step.text ? { statusJidList, backgroundColor, font: 1 } : { statusJidList };
     const sent = await sock.sendMessage(STATUS_JID, content, options);
     result.posted++;
-    result.posts.push({ id: sent?.key?.id || null, kind: step.text ? "text" : step.media.kind, preview: step.text || step.caption || "" });
+    result.posts.push({ id: sent?.key?.id || null, key: sent?.key || null, kind: step.text ? "text" : step.media.kind, preview: step.text || step.caption || "" });
     onProgress({ ...result, sentCount: Math.round((result.posted / plan.length) * total) });
   }
   result.sentCount = total;

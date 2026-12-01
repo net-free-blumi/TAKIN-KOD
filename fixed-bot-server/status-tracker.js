@@ -75,9 +75,9 @@ export function createStatusTracker({ file, now = Date.now, onError = () => {} }
     return Object.keys(state.contacts);
   }
 
-  function addPost({ id, kind, preview, audience, at = null, source = "site" }) {
+  function addPost({ id, key = null, kind, preview, audience, at = null, source = "site" }) {
     if (!id || hasPost(id)) return;
-    state.posts.unshift({ id, at: at || now(), kind, preview: String(preview || "").slice(0, 80), audience: audience || 0, source, viewers: {} });
+    state.posts.unshift({ id, at: at || now(), kind, preview: String(preview || "").slice(0, 80), audience: audience || 0, source, key: key && { remoteJid: key.remoteJid, fromMe: true, id: key.id, participant: key.participant || undefined }, viewers: {} });
     state.posts.sort((a, b) => b.at - a.at);
     prune();
     save();
@@ -125,6 +125,8 @@ export function createStatusTracker({ file, now = Date.now, onError = () => {} }
     return changed;
   }
 
+  const keyOf = (id) => state.posts.find((p) => p.id === id)?.key || null;
+
   function removePost(id) {
     const before = state.posts.length;
     state.posts = state.posts.filter((p) => p.id !== id);
@@ -156,5 +158,5 @@ export function createStatusTracker({ file, now = Date.now, onError = () => {} }
     save();
   }
 
-  return { addContact, addContacts, contacts, addPost, hasPost, removePost, onReceipts, onMessageUpdates, list, syncInfo, noteSync, _state: state };
+  return { addContact, addContacts, contacts, addPost, hasPost, keyOf, addView: (id, viewer, at) => { const ok = addView(id, viewer, at); if (ok) save(); return ok; }, removePost, onReceipts, onMessageUpdates, list, syncInfo, noteSync, _state: state };
 }
