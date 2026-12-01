@@ -312,15 +312,31 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
   }
 
   // נקרא על כל הודעה בסשן של נהג. תקלה כאן לעולם לא עוצרת את סריקת הנסיעות
+  // אבחון: למה הודעות פרטיות לא נכנסות לאפליקציה (שורה אחת ללוג, לכל היותר פעם ב-10 דקות לנהג)
+  const skipNotes = new Map();
+  function noteSkip(phone, why) {
+    const k = `${phone}|${why}`;
+    if (now() - (skipNotes.get(k) || 0) < 10 * 60 * 1000) return;
+    skipNotes.set(k, now());
+    console.log(`💬 [צ'אטים באפליקציה ${phone}] הודעה פרטית לא נשמרה: ${why}`);
+  }
+
   function ingest(sock, upsert, phone) {
     try {
-      if (!phone || accountOf(sock) !== phone) return;
+      if (!phone) return;
+      if (accountOf(sock) !== phone) {
+        if ((upsert?.messages || []).some((m) => privateJid(m?.key?.remoteJid))) noteSkip(phone, `החשבון המחובר (${String(sock?.user?.id || "").slice(-24)}) לא תואם לנהג`);
+        return;
+      }
       // "notify" הוא הודעה שהגיעה מוואטסאפ. מה שהשרת שולח בשם הנהג מגיע כ-"append" ולא יכול לאשר
       const live = upsert?.type === "notify";
       const messages = (upsert?.messages || []).filter((m) => privateJid(m?.key?.remoteJid) && m.message);
       if (!messages.length) return;
       const rest = messages.filter((m) => !(live && m.key.fromMe && confirm(phone, m)));
-      if (!enabled(phone)) return;
+      if (!enabled(phone)) {
+        noteSkip(phone, "אין מכשיר אפליקציה מאושר לצ'אטים");
+        return;
+      }
       watchStatus(sock, phone);
       for (const m of rest) record(phone, sock, m, live);
     } catch (err) {

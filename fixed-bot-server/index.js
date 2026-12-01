@@ -1659,7 +1659,15 @@ export async function handleDriverStatusChange(driverPhone, sessionObj) {
 async function handleIncomingMessage(sock, upsert, sessionContext) {
   const { messages } = upsert;
   if (!messages || !messages.length) return;
-  if (!sessionContext.isMainBot && sessionContext.driverPhone) driverApp.ingestChats(sock, upsert, sessionContext.driverPhone);
+  if (!sessionContext.isMainBot && sessionContext.driverPhone) {
+    // אבחון צ'אטים באפליקציה: הודעה פרטית נכנסת לנהג - פוענחה? (stub 2 = וואטסאפ לא הצליח לפענח)
+    for (const m of messages) {
+      const rj = String(m?.key?.remoteJid || "");
+      if (m?.key?.fromMe || !(rj.endsWith("@s.whatsapp.net") || rj.endsWith("@lid"))) continue;
+      console.log(`💬 [נהג ${sessionContext.driverPhone}] הודעה פרטית נכנסת (${upsert.type}): ${m.message ? "פוענחה" : `לא פוענחה (stub ${m.messageStubType ?? "?"} ${String(m.messageStubParameters?.[0] || "").slice(0, 40)})`}`);
+    }
+    driverApp.ingestChats(sock, upsert, sessionContext.driverPhone);
+  }
 
   for (const m of messages) {
     // 0. טיפול בתגובות אימוג'י (דיסלייק 👎 על הודעות הבוט להעברה לקבוצת התיקונים)
