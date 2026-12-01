@@ -600,6 +600,17 @@ const deduper = createDeduper(findPlaces, {
   },
 });
 
+// הודעת דרייבוט עם כמה נסיעות: מפצלים לפי קווי ההפרדה (━━━), בלי בלוק הפרסומת שבסוף.
+// הודעה רגילה (בלי דרייבוט או עם נסיעה אחת) חוזרת כמו שהיא
+const PROMO_BLOCK_RE = /התחברו\s+(?:עכשיו|כבר)|הטלגרם האדום|הוואטסאפ האדום|קבוצת כל הנסיעות|drivebot\.co\.il/i;
+export function splitDriveBotRides(text) {
+  const s = String(text || "");
+  if (!/prod_drivebot|wa\.me\/\d+\?text=|drivebot/i.test(s)) return [s];
+  const parts = s.split(/\n\s*━{6,}\s*(?=\n|$)/).map((p) => p.trim()).filter(Boolean);
+  const rides = parts.filter((p) => !PROMO_BLOCK_RE.test(p) && /\d{2,}/.test(p)).slice(0, 12);
+  return rides.length > 1 ? rides : [s];
+}
+
 // ניקוי ספאם, פרסומות דרייבוט, טלגרם אדום וקווים מפרידים
 function cleanSpamFromRide(rawText) {
   let s = String(rawText || "");
@@ -2532,105 +2543,109 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
       }
 
       // ניקוי פרסומות/פוטר דרייבוט לפני כל בדיקה
-      const cleanedText = cleanSpamFromRide(text);
-
-      const junk = detectNonRide(cleanedText);
-      if (junk) {
-        continue;
-      }
-
-      for (const driverPhone of targetDrivers) {
-        const driverSearch = getUserSearch(driverPhone);
-        if (!driverSearch.active) {
-          recordEvent("filter_skip", `נהג ${driverPhone} ללא חיפוש פעיל`);
+      // הודעה של דרייבוט עם כמה נסיעות (מופרדות ב-━━━): כל נסיעה נבדקת ונשלחת בנפרד, עם קוד התפיסה שלה
+      const allRidesText = text;
+      for (const text of splitDriveBotRides(allRidesText)) {
+        const cleanedText = cleanSpamFromRide(text);
+  
+        const junk = detectNonRide(cleanedText);
+        if (junk) {
           continue;
         }
-
-        const verdict = matchesAnySearch(cleanedText, driverSearch, groupName);
-        if (!verdict.ok) {
-          if (DEBUG_FILTER) console.log(`[נדחה ${driverPhone}] ${verdict.reason} | "${text.replace(/\n/g, " / ").slice(0, 80)}"`);
-          recordEvent("filter_reject", `נהג ${driverPhone} (${driverSearch.displayText}): ${verdict.reason}`);
-          continue;
-        }
-
-        // לפני הכפילות: נסיעה מקבוצה כבויה לא חוסמת את אותה נסיעה מקבוצה פעילה
-        const skip = driverApp.filterRide(driverPhone, { text: cleanedText, groupJid: jid });
-        if (skip) {
-          recordEvent("filter_reject", `נהג ${driverPhone}: ${skip}`);
-          continue;
-        }
-
-        // עריכה של הודעה שכבר נשלחה לנהג (הסדרן תיקן מחיר/פרט) אינה נסיעה חדשה
-        const editOf = editedOriginalId(m);
-        if (editOf && wasAlerted(driverPhone, jid, editOf)) {
-          if (DEBUG_FILTER) console.log(`[עריכה ${driverPhone}] הסדרן ערך נסיעה שכבר נשלחה, לא נשלחת שוב | "${text.replace(/\n/g, " / ").slice(0, 80)}"`);
-          recordEvent("filter_dup", `עריכה של נסיעה שכבר נשלחה לנהג ${driverPhone}`);
-          continue;
-        }
-
-        // בדיקת כפילות מבודדת לפי נהג. ref זוכר מאיזו קבוצה ואיזו התראה הגיעה הפעם הראשונה
-        const dupRef = { groupJid: jid, alertId: null };
-        const dup = deduper.check(cleanedText, driverPhone, Date.now(), dupRef);
-        if (dup.duplicate) {
-          if (DEBUG_FILTER) console.log(`[כפילות ${driverPhone}] ${dup.reason} | "${text.replace(/\n/g, " / ").slice(0, 80)}"`);
-          recordEvent("filter_dup", `🔁 כפילות עבור ${driverPhone} (${driverName(driverPhone)}) - לא נשלחה שוב`, {
-            text: cleanedText.slice(0, 2000),
-            group: groupName,
-            reason: dup.reason,
-            driver: driverPhone,
-          });
-          // אותה נסיעה בקבוצה מועדפת: ההתראה שכבר נשלחה עוברת לקבוצה הזו (ת יישלח כאן)
-          await preferGroupForDuplicate(sock, driverPhone, dup.ref, { jid, groupName, text, cleanedText, m }).catch((err) => recordError("prefer_group", err, { driverPhone }));
-          continue;
-        }
-
-        const rideSenderPhone = await getRealSenderPhone(sock, jid, m, text);
-        const rideSenderName = m.key.fromMe ? (sock.user?.name || "אני") : (m.pushName || "סדרן");
-
-        const rideData = {
-          cleanedText,
-          rawText: text,
-          driverPhone,
-          groupName,
-          groupJid: jid,
-          senderName: rideSenderName,
-          senderPhone: rideSenderPhone,
-          senderJid: m.key?.participant || m.key?.remoteJid || null,
-          originalMsgKey: m.key || null,
-          searchDesc: verdict.matchedSearch?.displayText || driverSearch.displayText,
-          matchedReason: verdict.reason,
-          matchedSearch: verdict.matchedSearch || null,
-          activeSearchesSnapshot: (driverSearch.searches || []).map((s) => ({
-            displayText: s.displayText,
-            mode: s.mode,
-            origin: s.origin,
-            destination: s.destination,
-          })),
-        };
-
-        // שליחה לנהג: קודם דרך הבוט הראשי (עם התראה בטלפון), ובגיבוי דרך חשבון הנהג
-        const result = await deliverRideAlert(sock, driverPhone, rideData, m);
-        if (result.ok) {
-          dupRef.alertId = result.alertId || null;
-          markAlerted(driverPhone, jid, m.key?.id);
-          // בזמן השליחה הגיעה אותה נסיעה מקבוצה מועדפת
-          if (dupRef.pendingSwitch) await preferGroupForDuplicate(sock, driverPhone, dupRef, dupRef.pendingSwitch).catch(() => false);
-        }
-
-        if (result.ok) {
-          console.log(`[נשלח לנהג ${driverPhone} דרך ${result.via}] (${verdict.reason}): "${cleanedText.replace(/\n/g, " / ").slice(0, 80)}" | קבוצה: ${groupName}`);
-          recordEvent("sent", `🚕 נסיעה נשלחה ל${driverName(driverPhone)} (${driverPhone})`, {
-            text: cleanedText.slice(0, 2000),
-            group: groupName,
-            sender: [rideSenderName, rideSenderPhone].filter(Boolean).join(" · "),
-            search: verdict.matchedSearch?.displayText || driverSearch.displayText || "",
-            reason: verdict.reason,
-            driver: driverPhone,
-            via: result.via,
-          });
-        } else {
-          recordError("ride_delivery_failed", new Error(result.error), { driverPhone, groupName });
-          recordEvent("delivery_error", `שגיאה במסירת נסיעה לנהג ${driverPhone}: ${result.error}`);
+  
+        for (const driverPhone of targetDrivers) {
+          const driverSearch = getUserSearch(driverPhone);
+          if (!driverSearch.active) {
+            recordEvent("filter_skip", `נהג ${driverPhone} ללא חיפוש פעיל`);
+            continue;
+          }
+  
+          const verdict = matchesAnySearch(cleanedText, driverSearch, groupName);
+          if (!verdict.ok) {
+            if (DEBUG_FILTER) console.log(`[נדחה ${driverPhone}] ${verdict.reason} | "${text.replace(/\n/g, " / ").slice(0, 80)}"`);
+            recordEvent("filter_reject", `נהג ${driverPhone} (${driverSearch.displayText}): ${verdict.reason}`);
+            continue;
+          }
+  
+          // לפני הכפילות: נסיעה מקבוצה כבויה לא חוסמת את אותה נסיעה מקבוצה פעילה
+          const skip = driverApp.filterRide(driverPhone, { text: cleanedText, groupJid: jid });
+          if (skip) {
+            recordEvent("filter_reject", `נהג ${driverPhone}: ${skip}`);
+            continue;
+          }
+  
+          // עריכה של הודעה שכבר נשלחה לנהג (הסדרן תיקן מחיר/פרט) אינה נסיעה חדשה
+          const editOf = editedOriginalId(m);
+          if (editOf && wasAlerted(driverPhone, jid, editOf)) {
+            if (DEBUG_FILTER) console.log(`[עריכה ${driverPhone}] הסדרן ערך נסיעה שכבר נשלחה, לא נשלחת שוב | "${text.replace(/\n/g, " / ").slice(0, 80)}"`);
+            recordEvent("filter_dup", `עריכה של נסיעה שכבר נשלחה לנהג ${driverPhone}`);
+            continue;
+          }
+  
+          // בדיקת כפילות מבודדת לפי נהג. ref זוכר מאיזו קבוצה ואיזו התראה הגיעה הפעם הראשונה
+          const dupRef = { groupJid: jid, alertId: null };
+          const dup = deduper.check(cleanedText, driverPhone, Date.now(), dupRef);
+          if (dup.duplicate) {
+            if (DEBUG_FILTER) console.log(`[כפילות ${driverPhone}] ${dup.reason} | "${text.replace(/\n/g, " / ").slice(0, 80)}"`);
+            recordEvent("filter_dup", `🔁 כפילות עבור ${driverPhone} (${driverName(driverPhone)}) - לא נשלחה שוב`, {
+              text: cleanedText.slice(0, 2000),
+              group: groupName,
+              reason: dup.reason,
+              driver: driverPhone,
+            });
+            // אותה נסיעה בקבוצה מועדפת: ההתראה שכבר נשלחה עוברת לקבוצה הזו (ת יישלח כאן)
+            await preferGroupForDuplicate(sock, driverPhone, dup.ref, { jid, groupName, text, cleanedText, m }).catch((err) => recordError("prefer_group", err, { driverPhone }));
+            continue;
+          }
+  
+          const rideSenderPhone = await getRealSenderPhone(sock, jid, m, text);
+          const rideSenderName = m.key.fromMe ? (sock.user?.name || "אני") : (m.pushName || "סדרן");
+  
+          const rideData = {
+            cleanedText,
+            rawText: text,
+            driverPhone,
+            groupName,
+            groupJid: jid,
+            senderName: rideSenderName,
+            senderPhone: rideSenderPhone,
+            senderJid: m.key?.participant || m.key?.remoteJid || null,
+            originalMsgKey: m.key || null,
+            searchDesc: verdict.matchedSearch?.displayText || driverSearch.displayText,
+            matchedReason: verdict.reason,
+            matchedSearch: verdict.matchedSearch || null,
+            activeSearchesSnapshot: (driverSearch.searches || []).map((s) => ({
+              displayText: s.displayText,
+              mode: s.mode,
+              origin: s.origin,
+              destination: s.destination,
+            })),
+          };
+  
+          // שליחה לנהג: קודם דרך הבוט הראשי (עם התראה בטלפון), ובגיבוי דרך חשבון הנהג
+          const result = await deliverRideAlert(sock, driverPhone, rideData, m);
+          if (result.ok) {
+            dupRef.alertId = result.alertId || null;
+            markAlerted(driverPhone, jid, m.key?.id);
+            // בזמן השליחה הגיעה אותה נסיעה מקבוצה מועדפת
+            if (dupRef.pendingSwitch) await preferGroupForDuplicate(sock, driverPhone, dupRef, dupRef.pendingSwitch).catch(() => false);
+          }
+  
+          if (result.ok) {
+            console.log(`[נשלח לנהג ${driverPhone} דרך ${result.via}] (${verdict.reason}): "${cleanedText.replace(/\n/g, " / ").slice(0, 80)}" | קבוצה: ${groupName}`);
+            recordEvent("sent", `🚕 נסיעה נשלחה ל${driverName(driverPhone)} (${driverPhone})`, {
+              text: cleanedText.slice(0, 2000),
+              group: groupName,
+              sender: [rideSenderName, rideSenderPhone].filter(Boolean).join(" · "),
+              search: verdict.matchedSearch?.displayText || driverSearch.displayText || "",
+              reason: verdict.reason,
+              driver: driverPhone,
+              via: result.via,
+            });
+          } else {
+            recordError("ride_delivery_failed", new Error(result.error), { driverPhone, groupName });
+            recordEvent("delivery_error", `שגיאה במסירת נסיעה לנהג ${driverPhone}: ${result.error}`);
+          }
         }
       }
     }
