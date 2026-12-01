@@ -3135,11 +3135,13 @@ setMainSocketHook((sock) => {
       const ids = [a.id, ...((node.content?.[0]?.content || []).filter((c) => c?.tag === "item").map((c) => c.attrs?.id))].filter(Boolean);
       const mine = ids.filter((id) => statusTracker.hasPost(id));
       if (!mine.length) {
-        // אבחון: צפייה בסטטוס שלא ברשימה (מזהה אחר) - כדי לדעת אם צפיות "הולכות לאיבוד"
-        if (a.from === "status@broadcast" && ["read", "played"].includes(a.type)) {
-          console.log(`👁️ אישור צפייה על סטטוס לא מוכר: id=${String(ids[0] || "").slice(-10)} participant=${String(a.participant || "").slice(-18)}`);
+        // צפייה בסטטוס של הבוט שלא ברשימה (הועלה מהטלפון לפני המעקב, או ישן): מוסיפים אותו לרשימה עם הצפייה
+        if (a.from === "status@broadcast" && ["read", "played"].includes(a.type) && ids[0]) {
+          statusTracker.addPost({ id: ids[0], kind: "text", preview: "סטטוס קודם (הועלה לפני המעקב)", at: Date.now(), source: "phone" });
+          mine.push(...ids.filter((id) => statusTracker.hasPost(id)));
+          console.log(`👁️ סטטוס לא מוכר קיבל צפייה - נוסף לרשימה (${String(ids[0]).slice(-10)})`);
         }
-        return;
+        if (!mine.length) return;
       }
       console.log(`👁️ אישור על סטטוס: type=${a.type || "delivery"} from=${String(a.from || "").slice(-18)} participant=${String(a.participant || "").slice(-18)} ids=${mine.length}`);
       if (!["read", "played", "read-self"].includes(a.type)) return;
@@ -3194,9 +3196,20 @@ async function deleteStatus(id) {
       console.error(`מחיקת סטטוס (${participant || "בלי שולח"}) נכשלה:`, err.message);
     }
   }
+  // דרך נוספת: הודעת מחיקה ישירה בלי סימון "עריכה" (edit=7), כמו שחלק מגרסאות וואטסאפ שולחות למחיקת סטטוס
+  try {
+    const { proto } = await import("@whiskeysockets/baileys");
+    for (const participant of participants) {
+      const key = { remoteJid: "status@broadcast", fromMe: true, id, ...(participant ? { participant } : {}) };
+      await sock.relayMessage("status@broadcast", { protocolMessage: { key, type: proto.Message.ProtocolMessage.Type.REVOKE } }, { statusJidList });
+      sent++;
+    }
+  } catch (err) {
+    console.error("מחיקת סטטוס בדרך הישירה נכשלה:", err.message);
+  }
   if (!sent) throw new Error("שליחת המחיקה לוואטסאפ נכשלה");
   statusTracker.markDeleted(id);
-  console.log(`🗑️ סטטוס ${id} נמחק מהאתר (${sent} הודעות מחיקה)`);
+  console.log(`🗑️ סטטוס ${id} - נשלחו ${sent} הודעות מחיקה (שולח: ${participants.map((p) => (p ? p.split("@")[1] : "ללא")).join(",")})`);
   recordEvent("broadcast", "סטטוס נמחק מהאתר");
   return { ok: true };
 }
