@@ -208,7 +208,7 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
               </option>
               {(data?.driverActivity || []).map((d) => (
                 <option key={d.phone} value={d.phone} className="bg-[#0c121d] text-white">
-                  {d.name || 'נהג'} ({d.phone}) {d.status === 'active' ? '🟢 מחפש פעיל' : '⚪ תפוס'}
+                  {(d.waConnected ?? d.lastActive?.includes('מחובר')) ? '🟢' : '🔴'} {d.name || 'נהג'} ({d.phone}) · {d.status === 'active' ? '🔎 מחפש' : 'תפוס'}
                 </option>
               ))}
             </select>
@@ -922,11 +922,12 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
                           <td className="py-3 text-center font-mono font-bold text-blue-400">{driver.totalSearches}</td>
                           <td className="py-3 text-center font-mono text-slate-200">{driver.activeMinutes} דק'</td>
                           <td className="py-3">
-                            <span className={`inline-flex items-center gap-1.5 text-[11px] font-semibold ${
-                              driver.status === 'active' ? 'text-emerald-400' : 'text-slate-400'
-                            }`}>
-                              <span className={`w-2 h-2 rounded-full ${driver.status === 'active' ? 'bg-emerald-400 animate-pulse' : 'bg-slate-600'}`} />
-                              {driver.status === 'active' ? 'מחפש פעיל' : 'במנוחה (תפוס)'}
+                            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-300">
+                              <span
+                                className={`w-2 h-2 rounded-full ${(driver.waConnected ?? driver.lastActive?.includes('מחובר')) ? 'bg-emerald-400' : 'bg-rose-500'}`}
+                                title={(driver.waConnected ?? driver.lastActive?.includes('מחובר')) ? 'וואטסאפ מחובר' : 'וואטסאפ לא מחובר'}
+                              />
+                              <span className={driver.status === 'active' ? 'text-amber-300' : 'text-slate-400'}>{driver.status === 'active' ? 'מחפש' : 'תפוס'}</span>
                             </span>
                           </td>
                           <td className="py-3 text-left">

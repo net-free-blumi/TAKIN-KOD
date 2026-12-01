@@ -19,7 +19,8 @@ import {
   Megaphone,
   Scale,
   BarChart3,
-  Send
+  Send,
+  UserRound,
 } from 'lucide-react';
 import { WhatsAppState, DriverState, ConnectionConfig, ApprovedUser } from '../types.ts';
 import { Logo } from './Logo.tsx';
@@ -39,6 +40,7 @@ interface NavbarProps {
   onOpenConnectionModal: () => void;
   onOpenRadarModal?: () => void;
   onOpenAnalyticsModal?: () => void;
+  onOpenDriverProfile?: () => void;
   onOpenNetlifyModal?: () => void;
   onOpenShortcutsModal: () => void;
   onOpenSpamModal: () => void;
@@ -72,6 +74,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenConnectionModal,
   onOpenRadarModal,
   onOpenAnalyticsModal,
+  onOpenDriverProfile,
   onOpenNetlifyModal,
   onOpenShortcutsModal,
   onOpenSpamModal,
@@ -114,7 +117,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <option value="" className="bg-[#0c121a] text-slate-300">👥 כל הנהגים (מבט כולל)</option>
                 {approvedUsers.map((u) => (
                   <option key={u.phone} value={u.phone} className="bg-[#0c121a] text-white">
-                    {u.name || 'נהג'} ({u.phone}) {u.connectionStatus === 'connected' ? '🟢' : '⚪'}
+                    {u.name || 'נהג'} ({u.phone}) {u.connectionStatus === 'connected' ? '🟢 מחובר' : '🔴 לא מחובר'}
                   </option>
                 ))}
               </select>
@@ -291,6 +294,18 @@ export const Navbar: React.FC<NavbarProps> = ({
             >
               <Send className="w-3.5 h-3.5 text-sky-400 -rotate-45" />
               <span className="hidden sm:inline">חיבור טלגרם</span>
+            </button>
+          )}
+
+          {/* כרטיס נהג: כל המידע על נהג אחד */}
+          {onOpenDriverProfile && (
+            <button
+              onClick={onOpenDriverProfile}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-200 hover:text-white transition-all cursor-pointer"
+              title="בחר נהג וראה עליו הכל: חיפושים, נסיעות, קבוצות, חיבור, דיסק ומנוי"
+            >
+              <UserRound className="w-3.5 h-3.5 text-amber-400" />
+              <span className="hidden sm:inline">כרטיס נהג</span>
             </button>
           )}
 

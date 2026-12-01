@@ -28,6 +28,11 @@ const broadcastJobs = new Map(); // מזהה -> מצב שידור שרץ ברק�
 const PORT = Number(process.env.DASHBOARD_PORT || process.env.PORT || 3000);
 const TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 const LOG_MAX = 300;
+// 200 האחרונים מכל נושא בנפרד (בלי זה הודעות הסריקה השוטפות דוחקות החוצה את כל השאר)
+const LOG_PER_TYPE = 200;
+const logsByType = new Map();
+// שמות האירועים בקוד -> הלשונית באתר
+const LOG_TAB = { filter_reject: "rejected", rejected: "rejected", filter_dup: "duplicate", duplicate: "duplicate", delivery_error: "error", error: "error", sent: "sent", command: "command", system: "system" };
 const sessions = new Map();
 const logs = [];
 const startedAt = Date.now();
@@ -424,8 +429,25 @@ const EVENT_COUNTERS = {
   command: "commands",
 };
 
+// לכרטיס הנהג: כמה הודעות נסרקו / נסיעות נשלחו לכל נהג היום
+const perDriverToday = { day: israelDay(), scanned: {}, sent: {}, rejected: {}, dups: {} };
+function bumpDriver(kind, phone) {
+  if (!phone || phone === "main") return;
+  const day = israelDay();
+  if (perDriverToday.day !== day) Object.assign(perDriverToday, { day, scanned: {}, sent: {}, rejected: {}, dups: {} });
+  perDriverToday[kind][phone] = (perDriverToday[kind][phone] || 0) + 1;
+}
+
 export function recordEvent(type, message, extra = {}) {
   resetStatsIfNewDay();
+  try {
+    if (type === "group_msg") bumpDriver("scanned", cleanPhone(extra.session || ""));
+    else if (type === "sent") bumpDriver("sent", cleanPhone(extra.driver || ""));
+    else if (type === "filter_reject" || type === "filter_dup") {
+      const m = String(message).match(/(?:נהג|עבור)s+(d{9,13})/);
+      if (m) bumpDriver(type === "filter_dup" ? "dups" : "rejected", m[1]);
+    }
+  } catch (e) {}
   const counter = EVENT_COUNTERS[type];
   if (counter) {
     stats[counter] += 1;
@@ -450,6 +472,13 @@ export function recordEvent(type, message, extra = {}) {
   };
   logs.unshift(row);
   if (logs.length > LOG_MAX) logs.length = LOG_MAX;
+  const tab = LOG_TAB[type];
+  if (tab) {
+    const list = logsByType.get(tab) || [];
+    list.unshift(tab === type ? row : { ...row, type: tab, rawType: type });
+    if (list.length > LOG_PER_TYPE) list.length = LOG_PER_TYPE;
+    logsByType.set(tab, list);
+  }
 
   if (type === "error") {
     recordError("system_event", message, extra);
@@ -760,6 +789,7 @@ function getAnalyticsPayload(days = 7) {
       lastSearch: agoText(d.lastSearchAt, nowMs),
       currentSearch,
       lastActive: sess?.status === 'connected' ? 'הוואטסאפ מחובר' : 'הוואטסאפ מנותק',
+      waConnected: sess?.status === 'connected',
       status: active ? 'active' : 'idle',
       recentSearches,
       hourlyActivity: usage.hourly(period, phone),
@@ -1186,10 +1216,8 @@ export function startDashboard(runtime) {
     const driverPhone = req.query.phone ? cleanPhone(req.query.phone) : null;
     const limit = Math.min(Number(req.query.limit) || 80, LOG_MAX);
 
-    let rows = logs;
-    if (type !== "all") {
-      rows = rows.filter((l) => l.type === type);
-    }
+    // "all" = כל מה שקרה (כולל סריקה שוטפת); נושא מסוים = 200 האחרונים שלו
+    let rows = type === "all" ? logs.map((l) => (LOG_TAB[l.type] && LOG_TAB[l.type] !== l.type ? { ...l, type: LOG_TAB[l.type], rawType: l.type } : l)) : logsByType.get(type) || [];
     if (driverPhone) {
       rows = rows.filter((l) => !l.driver || cleanPhone(l.driver) === driverPhone);
     }
@@ -1215,8 +1243,9 @@ export function startDashboard(runtime) {
   app.get("/api/bot-texts", requireAuth, async (_req, res) => {
     try {
       const { botScreens } = await import("./bot-ui-catalog.js");
-      const { getBotTexts } = await import("./bot-texts.js");
-      return res.json({ ok: true, texts: getBotTexts(), screens: botScreens() });
+      const { getBotTexts, disabledReplyText } = await import("./bot-texts.js");
+      const { COMMANDS } = await import("./bot-ui.js");
+      return res.json({ ok: true, texts: getBotTexts(), screens: botScreens(), commands: COMMANDS, defaultDisabledReply: disabledReplyText() });
     } catch (err) {
       return res.status(500).json({ ok: false, error: err.message });
     }
@@ -1226,11 +1255,101 @@ export function startDashboard(runtime) {
     try {
       const { saveBotTexts } = await import("./bot-texts.js");
       const { botScreens } = await import("./bot-ui-catalog.js");
+      const { COMMANDS } = await import("./bot-ui.js");
       const texts = saveBotTexts(req.body?.texts || {});
-      recordEvent("system", "הטקסטים והכפתורים של הבוט עודכנו מהאתר");
-      return res.json({ ok: true, texts, screens: botScreens() });
+      recordEvent("system", `עורך הבוט: נשמר (פקודות כבויות: ${texts.disabledCommands.length}, כפתורים שנמחקו: ${texts.hiddenButtons.length})`);
+      return res.json({ ok: true, texts, screens: botScreens(), commands: COMMANDS });
     } catch (err) {
       return res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  // כרטיס נהג: כל המידע על נהג אחד במקום אחד
+  app.get("/api/driver-profile", requireAuth, async (req, res) => {
+    try {
+      const phone = cleanPhone(req.query.phone || "");
+      if (!phone) return res.status(400).json({ ok: false, error: "חסר מספר נהג" });
+      const days = [1, 7, 30].includes(Number(req.query.days)) ? Number(req.query.days) : 7;
+      const users = loadUsersData();
+      const user = (users.approvedUsers || []).find((u) => cleanPhone(u.phone) === phone);
+      if (!user) return res.status(404).json({ ok: false, error: "הנהג לא נמצא ברשימת המאושרים" });
+      const usage = ctx?.usage;
+      const nowMs = Date.now();
+      const analytics = getAnalyticsPayload(days);
+      const activity = analytics.driverActivity?.find((d) => cleanPhone(d.phone) === phone) || null;
+
+      // לפי ימים: נסיעות, דקות חיפוש וכמות חיפושים (14 ימים לפחות לגרף)
+      const chartDays = Math.max(14, days);
+      const perDay = [];
+      const sessions = usage ? usage.sessionsSince(nowMs - chartDays * 86400000, phone) : [];
+      for (let i = chartDays - 1; i >= 0; i--) {
+        const ms = nowMs - i * 86400000;
+        const date = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jerusalem" }).format(new Date(ms));
+        const d = new Date(`${date}T12:00:00Z`);
+        perDay.push({ date, label: i === 0 ? "היום" : `${d.getUTCDate()}/${d.getUTCMonth() + 1}`, rides: 0, minutes: 0, searches: 0 });
+      }
+      const byDate = new Map(perDay.map((x) => [x.date, x]));
+      for (const sess of sessions) {
+        const date = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jerusalem" }).format(new Date(sess.startedAt));
+        const slot = byDate.get(date);
+        if (!slot) continue;
+        slot.rides += sess.rides || 0;
+        slot.searches += 1;
+        slot.minutes += usage.minutes(sess, nowMs);
+      }
+
+      const summary = ctx?.getAllSessions?.() || { drivers: [] };
+      const sess = (summary.drivers || []).find((d) => cleanPhone(d.phone) === phone) || null;
+      const search = ctx?.getUserSearch ? ctx.getUserSearch(phone) : null;
+      const [groups, storage] = await Promise.all([
+        Promise.race([Promise.resolve(ctx?.driverGroups?.(phone)).catch(() => null), new Promise((r) => setTimeout(() => r(undefined), 8000))]),
+        Promise.resolve(ctx?.driverStorage?.(phone)).catch(() => null),
+      ]);
+      let telegram = null;
+      try { telegram = ctx?.getTelegramStatus ? await ctx.getTelegramStatus(phone) : null; } catch (e) {}
+      let billing = null;
+      try { billing = ctx?.billing?.get ? ctx.billing.get(phone) : null; } catch (e) {}
+      let recentRides = [];
+      try { recentRides = ctx?.driverRecentRides ? ctx.driverRecentRides(phone, 30) : []; } catch (e) {}
+      const health = ctx?.health?.snapshot?.() || null;
+      const connected = (summary.drivers || []).filter((d) => d.status === "connected").length || 1;
+
+      res.json({
+        ok: true,
+        days,
+        driver: {
+          phone,
+          name: user.name || (user.role === "admin" ? "מנהל ראשי" : "נהג"),
+          role: user.role || "driver",
+          addedAt: user.addedAt || null,
+          isAdmin: cleanPhone(users.adminPhone) === phone,
+        },
+        whatsapp: sess
+          ? { status: sess.status, connected: sess.status === "connected", connectedAt: sess.connectedAt || null, lastDisconnectReason: sess.lastDisconnectReason || "", history: ctx?.driverConnHistory?.(phone) || [] }
+          : { status: "none", connected: false, connectedAt: null, lastDisconnectReason: "", history: [] },
+        search: search
+          ? { active: Boolean(search.active), list: (search.searches?.length ? search.searches : search.active ? [search] : []).map((x) => x.displayText).filter(Boolean) }
+          : { active: false, list: [] },
+        stats: activity,
+        today: {
+          scanned: perDriverToday.scanned[phone] || 0,
+          sent: perDriverToday.sent[phone] || 0,
+          rejected: perDriverToday.rejected[phone] || 0,
+          duplicates: perDriverToday.dups[phone] || 0,
+        },
+        perDay,
+        hourly: usage ? usage.hourly(days, phone) : [],
+        groups: groups === undefined ? { loading: true } : groups ? { count: groups.length, biggest: [...groups].sort((a, b) => b.size - a.size).slice(0, 8), members: groups.reduce((n, g) => n + (g.size || 0), 0) } : null,
+        storage,
+        memory: health?.last ? { botTotalMB: health.last.rssMB, connectedSessions: connected, approxPerDriverMB: Math.round(health.last.rssMB / (connected + 1)) } : null,
+        settings: ctx?.driverSettings ? ctx.driverSettings(phone) : null,
+        telegram: telegram ? { connected: Boolean(telegram.connected), username: telegram.username || "" } : null,
+        billing: billing ? { label: billing.label, status: billing.status, endText: billing.endText, daysLeft: billing.daysLeft, price: billing.price, lastPayment: billing.lastPayment } : null,
+        recentRides,
+      });
+    } catch (err) {
+      recordError("driver_profile_api", err, { phone: req.query.phone });
+      res.status(500).json({ ok: false, error: err.message });
     }
   });
 

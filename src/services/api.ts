@@ -935,6 +935,20 @@ export interface BotTexts {
   rows: Record<string, { title?: string; description?: string }>;
   order: Record<string, string[]>;
   hidden: string[];
+  /** כפתורים שנמחקו (לפי השם המקורי) - לא מוצגים בשום מסך */
+  hiddenButtons?: string[];
+  /** פקודות כבויות (מפתח) - הבוט עונה שהאפשרות כבויה, והכפתורים שלהן נעלמים */
+  disabledCommands?: string[];
+  /** התשובה לנהג כשהוא משתמש בפקודה כבויה */
+  disabledReply?: string;
+}
+export interface BotCommand {
+  key: string;
+  title: string;
+  group: string;
+  description: string;
+  locked: boolean;
+  words: string[];
 }
 export interface BotCard {
   text: string;
@@ -950,10 +964,10 @@ export interface BotScreen {
   error?: string;
 }
 
-export async function fetchBotTexts(): Promise<{ texts: BotTexts; screens: BotScreen[] }> {
+export async function fetchBotTexts(): Promise<{ texts: BotTexts; screens: BotScreen[]; commands: BotCommand[]; defaultDisabledReply: string }> {
   const data = await request<any>('/api/bot-texts');
   if (!data?.ok) throw new Error(data?.error || 'הטעינה נכשלה');
-  return { texts: data.texts, screens: data.screens };
+  return { texts: data.texts, screens: data.screens, commands: data.commands || [], defaultDisabledReply: data.defaultDisabledReply || '' };
 }
 
 export async function saveBotTextsApi(texts: BotTexts): Promise<{ texts: BotTexts; screens: BotScreen[] }> {
@@ -976,6 +990,35 @@ export interface RecentRide {
   removed: boolean;
   search: string;
   reason: string;
+}
+
+// כרטיס נהג: כל המידע על נהג אחד
+export interface DriverProfile {
+  days: number;
+  driver: { phone: string; name: string; role: string; addedAt: string | null; isAdmin: boolean };
+  whatsapp: { status: string; connected: boolean; connectedAt: string | number | null; lastDisconnectReason: string; history: { type: string; code: string; at: string }[] };
+  search: { active: boolean; list: string[] };
+  stats: {
+    totalSearches: number; activeMinutes: number; avgSearchMinutes: number; avgMinutesPerDay: number; activeDays: number;
+    ridesReceived: number; claims: number; appVersion: string; appLastActive: string; appDays: number; lastSearch: string;
+    recentSearches: { id: string; query: string; mode: string; startedAt: string; durationMinutes: number; status: string; matchesCount: number; claimsCount: number }[];
+  } | null;
+  today: { scanned: number; sent: number; rejected: number; duplicates: number };
+  perDay: { date: string; label: string; rides: number; minutes: number; searches: number }[];
+  hourly: { hour: string; ridesCount: number; searchesCount: number }[];
+  groups: { loading: true } | { count: number; members: number; biggest: { id: string; name: string; size: number }[] } | null;
+  storage: { files: number; approxMB: number; byType: Record<string, number> } | null;
+  memory: { botTotalMB: number; connectedSessions: number; approxPerDriverMB: number } | null;
+  settings: { dedupeMinutes: number; blockedGroups: number; preferredGroups: number } | null;
+  telegram: { connected: boolean; username: string } | null;
+  billing: { label: string; status: string; endText: string; daysLeft: number; price: number; lastPayment: Record<string, any> | null } | null;
+  recentRides: RecentRide[];
+}
+
+export async function fetchDriverProfile(phone: string, days = 7): Promise<DriverProfile> {
+  const data = await request<any>(`/api/driver-profile?phone=${encodeURIComponent(phone)}&days=${days}`);
+  if (!data?.ok) throw new Error(data?.error || 'הטעינה נכשלה');
+  return data as DriverProfile;
 }
 
 // 50 הנסיעות האחרונות שהגיעו לנהג מהחיפוש שלו

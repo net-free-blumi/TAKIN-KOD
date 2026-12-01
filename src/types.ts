@@ -296,6 +296,8 @@ export interface DriverActivityItem {
   activeMinutes: number;
   currentSearch?: string;
   lastActive: string;
+  /** הוואטסאפ של הנהג מחובר עכשיו */
+  waConnected?: boolean;
   status: string;
   avgSearchMinutes?: number;
   avgMinutesPerDay?: number;

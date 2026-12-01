@@ -1314,6 +1314,31 @@ function recordConnEvent(who, type, code = "") {
   if (connHistory.length > 200) connHistory.splice(0, connHistory.length - 200);
 }
 
+// לכרטיס הנהג באתר: היסטוריית חיבור/ניתוק של נהג אחד, וכמה קבצי מפתחות וואטסאפ הוא צבר בדיסק
+export function getDriverConnHistory(phone) {
+  return connHistory.filter((e) => e.who === phone).slice(-25).reverse();
+}
+const storageCache = new Map(); // phone -> { at, value }
+export async function getDriverStorage(phone) {
+  const hit = storageCache.get(phone);
+  if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.value;
+  let value = null;
+  try {
+    const files = await fs.promises.readdir(path.join(SESSIONS_DIR, phone));
+    const byType = {};
+    for (const f of files) {
+      const k = f.startsWith("pre-key") ? "pre-key" : f.startsWith("lid-mapping") ? "lid-mapping" : f.startsWith("sender-key") ? "sender-key" : f.startsWith("session") ? "session" : f.startsWith("app-state") ? "app-state" : f.startsWith("identity") ? "identity" : "other";
+      byType[k] = (byType[k] || 0) + 1;
+    }
+    // הקבצים זעירים: כל אחד תופס בלוק של 4KB בדיסק
+    value = { files: files.length, approxMB: Math.round((files.length * 4) / 1024), byType };
+  } catch (e) {
+    value = { files: 0, approxMB: 0, byType: {} };
+  }
+  storageCache.set(phone, { at: Date.now(), value });
+  return value;
+}
+
 export function getConnectionHealth() {
   const mask = (w) => (w === "main" ? "bot" : "…" + String(w).slice(-4));
   const per = {};

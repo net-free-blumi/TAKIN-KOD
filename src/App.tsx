@@ -36,7 +36,8 @@ import { Navbar } from './components/Navbar.tsx';
 import { StatsCards } from './components/StatsCards.tsx';
 import { ActiveSearchCard } from './components/ActiveSearchCard.tsx';
 import { BotControlCard } from './components/BotControlCard.tsx';
-import { SettingsCard } from './components/SettingsCard.tsx';
+import { DriversOverviewCard } from './components/DriversOverviewCard.tsx';
+import { DriverProfileModal } from './components/DriverProfileModal.tsx';
 import { LiveLogsCard } from './components/LiveLogsCard.tsx';
 import { ConnectionModal } from './components/ConnectionModal.tsx';
 import { NetlifyGuideModal } from './components/NetlifyGuideModal.tsx';
@@ -101,6 +102,7 @@ export default function App() {
   const [broadcastPreset, setBroadcastPreset] = useState<'app' | null>(null);
   const [analyticsModalOpen, setAnalyticsModalOpen] = useState(false);
   const [bugModalOpen, setBugModalOpen] = useState(false);
+  const [driverProfilePhone, setDriverProfilePhone] = useState<string | null>(null);
   const [radarModalOpen, setRadarModalOpen] = useState(false);
   const [errorsList, setErrorsList] = useState<ErrorReport[]>([]);
   const [legalModalOpen, setLegalModalOpen] = useState(false);
@@ -165,7 +167,7 @@ export default function App() {
     try {
       const [statusRes, logsRes, usersRes, errorsRes] = await Promise.all([
         fetchStatus(selectedDriverPhone || undefined),
-        fetchLogs(selectedLogType, 100, selectedDriverPhone || undefined),
+        fetchLogs(selectedLogType, 200, selectedDriverPhone || undefined),
         fetchUsersList().catch(() => null),
         fetchErrors().catch(() => ({ ok: true, errors: [] })),
       ]);
@@ -451,6 +453,7 @@ export default function App() {
         supportUnread={supportUnread}
         onOpenAnalyticsModal={() => setAnalyticsModalOpen(true)}
         onOpenBugModal={() => setBugModalOpen(true)}
+        onOpenDriverProfile={() => setDriverProfilePhone(selectedDriverPhone || approvedUsersList[0]?.phone || '')}
         onOpenLegalModal={handleOpenLegalTab}
         errorsCount={errorsList.length}
         onLogout={handleLogout}
@@ -543,10 +546,7 @@ export default function App() {
               onRefreshData={() => refreshData(true)}
               loading={actionLoading}
             />
-            <SettingsCard
-              settings={status?.settings}
-              stats={statsState}
-            />
+            <DriversOverviewCard users={approvedUsersList} onOpenDriver={(phone) => setDriverProfilePhone(phone)} />
           </div>
         </div>
 
@@ -642,6 +642,14 @@ export default function App() {
         approvedUsers={approvedUsersList}
         initialPhone={telegramTargetPhone}
         onRefreshUsers={() => refreshData(true)}
+      />
+
+      <DriverProfileModal
+        key={driverProfilePhone ?? 'closed'}
+        isOpen={driverProfilePhone !== null}
+        onClose={() => setDriverProfilePhone(null)}
+        approvedUsers={approvedUsersList}
+        initialPhone={driverProfilePhone || undefined}
       />
 
       <BugTrackerModal

@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { nonRideReason, normalizeText, extractPrice, isSearchCommand, isStopCommand, hasStopWord, extractRequestPhone, parseDriverCommand, processDriverCommand, rideMatches, matchesAnySearch, findPlaces, extractDispatcherContact, buildQuotedRideMessage } from "./matcher.js";
 import { createDeduper } from "./dedupe.js";
+import { isCommandDisabled, disabledReplyText } from "./bot-texts.js";
 import { startDashboard, recordEvent, recordError, getRecentEvents, getErrorReports } from "./dashboard-api.js";
 import { createAdminAiFromEnv } from "./admin-ai.js";
 import { createReadOnlyTools } from "./admin-ai-tools.js";
@@ -81,6 +82,8 @@ import {
   resetDriverAuth,
   getAllSessionsSummary,
   getHealthConnections,
+  getDriverConnHistory,
+  getDriverStorage,
   getConnectionHealth,
   initSavedDriverSessions,
   isDriverSessionConnected,
@@ -1799,6 +1802,13 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
       const isApproved = isUserApproved(senderPhone);
       const norm = normalizeText(text);
 
+      // פקודה שכובתה בעורך הבוט באתר: הנהג מקבל הודעה קצרה במקום הפעולה (המנהל תמיד יכול להשתמש בה)
+      if (text && !isAdmin && (isCommandDisabled(text) || isCommandDisabled(norm))) {
+        console.log(`[פקודה כבויה ${senderPhone}] "${text.slice(0, 40)}"`);
+        await sendCard(sock, jid, { text: disabledReplyText(), buttons: [{ id: "תפריט", text: "📋 תפריט" }] });
+        continue;
+      }
+
       // תמונה מנהג: צילום של תשלום מנוי עובר למנהל עם אישור / דחייה. תמונה אחרת בלי כיתוב לא עושה כלום
       if (privateImage) {
         if (isApproved && !isAdmin && (await handlePaymentImage(sock, m, jid, senderPhone, pushName))) continue;
@@ -2602,6 +2612,16 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
       }
     }
   }
+}
+
+// לכרטיס הנהג באתר: רשימת הקבוצות נשמרת 10 דקות (שליפה מוואטסאפ היא פעולת רשת)
+const groupsCache = new Map();
+async function cachedDriverGroups(phone) {
+  const hit = groupsCache.get(phone);
+  if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.groups;
+  const groups = await listDriverGroups(phone);
+  if (groups) groupsCache.set(phone, { at: Date.now(), groups });
+  return groups ?? hit?.groups ?? null;
 }
 
 // כל הקבוצות של הנהג בוואטסאפ שלו (לאפליקציה ולרשימות ההפצה). null = לא מחובר
@@ -3599,6 +3619,15 @@ const dashboardRuntime = {
   getLiveRides: (phone) => getLiveRides(phone),
   // 50 הנסיעות האחרונות שהגיעו לנהג מהחיפוש, למעקב באתר
   driverRecentRides: (phone, limit) => driverApp.recentRides(phone, limit),
+  // כרטיס נהג באתר
+  driverConnHistory: (phone) => getDriverConnHistory(phone),
+  driverStorage: (phone) => getDriverStorage(phone),
+  driverGroups: (phone) => cachedDriverGroups(phone),
+  driverSettings: (phone) => ({
+    dedupeMinutes: driverApp.dedupeMinutesOf(phone) || DEDUPE_MINUTES,
+    blockedGroups: driverApp.blockedGroupsOf(phone).length,
+    preferredGroups: (driverApp.preferredGroupsOf(phone) || []).length,
+  }),
   claimRideFromWeb: (rideId, phone, claimText) => claimRideFromWeb(rideId, phone, claimText),
   simulateLiveRide: (sim) => simulateLiveRide(sim),
   getDriverLocation: (phone) => getDriverLocation(phone),
