@@ -3134,7 +3134,13 @@ setMainSocketHook((sock) => {
       const a = node?.attrs || {};
       const ids = [a.id, ...((node.content?.[0]?.content || []).filter((c) => c?.tag === "item").map((c) => c.attrs?.id))].filter(Boolean);
       const mine = ids.filter((id) => statusTracker.hasPost(id));
-      if (!mine.length) return;
+      if (!mine.length) {
+        // אבחון: צפייה בסטטוס שלא ברשימה (מזהה אחר) - כדי לדעת אם צפיות "הולכות לאיבוד"
+        if (a.from === "status@broadcast" && ["read", "played"].includes(a.type)) {
+          console.log(`👁️ אישור צפייה על סטטוס לא מוכר: id=${String(ids[0] || "").slice(-10)} participant=${String(a.participant || "").slice(-18)}`);
+        }
+        return;
+      }
       console.log(`👁️ אישור על סטטוס: type=${a.type || "delivery"} from=${String(a.from || "").slice(-18)} participant=${String(a.participant || "").slice(-18)} ids=${mine.length}`);
       if (!["read", "played", "read-self"].includes(a.type)) return;
       const raw = a.participant || (a.from !== "status@broadcast" ? a.from : null);
