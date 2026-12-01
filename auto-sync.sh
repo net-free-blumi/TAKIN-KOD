@@ -108,32 +108,14 @@ fi
 # kill-timeout ארוך כדי ש-pm2 לא יהרוג אותו באמצע שמירה.
 echo "מפעיל מחדש את הבוט ($BEFORE -> $AFTER)..."
 PM2_NAME="${PM2_NAME:-wa-bot}"
-pm2 restart "$PM2_NAME" --update-env --kill-timeout 8000   || pm2 restart "$PM2_NAME" --update-env   || pm2 restart wa-rides-bot --update-env   || pm2 restart all
 
-# ==========================================
-# חזרה אוטומטית אחורה: אם הבוט קורס שוב ושוב אחרי העדכון (למשל שגיאה בקוד),
-# חוזרים לגרסה הקודמת שעבדה, מסמנים את העדכון כפגום, והבוט מדווח לקבוצת התיקונים
-# ==========================================
-pm2_state() {
-  pm2 jlist 2>/dev/null | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{const p=JSON.parse(d).find(x=>x.name===process.argv[1]);console.log(p?p.pm2_env.restart_time+" "+p.pm2_env.status:"0 missing")}catch(e){console.log("0 unknown")}})' "$PM2_NAME"
-}
-if [ "$BEFORE" != "none" ] && [ "${NO_ROLLBACK:-0}" != "1" ]; then
-  R0="$(pm2_state | cut -d' ' -f1)"
-  sleep 75
-  STATE="$(pm2_state)"
-  R1="$(echo "$STATE" | cut -d' ' -f1)"
-  ST="$(echo "$STATE" | cut -d' ' -f2)"
-  if [ "$ST" != "online" ] || [ $((R1 - R0)) -ge 2 ]; then
-    echo "🚨 הבוט קורס אחרי העדכון ($ST, הפעלות מחדש: $((R1 - R0))). חוזר לגרסה הקודמת $BEFORE"
-    echo "$AFTER" > "$BAD_COMMIT_FILE"
-    CRASH_LOG="$(pm2 logs "$PM2_NAME" --err --lines 25 --nostream 2>/dev/null | tail -n 25 | cut -c1-300)"
-    git reset -q --hard "$BEFORE" && copy_bot_code
-    LOCK_NOW="$(md5sum < fixed-bot-server/package-lock.json 2>/dev/null)"
-    [ "$LOCK_NOW" != "$LOCK_AFTER" ] && npm install --omit=dev --no-audit --no-fund
-    node -e 'const fs=require("fs");fs.writeFileSync("/tmp/wa-rollback.json",JSON.stringify({at:Date.now(),bad:process.argv[1],good:process.argv[2],status:process.argv[3],log:process.argv[4]}))' "$AFTER" "$BEFORE" "$ST" "$CRASH_LOG"
-    pm2 restart "$PM2_NAME" --update-env --kill-timeout 8000 || pm2 restart "$PM2_NAME" --update-env
-    echo "↩️ חזרה לגרסה $BEFORE הושלמה"
-    exit 1
-  fi
+# בדיקת יציבות אחרי העדכון, עם חזרה אוטומטית לגרסה הקודמת אם הבוט קורס (rollback-watch.sh).
+# רצה כתהליך עצמאי לגמרי (setsid + יציאה מיידית של תת-המעטפת): pm2 restart הורג את כל עץ התהליכים
+# של הבוט, ובכלל זה את הסקריפט הזה - ולכן בדיקה שרצה כאן לא הייתה מגיעה לשלב הבדיקה אף פעם
+if [ "$BEFORE" != "none" ] && [ "${NO_ROLLBACK:-0}" != "1" ] && [ -f rollback-watch.sh ]; then
+  R0="$(pm2 jlist 2>/dev/null | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{const p=JSON.parse(d).find(x=>x.name===process.argv[1]);console.log(p?p.pm2_env.restart_time:0)}catch(e){console.log(0)}})' "$PM2_NAME")"
+  ( setsid nohup bash rollback-watch.sh "$PWD" "$BEFORE" "$AFTER" "${R0:-0}" "$LOCK_AFTER" "$PM2_NAME" >> /tmp/wa-auto-sync.log 2>&1 < /dev/null & )
 fi
-echo "✅ עדכון הושלם"
+
+pm2 restart "$PM2_NAME" --update-env --kill-timeout 8000   || pm2 restart "$PM2_NAME" --update-env   || pm2 restart wa-rides-bot --update-env   || pm2 restart all
+echo "✅ הבוט הופעל מחדש. בדיקת יציבות רצה ברקע"
