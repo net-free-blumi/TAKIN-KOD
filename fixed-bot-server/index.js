@@ -4010,6 +4010,33 @@ startDashboard(dashboardRuntime);
 // דקה אחרי העלייה (כדי שהחיבורים יספיקו לעלות), דגימה כל 30 שניות
 setTimeout(() => health.start(30000), 60 * 1000).unref?.();
 
+// בדיקת מסירה: האם המכשיר המקושר של כל נהג עדיין ברשימת המכשירים שלו בוואטסאפ.
+// מכשיר שנפל מהרשימה ממשיך לקבל קבוצות, אבל הודעות פרטיות לנהג כבר לא נשלחות אליו (לא מגיעות לאפליקציה).
+// רץ 3 דקות אחרי עלייה וכל 6 שעות; תוצאה חריגה נרשמת בלוג וביומן הבאגים
+async function checkDriverDeviceDelivery() {
+  const mainSock = getMainBotSock();
+  if (!mainSock?.getUSyncDevices || !getMainBotStatus().connected) return [];
+  const out = [];
+  for (const d of getHealthConnections().drivers) {
+    if (!d.connected) continue;
+    const sock = getDriverSession(d.phone)?.sock;
+    const myDevice = Number(String(sock?.user?.id || "").split("@")[0].split(":")[1] || 0);
+    try {
+      const list = await mainSock.getUSyncDevices([`${d.phone}@s.whatsapp.net`], false, false);
+      const devices = (list || []).map((x) => Number(x.device || 0));
+      const ok = !myDevice || devices.includes(myDevice);
+      out.push({ phone: d.phone, myDevice, devices, ok });
+      console.log(`📨 [בדיקת מסירה ${d.phone}] המכשיר של הבוט: ${myDevice} | המכשירים בוואטסאפ: ${devices.join(",") || "-"} | ${ok ? "תקין" : "❌ המכשיר של הבוט לא ברשימה - הודעות פרטיות לא יגיעו אליו"}`);
+      if (!ok) recordError("driver_device_missing", new Error(`נהג ${d.phone}: המכשיר המקושר של הבוט לא ברשימת המכשירים בוואטסאפ - הודעות פרטיות לא מגיעות לאפליקציה`), { phone: d.phone, myDevice, devices });
+    } catch (err) {
+      console.log(`📨 [בדיקת מסירה ${d.phone}] נכשלה: ${err.message}`);
+    }
+  }
+  return out;
+}
+setTimeout(() => checkDriverDeviceDelivery().catch(() => {}), 3 * 60 * 1000).unref?.();
+setInterval(() => checkDriverDeviceDelivery().catch(() => {}), 6 * 60 * 60 * 1000).unref?.();
+
 // עדכון שגרם לקריסה והשרת חזר לבד לגרסה הקודמת (auto-sync.sh): רושמים ביומן הבאגים ומדווחים לקבוצת התיקונים
 setTimeout(async () => {
   const file = "/tmp/wa-rollback.json";
