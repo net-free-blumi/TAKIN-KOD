@@ -317,6 +317,39 @@ function wrapSendStore(sock) {
   }
 }
 
+// הודעות שהצטברו (אחרי ניתוק/עדכון) מגיעות מוואטסאפ לפי הסדר, והחדשות מחכות מאחוריהן.
+// פענוח של אלפי הודעות קבוצה ישנות תופס 100% מעבד ומעכב הכל (גם הודעות פרטיות ונסיעות חדשות).
+// הודעת קבוצה ישנה (מעל 3 דקות) מהמצבור ממילא לא נשלחת כנסיעה - מאשרים לוואטסאפ שהתקבלה ומדלגים בלי לפענח.
+// הודעות פרטיות וכל הודעה חדשה עוברות כרגיל
+const BACKLOG_SKIP_AGE_SEC = 3 * 60;
+let backlogSkipped = 0;
+let backlogSkipLogAt = 0;
+function fastSkipOldGroupBacklog(sock) {
+  const ws = sock?.ws;
+  if (!ws?.listeners || typeof sock.sendMessageAck !== "function") return;
+  const original = ws.listeners("CB:message");
+  if (!original.length) return;
+  ws.removeAllListeners("CB:message");
+  ws.on("CB:message", async (node) => {
+    const a = node?.attrs || {};
+    const age = Math.floor(Date.now() / 1000) - Number(a.t || 0);
+    if (a.offline !== undefined && String(a.from || "").endsWith("@g.us") && Number(a.t) && age > BACKLOG_SKIP_AGE_SEC) {
+      try {
+        await sock.sendMessageAck(node);
+        backlogSkipped++;
+        if (Date.now() - backlogSkipLogAt > 30000) {
+          backlogSkipLogAt = Date.now();
+          console.log(`⚡ דילוג מהיר על הודעות קבוצה ישנות מהמצבור: ${backlogSkipped} עד עכשיו`);
+        }
+        return;
+      } catch (e) {
+        // אם האישור נכשל - טיפול רגיל
+      }
+    }
+    for (const fn of original) await fn(node);
+  });
+}
+
 // יצירת סוקט אחידה לבוט הראשי ולנהגים עם KeepAlive עמיד למניעת ניתוקי סרק
 function buildSocket(version, state) {
   const logger = pino({ level: "silent" });
@@ -349,6 +382,7 @@ function buildSocket(version, state) {
     syncFullHistory: false,
   });
   wrapSendStore(sock);
+  fastSkipOldGroupBacklog(sock);
   return sock;
 }
 
