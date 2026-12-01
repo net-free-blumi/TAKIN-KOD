@@ -3173,11 +3173,24 @@ async function deleteStatus(id) {
   if (!statusTracker.hasPost(id)) throw new Error("הסטטוס לא נמצא");
   const { audience, botPhone } = statusAudience();
   const statusJidList = [...audience.map((p) => `${p}@s.whatsapp.net`), ...(botPhone ? [`${botPhone}@s.whatsapp.net`] : [])];
-  // המפתח המלא של הסטטוס כולל את הבוט כ-participant - בלעדיו הטלפון של הבוט לא מזהה את המחיקה
-  const meJid = `${cleanPhone(sock.user?.id || botPhone)}@s.whatsapp.net`;
-  const key = statusTracker.keyOf(id) || { remoteJid: "status@broadcast", fromMe: true, id };
-  await sock.sendMessage("status@broadcast", { delete: { remoteJid: "status@broadcast", fromMe: true, id, participant: key.participant || meJid } }, { statusJidList });
-  statusTracker.removePost(id);
+  // וואטסאפ מזהה את שולח הסטטוס לפעמים לפי המספר ולפעמים לפי המזהה הפנימי (LID).
+  // שולחים מחיקה בכל הצורות: מחיקה שלא תואמת פשוט לא עושה כלום
+  const meJid = `${String(sock.user?.id || botPhone).split("@")[0].split(":")[0]}@s.whatsapp.net`;
+  const meLid = sock.user?.lid ? `${String(sock.user.lid).split("@")[0].split(":")[0]}@lid` : null;
+  const stored = statusTracker.keyOf(id)?.participant || null;
+  const participants = [...new Set([stored, meJid, meLid].filter(Boolean)), undefined];
+  let sent = 0;
+  for (const participant of participants) {
+    try {
+      await sock.sendMessage("status@broadcast", { delete: { remoteJid: "status@broadcast", fromMe: true, id, ...(participant ? { participant } : {}) } }, { statusJidList });
+      sent++;
+    } catch (err) {
+      console.error(`מחיקת סטטוס (${participant || "בלי שולח"}) נכשלה:`, err.message);
+    }
+  }
+  if (!sent) throw new Error("שליחת המחיקה לוואטסאפ נכשלה");
+  statusTracker.markDeleted(id);
+  console.log(`🗑️ סטטוס ${id} נמחק מהאתר (${sent} הודעות מחיקה)`);
   recordEvent("broadcast", "סטטוס נמחק מהאתר");
   return { ok: true };
 }

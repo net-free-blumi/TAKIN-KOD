@@ -127,6 +127,15 @@ export function createStatusTracker({ file, now = Date.now, onError = () => {} }
 
   const keyOf = (id) => state.posts.find((p) => p.id === id)?.key || null;
 
+  // נשאר ברשימה עם סימון "נמחק" (ואפשר למחוק שוב אם עדיין מופיע בוואטסאפ)
+  function markDeleted(id) {
+    const post = state.posts.find((p) => p.id === id);
+    if (!post) return false;
+    post.deletedAt = now();
+    save();
+    return true;
+  }
+
   function removePost(id) {
     const before = state.posts.length;
     state.posts = state.posts.filter((p) => p.id !== id);
@@ -145,7 +154,7 @@ export function createStatusTracker({ file, now = Date.now, onError = () => {} }
           return { phone, name: who.name || state.contacts[phone]?.name || "", at };
         })
         .sort((a, b) => b.at - a.at);
-      return { id: p.id, at: p.at, kind: p.kind, preview: p.preview, audience: p.audience, source: p.source || "site", views: viewers.length, viewers, live: now() - p.at < 24 * 60 * 60 * 1000 };
+      return { id: p.id, at: p.at, kind: p.kind, preview: p.preview, audience: p.audience, source: p.source || "site", deletedAt: p.deletedAt || null, views: viewers.length, viewers, live: !p.deletedAt && now() - p.at < 24 * 60 * 60 * 1000 };
     });
   }
 
@@ -158,5 +167,5 @@ export function createStatusTracker({ file, now = Date.now, onError = () => {} }
     save();
   }
 
-  return { addContact, addContacts, contacts, addPost, hasPost, keyOf, addView: (id, viewer, at) => { const ok = addView(id, viewer, at); if (ok) save(); return ok; }, removePost, onReceipts, onMessageUpdates, list, syncInfo, noteSync, _state: state };
+  return { addContact, addContacts, contacts, addPost, hasPost, keyOf, markDeleted, addView: (id, viewer, at) => { const ok = addView(id, viewer, at); if (ok) save(); return ok; }, removePost, onReceipts, onMessageUpdates, list, syncInfo, noteSync, _state: state };
 }

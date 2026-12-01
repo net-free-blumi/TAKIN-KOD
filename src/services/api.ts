@@ -1004,6 +1004,8 @@ export interface StatusPost {
   viewers: { phone: string; name: string; at: number }[];
   /** site = הועלה מהאתר, phone = הועלה מהטלפון של הבוט */
   source?: string;
+  /** מתי נשלחה מחיקה מהאתר (null = לא נמחק) */
+  deletedAt?: number | null;
 }
 
 export async function deleteStatusApi(id: string): Promise<{ ok: boolean; error?: string }> {
