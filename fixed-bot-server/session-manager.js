@@ -1371,10 +1371,15 @@ export function getHealthConnections() {
 }
 
 // קודי ניתוק שאינם חלק רגיל מחיבור מחדש - נרשמים ביומן הבאגים באתר עם כל הפרטים
-const ABNORMAL_CLOSE = { 401: "המכשיר נותק מהטלפון (Logged out)", 403: "וואטסאפ חסם את החיבור (403)", 405: "וואטסאפ דחה את גרסת הלקוח (405) - הגרסה מתעדכנת אוטומטית", 411: "אי התאמה במכשיר המקושר (411)", 440: "החשבון מחובר ממקום אחר (440 conflict)", 500: "קבצי החיבור פגומים (500 badSession)" };
+const ABNORMAL_CLOSE = { 401: "המכשיר נותק מהטלפון (Logged out)", 403: "וואטסאפ חסם את החיבור (403)", 405: "וואטסאפ דחה את גרסת הלקוח (405) - הגרסה מתעדכנת אוטומטית", 411: "אי התאמה במכשיר המקושר (411)", 440: "החשבון מחובר ממקום אחר (440 conflict)", 500: "שגיאת הצפנה בחיבור (500 badSession)" };
+// "Stream Errored": וואטסאפ סגר את הזרם מצידו (קורה לכל החיבורים יחד לכמה שניות) והחיבור חוזר לבד.
+// זה לא באג - ניתוק שלא חוזר מטופל בהתראה של health-monitor אחרי 15 דקות
+export function isTransientClose(code, message) {
+  return /stream errored|connection closed|timed out|connection lost|restart required/i.test(String(message || "")) || code === 408 || code === 428 || code === 515 || code === 503;
+}
 function noteAbnormalClose(who, code, err) {
   const label = ABNORMAL_CLOSE[code];
-  if (!label) return;
+  if (!label || isTransientClose(code, err?.message)) return;
   try {
     recordError(who === "main" ? "baileys_connection" : "baileys_driver_disconnect", new Error(`${who === "main" ? "הבוט הראשי" : "נהג " + who}: ${label}`), {
       who, code, baileysMessage: String(err?.message || "").slice(0, 200), waVersion: cachedWaVersion ? cachedWaVersion.join(".") : null,
