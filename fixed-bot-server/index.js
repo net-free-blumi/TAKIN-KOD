@@ -719,14 +719,35 @@ function isIgnorableJid(jid) {
   return j === "status@broadcast" || j.endsWith("@broadcast") || j.endsWith("@newsletter");
 }
 
-const MAX_MESSAGE_AGE_SEC = 24 * 3600; // הודעות מעל 24 שעות בלבד נחשבות ישנות (מניעת השלכת הודעות חיות)
+// אחרי ניתוק, וואטסאפ מוסר בבת אחת את כל מה שהצטבר (גם שעות אחורה). נסיעה ישנה כבר לא רלוונטית,
+// ופקודה ישנה בפרטי (למשל "חפש") לא צריכה להתבצע באיחור. לכן:
+// הודעה בקבוצה: רק עד 3 דקות. הודעה בפרטי: עד 15 דקות. מה שישן יותר לא מטופל בכלל.
+export const MAX_GROUP_MESSAGE_AGE_SEC = 3 * 60;
+export const MAX_PRIVATE_MESSAGE_AGE_SEC = 15 * 60;
 
-function isStaleMessage(m) {
-  const rawTs = m.messageTimestamp?.low ?? m.messageTimestamp;
+export function messageAgeSec(m, now = Date.now()) {
+  const rawTs = m?.messageTimestamp?.low ?? m?.messageTimestamp;
   const ts = Number(rawTs || 0);
-  if (!ts) return false;
+  if (!ts) return 0;
   const tsSec = ts > 1e11 ? Math.floor(ts / 1000) : ts;
-  return Math.abs(Date.now() / 1000 - tsSec) > MAX_MESSAGE_AGE_SEC;
+  return now / 1000 - tsSec;
+}
+
+export function isStaleMessage(m, isGroup = String(m?.key?.remoteJid || "").endsWith("@g.us"), now = Date.now()) {
+  const age = messageAgeSec(m, now);
+  return age > (isGroup ? MAX_GROUP_MESSAGE_AGE_SEC : MAX_PRIVATE_MESSAGE_AGE_SEC);
+}
+let staleSkipped = 0;
+let staleLogTimer = null;
+function noteStaleSkipped() {
+  staleSkipped++;
+  if (staleLogTimer) return;
+  staleLogTimer = setTimeout(() => {
+    console.log(`⏭️ דולגו ${staleSkipped} הודעות ישנות שהגיעו באיחור (אחרי ניתוק). לא נשלחו כנסיעות`);
+    staleSkipped = 0;
+    staleLogTimer = null;
+  }, 10000);
+  staleLogTimer.unref?.();
 }
 
 // עיצוב מספר ישראלי בצורה קריאה ונוחה לחיוג (05X-XXXXXXX)
@@ -1640,8 +1661,11 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
     // בצ'אט פרטי (1 על 1): התעלמות מהודעות יוצאות של הבוט עצמו למניעת לולאות מענה עצמי
     if (m.key.fromMe && !isGroup) continue;
 
-    // התעלמות מהודעות היסטוריות ישנות בעת אתחול (מעל 5 דקות)
-    if (isStaleMessage(m)) continue;
+    // הודעות שהגיעו באיחור (אחרי ניתוק / אתחול): קבוצה מעל 3 דקות, פרטי מעל 15. לא שולחים מהן נסיעות
+    if (isStaleMessage(m, isGroup)) {
+      noteStaleSkipped();
+      continue;
+    }
 
     // 0.5. זיהוי מיקום GPS שנשלח ע"י הנהג (סיכת מיקום בוואטסאפ)
     const locMsg = m.message?.locationMessage || m.message?.liveLocationMessage;
