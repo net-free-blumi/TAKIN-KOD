@@ -1044,9 +1044,20 @@ export function extractRequestPhone(rawText) {
 }
 
 // חילוץ איש קשר/טלפון של הסדרן מתוך טקסט הנסיעה או פרטי השולח
+// הסדרן ביקש לא לפנות אליו בפרטי ("לא לבקש באישי", "רק בקבוצה"), בהודעה או בשם שלו בוואטסאפ
+const NO_PRIVATE_RE = /(?:לא|אין|בלי|אסור)\s*(?:ל?בקש\S*|לפנות|לשלוח|לכתוב)?\s*(?:ב|ל)?\s*(?:אישי|פרטי)|(?:לבקש|בקשות|לפנות)\s*(?:רק\s*)?(?:ב|ל)?קבוצה|רק\s*(?:ב|ל)?קבוצה/;
+export function noPrivateRequest(text = "", senderName = "") {
+  return NO_PRIVATE_RE.test(String(text || "")) || NO_PRIVATE_RE.test(String(senderName || ""));
+}
+// שורת פרסומת ("צרף את המספר לקבוצות", "מנהל קבוצה?") - מספר בה הוא לא של הסדרן
+const AD_LINE_RE = /צרף|צרפו|הוסף|הוסיפו|לקבוצות|מנהל\s*קבוצה|מנהלי\s*קבוצות|לפרסום|שפע\s*של\s*עבודה|להצטרפות|הצטרפו/;
+
 export function extractDispatcherContact(alertInfo) {
   if (!alertInfo) return null;
-  const text = alertInfo.rawText || alertInfo.rideData?.rawText || alertInfo.rideData?.cleanedText || "";
+  const text = String(alertInfo.rawText || alertInfo.rideData?.rawText || alertInfo.rideData?.cleanedText || "")
+    .split(/\r?\n/)
+    .filter((line) => !AD_LINE_RE.test(line))
+    .join("\n");
 
   // 1. חיפוש טלפון ישיר מתוך תוכן ההודעה (למשל "לבקש פה 0507787427" או "0542086154")
   if (text) {
