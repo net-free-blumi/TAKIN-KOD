@@ -3110,19 +3110,57 @@ setMainSocketHook((sock) => {
     }
     return jid;
   };
+  // צפייה בסטטוס: מזהים לפי מזהה ההודעה של הסטטוס (הצפייה יכולה להגיע מהצ'אט של הצופה, לא מ-status@broadcast)
+  const viewerOf = (u) => u.receipt?.userJid || u.key?.participant || (u.key?.remoteJid !== "status@broadcast" ? u.key?.remoteJid : null);
   sock.ev.on("message-receipt.update", async (updates) => {
-    const views = (updates || []).filter((u) => u?.key?.remoteJid === "status@broadcast" && u.receipt?.userJid);
+    const views = (updates || []).filter((u) => statusTracker.hasPost(u?.key?.id));
     if (!views.length) return;
-    for (const u of views) u.receipt = { ...u.receipt, userJid: await toPhoneJid(u.receipt.userJid) };
-    statusTracker.onReceipts(views);
+    for (const u of views) {
+      const who = await toPhoneJid(viewerOf(u));
+      u.receipt = { ...(u.receipt || {}), userJid: who };
+    }
+    if (statusTracker.onReceipts(views)) console.log(`👁️ צפייה בסטטוס (${views.length})`);
   });
   sock.ev.on("messages.update", async (updates) => {
-    const views = (updates || []).filter((u) => u?.key?.remoteJid === "status@broadcast" && u.key.participant);
+    const views = (updates || []).filter((u) => statusTracker.hasPost(u?.key?.id));
     if (!views.length) return;
-    for (const u of views) u.key = { ...u.key, participant: await toPhoneJid(u.key.participant) };
-    statusTracker.onMessageUpdates(views);
+    for (const u of views) u.key = { ...u.key, participant: await toPhoneJid(viewerOf(u)) };
+    if (statusTracker.onMessageUpdates(views)) console.log(`👁️ צפייה בסטטוס (${views.length})`);
+  });
+  // סטטוס שהועלה מהטלפון של הבוט מגיע לבוט כהודעה שלו ב-status@broadcast: גם הוא נכנס לרשימה (צפיות ומחיקה)
+  sock.ev.on("messages.upsert", ({ messages }) => {
+    for (const m of messages || []) {
+      if (m?.key?.remoteJid !== "status@broadcast" || !m.key.fromMe || !m.message || m.message.protocolMessage) continue;
+      const msg = m.message;
+      const kind = msg.imageMessage ? "image" : msg.videoMessage ? "video" : msg.audioMessage ? "audio" : "text";
+      const preview = msg.conversation || msg.extendedTextMessage?.text || msg.imageMessage?.caption || msg.videoMessage?.caption || "";
+      statusTracker.addPost({ id: m.key.id, kind, preview, at: Number(m.messageTimestamp) * 1000 || Date.now(), source: "phone" });
+    }
   });
 });
+
+// מחיקת סטטוס מהאתר: הודעת מחיקה לאותו קהל שראה אותו (אנשי הקשר + הנהגים + הבוט)
+function statusAudience() {
+  const usersNow = loadUsersData();
+  const botPhone = cleanPhone(usersNow.botPhone || getMainBotSock()?.user?.id || "");
+  const audience = [...new Set([
+    ...(usersNow.approvedUsers || []).map((u) => cleanPhone(u.phone)),
+    ...(usersNow.pendingUsers || []).map((u) => cleanPhone(u.phone)),
+    ...statusTracker.contacts(),
+  ])].filter((p) => /^d{9,13}$/.test(p) && p !== botPhone).slice(0, MAX_AUDIENCE);
+  return { audience, botPhone };
+}
+async function deleteStatus(id) {
+  const sock = getMainBotSock();
+  if (!sock || !getMainBotStatus().connected) throw new Error("הבוט הראשי לא מחובר");
+  if (!statusTracker.hasPost(id)) throw new Error("הסטטוס לא נמצא");
+  const { audience, botPhone } = statusAudience();
+  const statusJidList = [...audience.map((p) => `${p}@s.whatsapp.net`), ...(botPhone ? [`${botPhone}@s.whatsapp.net`] : [])];
+  await sock.sendMessage("status@broadcast", { delete: { remoteJid: "status@broadcast", fromMe: true, id } }, { statusJidList });
+  statusTracker.removePost(id);
+  recordEvent("broadcast", "סטטוס נמחק מהאתר");
+  return { ok: true };
+}
 
 const usage = createUsageLog({ file: path.join(__dirname, "driver-app-data", "usage-log.json"), onError: (err) => recordError("usage_log", err) });
 setInterval(() => {
@@ -3809,6 +3847,7 @@ const dashboardRuntime = {
     };
   },
   syncBotContacts: () => syncBotContacts(getMainBotSock(), { manual: true }),
+  deleteStatus: (id) => deleteStatus(id),
   broadcastToDrivers: async (message, targetType = "all", options = {}) => {
     const mainSock = getMainBotSock();
     if (!mainSock || !getMainBotStatus().connected) {

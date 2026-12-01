@@ -75,9 +75,10 @@ export function createStatusTracker({ file, now = Date.now, onError = () => {} }
     return Object.keys(state.contacts);
   }
 
-  function addPost({ id, kind, preview, audience }) {
-    if (!id) return;
-    state.posts.unshift({ id, at: now(), kind, preview: String(preview || "").slice(0, 80), audience, viewers: {} });
+  function addPost({ id, kind, preview, audience, at = null, source = "site" }) {
+    if (!id || hasPost(id)) return;
+    state.posts.unshift({ id, at: at || now(), kind, preview: String(preview || "").slice(0, 80), audience: audience || 0, source, viewers: {} });
+    state.posts.sort((a, b) => b.at - a.at);
     prune();
     save();
   }
@@ -87,32 +88,48 @@ export function createStatusTracker({ file, now = Date.now, onError = () => {} }
     state.posts = state.posts.filter((p) => t - p.at < KEEP_MS).slice(0, MAX_POSTS);
   }
 
+  const hasPost = (id) => Boolean(id && state.posts.some((p) => p.id === id));
+
+  function addView(id, viewer, atMs) {
+    const post = state.posts.find((p) => p.id === id);
+    if (!post || !viewer || viewer === STATUS_JID || post.viewers[viewer]) return false;
+    post.viewers[viewer] = atMs || now();
+    return true;
+  }
+
+  // וואטסאפ מדווח צפייה בסטטוס בשתי צורות (תלוי בגרסה): message-receipt.update עם userJid,
+  // או messages.update שבו remoteJid הוא הצופה עצמו. מזהים לפי מזהה ההודעה של הסטטוס, לא לפי הצ'אט
   /** message-receipt.update: [{ key, receipt: { userJid, readTimestamp, receiptTimestamp } }] */
   function onReceipts(updates) {
     let changed = false;
     for (const u of updates || []) {
-      if (u?.key?.remoteJid !== STATUS_JID) continue;
-      const post = state.posts.find((p) => p.id === u.key.id);
-      const viewer = u.receipt?.userJid;
-      const readAt = Number(u.receipt?.readTimestamp || 0);
-      if (!post || !viewer || !readAt) continue;
-      if (!post.viewers[viewer]) {
-        post.viewers[viewer] = readAt * 1000;
-        changed = true;
-      }
+      if (!hasPost(u?.key?.id)) continue;
+      const readAt = Number(u.receipt?.readTimestamp || u.receipt?.playedTimestamp || 0);
+      if (!readAt) continue; // רק "נמסר", לא נצפה
+      const viewer = u.receipt?.userJid || u.key.participant || (u.key.remoteJid !== STATUS_JID ? u.key.remoteJid : null);
+      if (addView(u.key.id, viewer, readAt * 1000)) changed = true;
     }
     if (changed) save();
     return changed;
   }
 
-  /** messages.update עם status=READ (4) ו-participant - גרסאות מסוימות מדווחות כך */
+  /** messages.update: status 4 = נקרא, 5 = הופעל (סרטון/הקלטה) */
   function onMessageUpdates(updates) {
-    const receipts = [];
+    let changed = false;
     for (const u of updates || []) {
-      if (u?.key?.remoteJid !== STATUS_JID || !u.key.participant) continue;
-      if (Number(u.update?.status) >= 4) receipts.push({ key: u.key, receipt: { userJid: u.key.participant, readTimestamp: Math.floor(now() / 1000) } });
+      if (!hasPost(u?.key?.id) || Number(u.update?.status) < 4) continue;
+      const viewer = u.key.participant || (u.key.remoteJid !== STATUS_JID ? u.key.remoteJid : null);
+      if (addView(u.key.id, viewer, now())) changed = true;
     }
-    return receipts.length ? onReceipts(receipts) : false;
+    if (changed) save();
+    return changed;
+  }
+
+  function removePost(id) {
+    const before = state.posts.length;
+    state.posts = state.posts.filter((p) => p.id !== id);
+    if (state.posts.length !== before) save();
+    return state.posts.length !== before;
   }
 
   // nameOf(jid) -> { phone, name } (מזהי LID מתורגמים למספר אם אפשר)
@@ -126,7 +143,7 @@ export function createStatusTracker({ file, now = Date.now, onError = () => {} }
           return { phone, name: who.name || state.contacts[phone]?.name || "", at };
         })
         .sort((a, b) => b.at - a.at);
-      return { id: p.id, at: p.at, kind: p.kind, preview: p.preview, audience: p.audience, views: viewers.length, viewers, live: now() - p.at < 24 * 60 * 60 * 1000 };
+      return { id: p.id, at: p.at, kind: p.kind, preview: p.preview, audience: p.audience, source: p.source || "site", views: viewers.length, viewers, live: now() - p.at < 24 * 60 * 60 * 1000 };
     });
   }
 
@@ -139,5 +156,5 @@ export function createStatusTracker({ file, now = Date.now, onError = () => {} }
     save();
   }
 
-  return { addContact, addContacts, contacts, addPost, onReceipts, onMessageUpdates, list, syncInfo, noteSync, _state: state };
+  return { addContact, addContacts, contacts, addPost, hasPost, removePost, onReceipts, onMessageUpdates, list, syncInfo, noteSync, _state: state };
 }

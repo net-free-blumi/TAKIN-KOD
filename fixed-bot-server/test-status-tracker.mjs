@@ -30,12 +30,15 @@ tr.onReceipts([
   { key: { remoteJid: "status@broadcast", id: "MSG1" }, receipt: { userJid: "972501111111@s.whatsapp.net", readTimestamp: 1700000100 } },
   { key: { remoteJid: "status@broadcast", id: "MSG1" }, receipt: { userJid: "972501111111@s.whatsapp.net", readTimestamp: 1700000200 } }, // אותו צופה שוב
   { key: { remoteJid: "status@broadcast", id: "MSG1" }, receipt: { userJid: "972502222222@s.whatsapp.net", receiptTimestamp: 1700000100 } }, // רק נמסר, לא נצפה
-  { key: { remoteJid: "972509999999@s.whatsapp.net", id: "MSG1" }, receipt: { userJid: "972509999999@s.whatsapp.net", readTimestamp: 1700000100 } }, // לא סטטוס
+  { key: { remoteJid: "972509999999@s.whatsapp.net", id: "OTHER" }, receipt: { userJid: "972509999999@s.whatsapp.net", readTimestamp: 1700000100 } }, // הודעה אחרת, לא הסטטוס
 ]);
-tr.onMessageUpdates([{ key: { remoteJid: "status@broadcast", id: "MSG1", participant: "972503333333@s.whatsapp.net" }, update: { status: 4 } }]);
+// כך וואטסאפ מדווח בפועל: הצ'אט הוא של הצופה, לא status@broadcast
+tr.onMessageUpdates([{ key: { remoteJid: "972503333333@s.whatsapp.net", id: "MSG1" }, update: { status: 4 } }]);
 const list = tr.list();
 check(list[0].views === 2, "2 צפיות: צופה שחזר נספר פעם אחת, 'נמסר' בלי צפייה לא נספר");
 check(list[0].viewers.some((v) => v.name === "משה") && list[0].viewers.some((v) => v.name === "יוסי"), "שמות הצופים מאנשי הקשר");
+check(tr.removePost("MSG1") && !tr.hasPost("MSG1"), "מחיקת סטטוס מהרשימה");
+tr.addPost({ id: "MSG1", kind: "text", preview: "x", audience: 3, at: t });
 check(list[0].live === true, "סטטוס של היום מסומן 'באוויר'");
 t += 25 * 60 * 60 * 1000;
 check(tr.list()[0].live === false, "אחרי 24 שעות - פג");

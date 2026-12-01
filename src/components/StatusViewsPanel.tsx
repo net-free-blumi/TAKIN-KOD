@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Eye, RefreshCw, ChevronDown, ChevronUp } from 'lucide-react';
-import { fetchStatusPosts, syncBotContactsApi, StatusPost } from '../services/api.ts';
+import { Eye, RefreshCw, ChevronDown, ChevronUp, Trash2 } from 'lucide-react';
+import { fetchStatusPosts, deleteStatusApi, StatusPost } from '../services/api.ts';
 
 // הסטטוסים שהבוט העלה ב-7 הימים האחרונים: כמה צפו ומי (מתעדכן כל 30 שניות כשהחלון פתוח)
 const KIND: Record<string, string> = { text: '📝 טקסט', image: '🖼️ תמונה', video: '🎬 סרטון', audio: '🎙️ הקלטה' };
@@ -12,14 +12,15 @@ export function StatusViewsPanel({ refreshKey = 0 }: { refreshKey?: number }) {
   const [contacts, setContacts] = useState(0);
   const [open, setOpen] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [syncing, setSyncing] = useState(false);
-  const [syncMsg, setSyncMsg] = useState('');
-  const syncContacts = async () => {
-    setSyncing(true);
-    setSyncMsg('');
-    const r = await syncBotContactsApi();
-    setSyncing(false);
-    setSyncMsg(r.ok ? `✅ נמשכו ${r.contacts ?? 0} אנשי קשר (${r.added ?? 0} חדשים)` : `⚠️ ${r.error || 'הסנכרון נכשל'}`);
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const [msg, setMsg] = useState('');
+  const remove = async (p: StatusPost) => {
+    if (!window.confirm('למחוק את הסטטוס הזה? הוא ייעלם אצל כל מי שרואה אותו וגם בטלפון של הבוט. אי אפשר לבטל.')) return;
+    setDeleting(p.id);
+    setMsg('');
+    const r = await deleteStatusApi(p.id);
+    setDeleting(null);
+    setMsg(r.ok ? '🗑️ הסטטוס נמחק' : `⚠️ ${r.error || 'המחיקה נכשלה'}`);
     load();
   };
 
@@ -50,17 +51,14 @@ export function StatusViewsPanel({ refreshKey = 0 }: { refreshKey?: number }) {
         </span>
         <div className="flex items-center gap-2 text-[11px] text-slate-500">
           <span>{contacts.toLocaleString('en')} אנשי קשר ידועים</span>
-          <button type="button" onClick={syncContacts} disabled={syncing} className="px-2 py-0.5 rounded-md bg-[#182333] border border-slate-700/50 text-slate-300 hover:text-white cursor-pointer disabled:opacity-50" title="משיכת כל אנשי הקשר של הבוט מוואטסאפ, כדי שהסטטוס יוצג לכולם">
-            {syncing ? 'מסנכרן...' : '🔄 משוך אנשי קשר'}
-          </button>
           <button type="button" onClick={load} className="text-slate-400 hover:text-white cursor-pointer" title="רענון">
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
           </button>
         </div>
       </div>
-      {syncMsg && <p className="text-[11px] text-slate-300">{syncMsg}</p>}
+      {msg && <p className="text-[11px] text-slate-300">{msg}</p>}
       {!posts.length ? (
-        <p className="text-[11px] text-slate-500">עוד לא הועלו סטטוסים מהאתר (ב-7 הימים האחרונים)</p>
+        <p className="text-[11px] text-slate-500">אין סטטוסים ב-7 הימים האחרונים</p>
       ) : (
         <div className="space-y-1.5 max-h-64 overflow-y-auto custom-scrollbar">
           {posts.map((p) => (
@@ -71,13 +69,25 @@ export function StatusViewsPanel({ refreshKey = 0 }: { refreshKey?: number }) {
                     {KIND[p.kind] || p.kind} {p.preview ? `· ${p.preview}` : ''}
                   </div>
                   <div className="text-[10px] text-slate-500">
-                    {when(p.at)} · {p.live ? 'באוויר עכשיו' : 'פג (עברו 24 שעות)'} · הוצג ל-{p.audience.toLocaleString('en')}
+                    {when(p.at)} · {p.live ? 'באוויר עכשיו' : 'פג (עברו 24 שעות)'} · {p.source === 'phone' ? 'הועלה מהטלפון' : `הוצג ל-${p.audience.toLocaleString('en')}`}
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
                   <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-bold flex items-center gap-1">
                     <Eye className="w-3 h-3" /> {p.views}
                   </span>
+                  {p.live && (
+                    <span
+                      role="button"
+                      tabIndex={0}
+                      onClick={(e) => { e.stopPropagation(); if (!deleting) remove(p); }}
+                      onKeyDown={(e) => { if (e.key === 'Enter') { e.stopPropagation(); remove(p); } }}
+                      className="p-1 rounded-md text-slate-500 hover:text-rose-300 hover:bg-rose-500/10 cursor-pointer"
+                      title="מחק את הסטטוס"
+                    >
+                      {deleting === p.id ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                    </span>
+                  )}
                   {open === p.id ? <ChevronUp className="w-4 h-4 text-slate-500" /> : <ChevronDown className="w-4 h-4 text-slate-500" />}
                 </div>
               </button>

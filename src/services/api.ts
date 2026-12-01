@@ -1002,6 +1002,16 @@ export interface StatusPost {
   views: number;
   live: boolean;
   viewers: { phone: string; name: string; at: number }[];
+  /** site = הועלה מהאתר, phone = הועלה מהטלפון של הבוט */
+  source?: string;
+}
+
+export async function deleteStatusApi(id: string): Promise<{ ok: boolean; error?: string }> {
+  try {
+    return await request<any>(`/api/status-posts/${encodeURIComponent(id)}/delete`, { method: 'POST' });
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'המחיקה נכשלה' };
+  }
 }
 export async function fetchStatusPosts(): Promise<{ posts: StatusPost[]; contacts: number; sync: { doneAt?: number; lastTryAt?: number; count?: number } }> {
   const data = await request<any>('/api/status-posts');

@@ -1690,6 +1690,16 @@ export function startDashboard(runtime) {
     res.status(r.ok ? 200 : 409).json(r);
   });
 
+  // מחיקת סטטוס (נעלם אצל כל מי שרואה אותו, וגם בטלפון של הבוט)
+  app.post("/api/status-posts/:id/delete", requireAuth, async (req, res) => {
+    if (typeof ctx?.deleteStatus !== "function") return res.status(501).json({ ok: false, error: "לא זמין בשרת" });
+    try {
+      res.json(await ctx.deleteStatus(String(req.params.id || "").slice(0, 80)));
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err.message });
+    }
+  });
+
   // הסטטוסים שהבוט העלה (7 ימים): כמה צפו ומי
   app.get("/api/status-posts", requireAuth, (_req, res) => {
     if (typeof ctx?.statusPosts !== "function") return res.json({ ok: true, posts: [], contacts: 0 });
