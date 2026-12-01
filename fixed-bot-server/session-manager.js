@@ -5,6 +5,7 @@
 import makeWASocket, { 
   DisconnectReason, 
   fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   makeCacheableSignalKeyStore,
   DEFAULT_CONNECTION_CONFIG
 } from "@whiskeysockets/baileys";
@@ -60,21 +61,57 @@ let mainBotStarting = false;
 let mainReconnectTimer = null;
 let mainRetryCount = 0;
 
-// גרסת WhatsApp Web: נמשכת פעם אחת עם תקרת זמן ונשמרת בזיכרון.
-// בלי תקרה, אם GitHub לא עונה לשרת, החיבור נתקע לנצח והבוט "לא מתחבר" ולא מייצר QR.
+// גרסת WhatsApp Web שהבוט מציג. וואטסאפ מפסיק לקבל גרסאות ישנות (405 לכל החיבורים בבת אחת),
+// ולכן: נמשכת מוואטסאפ ווב עצמו (לא מ-Baileys, שמתעדכן באיחור), מתרעננת כל 3 שעות,
+// ומיד כשחוזר 405. תמיד עם תקרת זמן, כדי שחיבור לא ייתקע אם השרת שלהם לא עונה.
+const WA_VERSION_TTL = 3 * 60 * 60 * 1000;
 let cachedWaVersion = null;
+let cachedWaVersionAt = 0;
+let waVersionFetching = null;
+const newer = (a, b) => {
+  if (!Array.isArray(b)) return true;
+  for (let i = 0; i < 3; i++) if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0);
+  return false;
+};
+async function fetchVersion(fn) {
+  const v = await Promise.race([
+    fn({ signal: AbortSignal.timeout(6000) }),
+    new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 7000)),
+  ]);
+  return Array.isArray(v?.version) && v.version.length === 3 ? v.version : null;
+}
+async function refreshWaVersion() {
+  if (waVersionFetching) return waVersionFetching;
+  waVersionFetching = (async () => {
+    let best = null;
+    for (const fn of [fetchLatestWaWebVersion, fetchLatestBaileysVersion]) {
+      try {
+        const v = await fetchVersion(fn);
+        if (v && newer(v, best)) best = v;
+      } catch (e) {
+        console.log(`ℹ️ משיכת גרסת WhatsApp נכשלה (${e.message})`);
+      }
+    }
+    const fallback = DEFAULT_CONNECTION_CONFIG.version;
+    const chosen = best && !newer(fallback, best) ? best : fallback;
+    if (!cachedWaVersion || newer(chosen, cachedWaVersion)) {
+      if (cachedWaVersion) console.log(`🆙 גרסת WhatsApp עודכנה: ${cachedWaVersion.join(".")} → ${chosen.join(".")}`);
+      cachedWaVersion = chosen;
+    }
+    cachedWaVersionAt = Date.now();
+    return cachedWaVersion;
+  })().finally(() => { waVersionFetching = null; });
+  return waVersionFetching;
+}
 async function getWaVersion() {
-  if (cachedWaVersion) return cachedWaVersion;
-  try {
-    const v = await Promise.race([
-      fetchLatestBaileysVersion({ signal: AbortSignal.timeout(6000) }),
-      new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 7000)),
-    ]);
-    if (Array.isArray(v?.version)) cachedWaVersion = v.version;
-  } catch (e) {
-    console.log(`ℹ️ משיכת גרסת WhatsApp נכשלה (${e.message}) - משתמש בגרסה המובנית`);
-  }
-  return cachedWaVersion || DEFAULT_CONNECTION_CONFIG.version;
+  if (cachedWaVersion && Date.now() - cachedWaVersionAt < WA_VERSION_TTL) return cachedWaVersion;
+  return refreshWaVersion();
+}
+// 405 = וואטסאפ דחה את החיבור, כמעט תמיד בגלל גרסה ישנה. מרעננים לפני הניסיון הבא (לכל היותר פעם בדקה)
+function onVersionRejected() {
+  if (Date.now() - cachedWaVersionAt < 60 * 1000) return;
+  cachedWaVersionAt = 0;
+  refreshWaVersion().catch(() => {});
 }
 
 function getBotPhone() {
@@ -498,6 +535,7 @@ export async function startMainBot(callbacks = {}, options = {}) {
         const reason = String(code || lastDisconnect?.error?.message || "closed");
         const nowPaired = isPairedCreds(sock.authState?.creds);
         recordConnEvent("main", "close", reason);
+        if (code === 405) onVersionRejected();
         detachSock(sock);
         mainBotStatus.connected = false;
         mainBotStatus.lastDisconnectReason = reason;
@@ -913,6 +951,7 @@ async function createDriverSocket(driverPhone, callbacks = {}) {
       sessionObj.status = "disconnected";
       sessionObj.lastDisconnectReason = String(code || lastDisconnect?.error?.message || "closed");
       recordConnEvent(driverPhone, "close", sessionObj.lastDisconnectReason);
+      if (code === 405) onVersionRejected();
       onStatusChange?.(driverPhone, sessionObj);
 
       detachSock(sock);
