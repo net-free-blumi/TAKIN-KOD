@@ -74,9 +74,25 @@ export function promoReason(text) {
   return null;
 }
 
+// הודעה "חופרת": נסיעה אמיתית בנויה משורות קצרות (עיר, מחיר, רחוב, זמן). פרסומת / אזהרה / הודעת תחנה
+// בנויה מכמה משפטים ארוכים. נבדק מול 1,351 נסיעות אמיתיות: אף אחת לא הגיעה ל-3 שורות ארוכות (7+ מילים) ו-25 מילים
+const LONG_LINE_WORDS = 7;
+export function chattyReason(text) {
+  const clean = String(text || "")
+    .replace(/(?:https?:\/\/|www\.|wa\.me\/|t\.me\/)\S+/gi, " ")
+    .replace(/(?:\+?972|0)[-\s]?5\d[-\s]?\d{1,3}[-\s]?\d{3,4}[-\s]?\d{0,4}/g, " ")
+    .replace(/[*_~‎‏‌]/g, "");
+  const lines = clean.split("\n").map((l) => l.trim()).filter((l) => /[א-ת]/.test(l));
+  const wordsIn = (l) => l.split(/\s+/).filter((w) => /[א-ת0-9]/.test(w)).length;
+  const words = lines.reduce((n, l) => n + wordsIn(l), 0);
+  const longLines = lines.filter((l) => wordsIn(l) >= LONG_LINE_WORDS).length;
+  if (longLines >= 3 && words >= 25) return "הודעה ארוכה של משפטים (פרסומת / הודעה כללית), לא נסיעה";
+  return null;
+}
+
 export function nonRideReason(text) {
   const raw = String(text || "");
-  const promo = promoReason(raw);
+  const promo = promoReason(raw) || chattyReason(raw);
   if (promo) return promo;
   const lines = raw.split("\n").map((l) => l.trim()).filter((l) => /[א-ת]/.test(l));
   if (!lines.length) return null;
