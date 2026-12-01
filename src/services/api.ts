@@ -992,6 +992,23 @@ export interface RecentRide {
   reason: string;
 }
 
+// סטטוסים שהבוט העלה: כמה צפו ומי
+export interface StatusPost {
+  id: string;
+  at: number;
+  kind: string;
+  preview: string;
+  audience: number;
+  views: number;
+  live: boolean;
+  viewers: { phone: string; name: string; at: number }[];
+}
+export async function fetchStatusPosts(): Promise<{ posts: StatusPost[]; contacts: number }> {
+  const data = await request<any>('/api/status-posts');
+  if (!data?.ok) throw new Error(data?.error || 'הטעינה נכשלה');
+  return { posts: Array.isArray(data.posts) ? data.posts : [], contacts: Number(data.contacts) || 0 };
+}
+
 // כרטיס נהג: כל המידע על נהג אחד
 export interface DriverProfile {
   days: number;

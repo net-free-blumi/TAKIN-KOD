@@ -1,0 +1,134 @@
+// status-tracker.js - סטטוסים של הבוט הראשי: למי הם מוצגים ומי צפה בהם.
+//
+// - אנשי קשר: וואטסאפ בטלפון מציג סטטוס לאנשי הקשר אוטומטית, אבל חיבור מקושר (Baileys) חייב לקבל רשימה.
+//   לכן נאספים כאן כל אנשי הקשר של הבוט (מסנכרון אנשי הקשר) וכל מי שכתב לבוט בפרטי.
+// - צפיות: כשמישהו צופה בסטטוס, וואטסאפ שולח "נקרא" על ההודעה ב-status@broadcast. נשמר מי ומתי.
+// הכול בקובץ אחד, סטטוסים של 7 הימים האחרונים.
+import fs from "node:fs";
+import path from "node:path";
+
+const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+const MAX_POSTS = 60;
+export const MAX_AUDIENCE = 2500;
+export const STATUS_JID = "status@broadcast";
+
+const phoneOfJid = (jid) => {
+  const s = String(jid || "");
+  if (!s.endsWith("@s.whatsapp.net")) return "";
+  const p = s.split("@")[0].split(":")[0];
+  return /^\d{9,15}$/.test(p) ? p : "";
+};
+
+export function createStatusTracker({ file, now = Date.now, onError = () => {} } = {}) {
+  const state = load();
+  let timer = null;
+
+  function load() {
+    try {
+      if (file && fs.existsSync(file)) {
+        const d = JSON.parse(fs.readFileSync(file, "utf8"));
+        return { contacts: d.contacts || {}, posts: d.posts || [] };
+      }
+    } catch (err) {
+      onError(err);
+    }
+    return { contacts: {}, posts: [] };
+  }
+  function save() {
+    if (!file || timer) return;
+    timer = setTimeout(() => {
+      timer = null;
+      try {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file + ".tmp", JSON.stringify(state));
+        fs.renameSync(file + ".tmp", file);
+      } catch (err) {
+        onError(err);
+      }
+    }, 3000);
+    timer.unref?.();
+  }
+
+  /** איש קשר של הבוט: מספר (או jid רגיל) ושם אם יש */
+  function addContact(phoneOrJid, name = "") {
+    const phone = /^\d+$/.test(String(phoneOrJid)) ? String(phoneOrJid) : phoneOfJid(phoneOrJid);
+    if (!phone || phone.length < 9) return false;
+    const prev = state.contacts[phone];
+    const nextName = String(name || prev?.name || "").slice(0, 60);
+    if (prev && prev.name === nextName) return false;
+    state.contacts[phone] = { name: nextName, at: prev?.at || now() };
+    save();
+    return true;
+  }
+
+  // אירועי Baileys: contacts.upsert / contacts.update / messaging-history.set
+  function addContacts(list) {
+    let n = 0;
+    for (const c of list || []) {
+      const jid = c?.phoneNumber || c?.jid || c?.id;
+      if (addContact(jid, c?.name || c?.notify || c?.verifiedName || "")) n++;
+    }
+    return n;
+  }
+
+  function contacts() {
+    return Object.keys(state.contacts);
+  }
+
+  function addPost({ id, kind, preview, audience }) {
+    if (!id) return;
+    state.posts.unshift({ id, at: now(), kind, preview: String(preview || "").slice(0, 80), audience, viewers: {} });
+    prune();
+    save();
+  }
+
+  function prune() {
+    const t = now();
+    state.posts = state.posts.filter((p) => t - p.at < KEEP_MS).slice(0, MAX_POSTS);
+  }
+
+  /** message-receipt.update: [{ key, receipt: { userJid, readTimestamp, receiptTimestamp } }] */
+  function onReceipts(updates) {
+    let changed = false;
+    for (const u of updates || []) {
+      if (u?.key?.remoteJid !== STATUS_JID) continue;
+      const post = state.posts.find((p) => p.id === u.key.id);
+      const viewer = u.receipt?.userJid;
+      const readAt = Number(u.receipt?.readTimestamp || 0);
+      if (!post || !viewer || !readAt) continue;
+      if (!post.viewers[viewer]) {
+        post.viewers[viewer] = readAt * 1000;
+        changed = true;
+      }
+    }
+    if (changed) save();
+    return changed;
+  }
+
+  /** messages.update עם status=READ (4) ו-participant - גרסאות מסוימות מדווחות כך */
+  function onMessageUpdates(updates) {
+    const receipts = [];
+    for (const u of updates || []) {
+      if (u?.key?.remoteJid !== STATUS_JID || !u.key.participant) continue;
+      if (Number(u.update?.status) >= 4) receipts.push({ key: u.key, receipt: { userJid: u.key.participant, readTimestamp: Math.floor(now() / 1000) } });
+    }
+    return receipts.length ? onReceipts(receipts) : false;
+  }
+
+  // nameOf(jid) -> { phone, name } (מזהי LID מתורגמים למספר אם אפשר)
+  function list(nameOf = () => null) {
+    prune();
+    return state.posts.map((p) => {
+      const viewers = Object.entries(p.viewers)
+        .map(([jid, at]) => {
+          const who = nameOf(jid) || {};
+          const phone = who.phone || phoneOfJid(jid);
+          return { phone, name: who.name || state.contacts[phone]?.name || "", at };
+        })
+        .sort((a, b) => b.at - a.at);
+      return { id: p.id, at: p.at, kind: p.kind, preview: p.preview, audience: p.audience, views: viewers.length, viewers, live: now() - p.at < 24 * 60 * 60 * 1000 };
+    });
+  }
+
+  return { addContact, addContacts, contacts, addPost, onReceipts, onMessageUpdates, list, _state: state };
+}

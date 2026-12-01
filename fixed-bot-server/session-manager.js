@@ -456,6 +456,12 @@ function stopMainSocket() {
 // options.forPairing = true רק כשהמנהל ביקש במפורש QR / קוד צימוד.
 // בלי בקשה מפורשת, בוט שלא קושר מעולם לא מתחבר ולא מייצר ברקודים.
 // ==========================================
+let mainSocketHook = null;
+/** נקרא עם כל סוקט חדש של הבוט הראשי (גם אחרי התחברות מחדש) */
+export function setMainSocketHook(fn) {
+  mainSocketHook = typeof fn === "function" ? fn : null;
+}
+
 export async function startMainBot(callbacks = {}, options = {}) {
   if (callbacks && Object.keys(callbacks).length) mainCallbacks = callbacks;
   const { onMessage, onReaction, onEvent } = mainCallbacks;
@@ -607,6 +613,9 @@ export async function startMainBot(callbacks = {}, options = {}) {
         console.error("שגיאה בטיפול בריאקציה (בוט ראשי):", err?.message || err);
       }
     });
+
+    // מאזינים נוספים לבוט הראשי (אנשי קשר וצפיות בסטטוס - status-tracker.js)
+    try { mainSocketHook?.(sock); } catch (e) { console.error("מאזין נוסף לבוט הראשי:", e.message); }
 
     return sock;
   } finally {

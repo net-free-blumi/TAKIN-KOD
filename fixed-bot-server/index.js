@@ -82,6 +82,7 @@ import {
   resetDriverAuth,
   getAllSessionsSummary,
   getHealthConnections,
+  setMainSocketHook,
   getDriverConnHistory,
   getDriverStorage,
   getConnectionHealth,
@@ -135,6 +136,7 @@ import { buildWeeklySummaryText } from "./weekly-summary.js";
 import { createSupport, SupportError } from "./support-tickets.js";
 import { createUsageLog } from "./usage-log.js";
 import { createHealthMonitor } from "./health-monitor.js";
+import { createStatusTracker, MAX_AUDIENCE } from "./status-tracker.js";
 import { buildRideAlertText, buildPostText, createRideCounter, ALERT_FIELDS, POST_FIELDS } from "./ride-alert-text.js";
 
 const DEBUG_FILTER = true;
@@ -1801,6 +1803,7 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
       const isAdmin = isUserAdmin(senderPhone);
       const isApproved = isUserApproved(senderPhone);
       const norm = normalizeText(text);
+      if (!isLid(senderPhone)) statusTracker.addContact(senderPhone, pushName);
 
       // פקודה שכובתה בעורך הבוט באתר: הנהג מקבל הודעה קצרה במקום הפעולה (המנהל תמיד יכול להשתמש בה)
       if (text && !isAdmin && (isCommandDisabled(text) || isCommandDisabled(norm))) {
@@ -3042,6 +3045,38 @@ async function suggestAppUpdate(phone, update) {
 }
 
 // מעקב שימוש לאתר: כל דקה, מי מחפש ומה
+// סטטוסים של הבוט: אנשי הקשר שיראו אותם, ומי צפה (status-tracker.js)
+const statusTracker = createStatusTracker({ file: path.join(__dirname, "driver-app-data", "status-tracker.json"), onError: (err) => recordError("status_tracker", err) });
+setMainSocketHook((sock) => {
+  sock.ev.on("contacts.upsert", (list) => statusTracker.addContacts(list));
+  sock.ev.on("contacts.update", (list) => statusTracker.addContacts(list));
+  sock.ev.on("messaging-history.set", ({ contacts }) => statusTracker.addContacts(contacts));
+  // צופה עם מזהה פרטי (LID) מתורגם למספר כשאפשר
+  const toPhoneJid = async (jid) => {
+    if (String(jid || "").endsWith("@lid")) {
+      try {
+        const pn = await sock.signalRepository?.lidMapping?.getPNForLID(jid);
+        if (pn) return pn;
+      } catch (e) {}
+      const mapped = cleanPhone(jid);
+      if (/^\d{9,13}$/.test(mapped) && mapped !== String(jid).split("@")[0]) return `${mapped}@s.whatsapp.net`;
+    }
+    return jid;
+  };
+  sock.ev.on("message-receipt.update", async (updates) => {
+    const views = (updates || []).filter((u) => u?.key?.remoteJid === "status@broadcast" && u.receipt?.userJid);
+    if (!views.length) return;
+    for (const u of views) u.receipt = { ...u.receipt, userJid: await toPhoneJid(u.receipt.userJid) };
+    statusTracker.onReceipts(views);
+  });
+  sock.ev.on("messages.update", async (updates) => {
+    const views = (updates || []).filter((u) => u?.key?.remoteJid === "status@broadcast" && u.key.participant);
+    if (!views.length) return;
+    for (const u of views) u.key = { ...u.key, participant: await toPhoneJid(u.key.participant) };
+    statusTracker.onMessageUpdates(views);
+  });
+});
+
 const usage = createUsageLog({ file: path.join(__dirname, "driver-app-data", "usage-log.json"), onError: (err) => recordError("usage_log", err) });
 setInterval(() => {
   try {
@@ -3713,6 +3748,18 @@ const dashboardRuntime = {
   },
   // הודעת תפוצה מהאתר: טקסט, וגם תמונות / סרטונים / קבצים (נשלחים כתמונה וכסרטון, לא כקובץ).
   // targetType: all | connected | selected (רק הנהגים ב-options.phones)
+  // סטטוסים שהבוט העלה, עם מספר הצפיות ומי צפה
+  statusPosts: () => {
+    const users = loadUsersData();
+    const names = new Map([...(users.approvedUsers || []), ...(users.pendingUsers || [])].map((u) => [cleanPhone(u.phone), u.name || ""]));
+    return {
+      posts: statusTracker.list((jid) => {
+        const phone = cleanPhone(jid);
+        return /^\d{9,13}$/.test(phone) ? { phone, name: names.get(phone) || "" } : null;
+      }),
+      contacts: statusTracker.contacts().length,
+    };
+  },
   broadcastToDrivers: async (message, targetType = "all", options = {}) => {
     const mainSock = getMainBotSock();
     if (!mainSock || !getMainBotStatus().connected) {
@@ -3725,7 +3772,30 @@ const dashboardRuntime = {
       throw new Error("תוכן ההודעה ריק");
     }
 
-    const approved = loadUsersData().approvedUsers || [];
+    const usersNow = loadUsersData();
+    const approved = usersNow.approvedUsers || [];
+    // סטטוס: כמו בטלפון - מוצג לכל אנשי הקשר של הבוט (וגם לבוט עצמו, כדי שיופיע בוואטסאפ שלו). אין בחירת נהגים
+    if (options.asStatus) {
+      const botPhone = cleanPhone(usersNow.botPhone || mainSock.user?.id || "");
+      const audience = [...new Set([
+        ...approved.map((u) => cleanPhone(u.phone)),
+        ...(usersNow.pendingUsers || []).map((u) => cleanPhone(u.phone)),
+        ...statusTracker.contacts(),
+      ])].filter((p) => /^\d{9,13}$/.test(p) && p !== botPhone).slice(0, MAX_AUDIENCE);
+      const what = media.length ? `${media.length} קבצים${cleanMsg ? " וטקסט" : ""}` : "טקסט";
+      const status = await runStatus({
+        sock: mainSock,
+        audience,
+        selfJid: botPhone ? `${botPhone}@s.whatsapp.net` : null,
+        message: cleanMsg,
+        media,
+        color: options.color,
+        onProgress: options.onProgress,
+      });
+      for (const p of status.posts) statusTracker.addPost({ ...p, audience: audience.length });
+      recordEvent("broadcast", `סטטוס (${what}) הועלה ומוצג ל-${audience.length} אנשי קשר`);
+      return { success: true, ...status };
+    }
     let targets;
     if (targetType === "selected") {
       const wanted = new Set((options.phones || []).map(cleanPhone).filter(Boolean));
@@ -3751,12 +3821,6 @@ const dashboardRuntime = {
     }
 
     const what = media.length ? `${media.length} קבצים${cleanMsg ? " וטקסט" : ""}` : "טקסט";
-    // סטטוס בוואטסאפ של הבוט, שרק הנהגים שנבחרו רואים
-    if (options.asStatus) {
-      const status = await runStatus({ sock: mainSock, targets, message: cleanMsg, media, color: options.color, onProgress: options.onProgress });
-      recordEvent("broadcast", `סטטוס (${what}) הועלה ל-${targets.length} נהגים`);
-      return { success: true, ...status };
-    }
     const result = await runBroadcast({
       sock: mainSock,
       targets,

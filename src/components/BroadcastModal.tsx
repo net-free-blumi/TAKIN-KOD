@@ -26,6 +26,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { ApprovedUser } from '../types.ts';
+import { StatusViewsPanel } from './StatusViewsPanel.tsx';
 import {
   BroadcastTarget,
   BroadcastExtra,
@@ -195,7 +196,7 @@ export const BroadcastModal: React.FC<BroadcastModalProps> = ({
   const [progress, setProgress] = useState<BroadcastProgress | null>(null);
   const [sendResult, setSendResult] = useState<SendResult | null>(null);
   const [copied, setCopied] = useState(false);
-  // הודעה בפרטי, או סטטוס בוואטסאפ של הבוט שרק הנהגים שנבחרו רואים
+  // הודעה בפרטי, או סטטוס בוואטסאפ של הבוט (מוצג לכל אנשי הקשר, כמו בטלפון)
   const [asStatus, setAsStatus] = useState(false);
   const [statusColor, setStatusColor] = useState(STATUS_COLORS[0]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -245,7 +246,7 @@ export const BroadcastModal: React.FC<BroadcastModalProps> = ({
   const hasContent = Boolean(message.trim()) || readyMedia.length > 0;
   // סטטוס: רק תמונות, סרטונים והקלטות
   const statusBlocked = asStatus && attachments.some((a) => a.media && a.media.kind === 'document');
-  const canSend = hasContent && !uploading && !isSending && recipientCount > 0 && !attachments.some((a) => a.error) && !statusBlocked;
+  const canSend = hasContent && !uploading && !isSending && (asStatus || recipientCount > 0) && !attachments.some((a) => a.error) && !statusBlocked;
 
   const updateAttachment = (key: string, patch: Partial<Attachment>) =>
     setAttachments((list) => list.map((a) => (a.key === key ? { ...a, ...patch } : a)));
@@ -493,8 +494,8 @@ export const BroadcastModal: React.FC<BroadcastModalProps> = ({
             {asStatus && (
               <div className="border-t border-[#213247] pt-3 space-y-2 text-xs text-slate-400">
                 <p>
-                  הסטטוס עולה בוואטסאפ של הבוט ונעלם אחרי 24 שעות. רק הנהגים שתבחר למטה יראו אותו
-                  (כמו שמירת אנשי קשר). כל תמונה או סרטון הם סטטוס נפרד, והטקסט מופיע ככיתוב של הראשון.
+                  הסטטוס עולה בוואטסאפ של הבוט ומוצג <b className="text-slate-200">לכל אנשי הקשר של הבוט</b>, כמו בטלפון (וגם בטלפון של הבוט עצמו). הוא נעלם אחרי 24 שעות.
+                  כל תמונה או סרטון הם סטטוס נפרד, והטקסט מופיע ככיתוב של הראשון. בסרטון ובתמונה וואטסאפ תמיד מציג את הכיתוב בתחתית - טקסט באמצע המסך יש רק בסטטוס טקסט.
                 </p>
                 {!attachments.length && (
                   <div className="flex items-center gap-2">
@@ -512,11 +513,13 @@ export const BroadcastModal: React.FC<BroadcastModalProps> = ({
                   </div>
                 )}
                 {statusBlocked && <p className="text-rose-300">לסטטוס אפשר לצרף רק תמונות, סרטונים והקלטות. הסר את הקבצים האחרים.</p>}
+                <StatusViewsPanel refreshKey={sendResult?.ok ? 1 : 0} />
               </div>
             )}
           </div>
 
-          {/* Target Audience Selector */}
+          {/* Target Audience Selector - לא בסטטוס: סטטוס מוצג לכל אנשי הקשר */}
+          {!asStatus && (
           <div className="bg-[#131d2b] border border-[#213247] rounded-xl p-3.5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <span className="text-xs font-semibold text-slate-300 flex items-center gap-2">
@@ -574,6 +577,7 @@ export const BroadcastModal: React.FC<BroadcastModalProps> = ({
               </div>
             )}
           </div>
+          )}
 
           {/* Quick Presets */}
           <div>
@@ -778,7 +782,7 @@ export const BroadcastModal: React.FC<BroadcastModalProps> = ({
               <div className="flex-1">
                 {sendResult.ok ? (
                   <div className="font-semibold">
-                    🎉 {asStatus ? 'הסטטוס הועלה, וגלוי ל-' : 'ההודעה נשלחה ל-'}{sendResult.sentCount ?? 0} נהגים
+                    🎉 {asStatus ? `הסטטוס הועלה ומוצג ל-${sendResult.sentCount ?? 0} אנשי קשר` : `ההודעה נשלחה ל-${sendResult.sentCount ?? 0} נהגים`}
                     {sendResult.failedCount ? ` (${sendResult.failedCount} נכשלו)` : ''}
                   </div>
                 ) : (
@@ -799,6 +803,8 @@ export const BroadcastModal: React.FC<BroadcastModalProps> = ({
             <span>
               {uploading
                 ? 'מחכה שהקבצים יסיימו לעלות...'
+                : asStatus
+                  ? <>הסטטוס יוצג לכל אנשי הקשר של הבוט{readyMedia.length ? `, עם ${readyMedia.length} קבצים` : ''}.</>
                 : targetType === 'selected' && !selected.size
                   ? 'בחר לפחות נהג אחד'
                   : <>{asStatus ? 'הסטטוס יוצג ל-' : 'ההודעה תישלח ל-'}<strong>{recipientCount}</strong> נהגים{readyMedia.length ? `, עם ${readyMedia.length} קבצים` : ''}.</>}
@@ -832,7 +838,7 @@ export const BroadcastModal: React.FC<BroadcastModalProps> = ({
               ) : (
                 <>
                   <Send className="w-4 h-4" />
-                  <span>{asStatus ? `העלה סטטוס (${recipientCount} נהגים)` : `שלח עכשיו ל-${recipientCount} נהגים`}</span>
+                  <span>{asStatus ? 'העלה סטטוס' : `שלח עכשיו ל-${recipientCount} נהגים`}</span>
                 </>
               )}
             </button>

@@ -1677,6 +1677,17 @@ export function startDashboard(runtime) {
     }
   });
 
+  // הסטטוסים שהבוט העלה (7 ימים): כמה צפו ומי
+  app.get("/api/status-posts", requireAuth, (_req, res) => {
+    if (typeof ctx?.statusPosts !== "function") return res.json({ ok: true, posts: [], contacts: 0 });
+    try {
+      res.json({ ok: true, ...ctx.statusPosts() });
+    } catch (err) {
+      recordError("status_posts_api", err);
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
   app.get("/api/broadcast/status/:id", requireAuth, (req, res) => {
     const job = broadcastJobs.get(String(req.params.id));
     if (!job) return res.status(404).json({ ok: false, error: "השידור לא נמצא" });
@@ -1705,7 +1716,7 @@ export function startDashboard(runtime) {
         return res.status(400).json({ ok: false, error: "תוכן ההודעה אינו יכול להיות ריק" });
       }
       const type = ["all", "connected", "selected"].includes(targetType) ? targetType : "all";
-      if (type === "selected" && !(Array.isArray(phones) && phones.length)) {
+      if (type === "selected" && req.body?.asStatus !== true && !(Array.isArray(phones) && phones.length)) {
         return res.status(400).json({ ok: false, error: "לא נבחרו נהגים" });
       }
 

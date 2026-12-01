@@ -1,0 +1,92 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { Eye, RefreshCw, ChevronDown, ChevronUp } from 'lucide-react';
+import { fetchStatusPosts, StatusPost } from '../services/api.ts';
+
+// הסטטוסים שהבוט העלה ב-7 הימים האחרונים: כמה צפו ומי (מתעדכן כל 30 שניות כשהחלון פתוח)
+const KIND: Record<string, string> = { text: '📝 טקסט', image: '🖼️ תמונה', video: '🎬 סרטון', audio: '🎙️ הקלטה' };
+const when = (ms: number) =>
+  new Date(ms).toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+export function StatusViewsPanel({ refreshKey = 0 }: { refreshKey?: number }) {
+  const [posts, setPosts] = useState<StatusPost[]>([]);
+  const [contacts, setContacts] = useState(0);
+  const [open, setOpen] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const r = await fetchStatusPosts();
+      setPosts(r.posts);
+      setContacts(r.contacts);
+    } catch {
+      // לא קריטי: פשוט לא מציגים
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+    const t = setInterval(load, 30000);
+    return () => clearInterval(t);
+  }, [load, refreshKey]);
+
+  return (
+    <div className="bg-[#0e1622] border border-[#213247] rounded-xl p-3 space-y-2">
+      <div className="flex items-center justify-between">
+        <span className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
+          <Eye className="w-4 h-4 text-emerald-400" /> הסטטוסים שלי וכמה צפו
+        </span>
+        <div className="flex items-center gap-2 text-[11px] text-slate-500">
+          <span>{contacts.toLocaleString('en')} אנשי קשר ידועים</span>
+          <button type="button" onClick={load} className="text-slate-400 hover:text-white cursor-pointer" title="רענון">
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+          </button>
+        </div>
+      </div>
+      {!posts.length ? (
+        <p className="text-[11px] text-slate-500">עוד לא הועלו סטטוסים מהאתר (ב-7 הימים האחרונים)</p>
+      ) : (
+        <div className="space-y-1.5 max-h-64 overflow-y-auto custom-scrollbar">
+          {posts.map((p) => (
+            <div key={p.id} className={`rounded-lg border ${p.live ? 'border-emerald-500/30 bg-emerald-950/10' : 'border-[#1b2737] bg-[#0b111a] opacity-80'}`}>
+              <button type="button" onClick={() => setOpen(open === p.id ? null : p.id)} className="w-full flex items-center justify-between gap-2 px-2.5 py-2 text-right cursor-pointer">
+                <div className="min-w-0">
+                  <div className="text-xs text-slate-200 truncate">
+                    {KIND[p.kind] || p.kind} {p.preview ? `· ${p.preview}` : ''}
+                  </div>
+                  <div className="text-[10px] text-slate-500">
+                    {when(p.at)} · {p.live ? 'באוויר עכשיו' : 'פג (עברו 24 שעות)'} · הוצג ל-{p.audience.toLocaleString('en')}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-bold flex items-center gap-1">
+                    <Eye className="w-3 h-3" /> {p.views}
+                  </span>
+                  {open === p.id ? <ChevronUp className="w-4 h-4 text-slate-500" /> : <ChevronDown className="w-4 h-4 text-slate-500" />}
+                </div>
+              </button>
+              {open === p.id && (
+                <div className="px-2.5 pb-2 border-t border-[#1b2737]">
+                  {p.viewers.length ? (
+                    <ul className="pt-1.5 grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-0.5">
+                      {p.viewers.map((v, i) => (
+                        <li key={i} className="flex items-center justify-between text-[11px]">
+                          <span className="text-slate-300 truncate">{v.name || (v.phone ? v.phone.replace(/^972/, '0') : 'איש קשר')}</span>
+                          <span className="text-slate-500 shrink-0 mr-2">{when(v.at)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="pt-1.5 text-[11px] text-slate-500">עוד אף אחד לא צפה</p>
+                  )}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
