@@ -287,7 +287,9 @@ function loadErrorLog() {
   try {
     if (!existsSync(ERROR_LOG_FILE)) return [];
     const data = JSON.parse(readFileSync(ERROR_LOG_FILE, "utf8"));
-    return Array.isArray(data) ? data.slice(0, ERROR_LOG_MAX) : [];
+    if (!Array.isArray(data)) return [];
+    // ניתוק רגעי מצד וואטסאפ (Stream Errored) נרשם בעבר בטעות כ"קבצים פגומים" - לא באג, לא מציגים
+    return data.filter((e) => !/stream errored/i.test(String(e?.details?.baileysMessage || ""))).slice(0, ERROR_LOG_MAX);
   } catch (e) {
     return [];
   }
@@ -444,7 +446,7 @@ export function recordEvent(type, message, extra = {}) {
     if (type === "group_msg") bumpDriver("scanned", cleanPhone(extra.session || ""));
     else if (type === "sent") bumpDriver("sent", cleanPhone(extra.driver || ""));
     else if (type === "filter_reject" || type === "filter_dup") {
-      const m = String(message).match(/(?:נהג|עבור)s+(d{9,13})/);
+      const m = String(message).match(/(?:נהג|עבור)\s+(\d{9,13})/);
       if (m) bumpDriver(type === "filter_dup" ? "dups" : "rejected", m[1]);
     }
   } catch (e) {}
@@ -457,6 +459,10 @@ export function recordEvent(type, message, extra = {}) {
       else ctx?.usage?.count(counter);
     } catch (e) {}
   }
+
+  // רעש שלא מעניין לקרוא: כל הודעה שנסרקה, ונסיעה שפשוט לא תאמה לחיפוש. נספרים למעלה, לא נכנסים ליומן
+  if (type === "group_msg" || type === "scan" || type === "filter_skip") return;
+  if (type === "filter_reject" && /לא תואם לאף אחד מהחיפושים/.test(String(message))) return;
 
   const now = Date.now();
   const timeStr = new Date().toLocaleTimeString("he-IL", { timeZone: "Asia/Jerusalem" });
@@ -491,7 +497,7 @@ export function setPairingCode() {}
 // זיכרון פנוי אמיתי: בלינוקס os.freemem() לא כולל מטמון שהמערכת משחררת לבד, ולכן השרת נראה "מלא" כשהוא לא
 function availableMem() {
   try {
-    const m = readFileSync("/proc/meminfo", "utf8").match(/MemAvailable:s+(d+)s+kB/);
+    const m = readFileSync("/proc/meminfo", "utf8").match(/MemAvailable:\s+(\d+)\s+kB/);
     if (m) return Number(m[1]) * 1024;
   } catch (e) {}
   return os.freemem();
@@ -1675,6 +1681,13 @@ export function startDashboard(runtime) {
     } catch (err) {
       return res.status(400).json({ ok: false, error: err.message || "העלאת הקובץ נכשלה" });
     }
+  });
+
+  // משיכה ידנית של אנשי הקשר של הבוט מוואטסאפ (מהחלון של הסטטוסים)
+  app.post("/api/status-posts/sync-contacts", requireAuth, async (_req, res) => {
+    if (typeof ctx?.syncBotContacts !== "function") return res.status(501).json({ ok: false, error: "לא זמין בשרת" });
+    const r = await ctx.syncBotContacts();
+    res.status(r.ok ? 200 : 409).json(r);
   });
 
   // הסטטוסים שהבוט העלה (7 ימים): כמה צפו ומי

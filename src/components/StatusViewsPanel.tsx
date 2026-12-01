@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Eye, RefreshCw, ChevronDown, ChevronUp } from 'lucide-react';
-import { fetchStatusPosts, StatusPost } from '../services/api.ts';
+import { fetchStatusPosts, syncBotContactsApi, StatusPost } from '../services/api.ts';
 
 // הסטטוסים שהבוט העלה ב-7 הימים האחרונים: כמה צפו ומי (מתעדכן כל 30 שניות כשהחלון פתוח)
 const KIND: Record<string, string> = { text: '📝 טקסט', image: '🖼️ תמונה', video: '🎬 סרטון', audio: '🎙️ הקלטה' };
@@ -12,6 +12,16 @@ export function StatusViewsPanel({ refreshKey = 0 }: { refreshKey?: number }) {
   const [contacts, setContacts] = useState(0);
   const [open, setOpen] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [syncMsg, setSyncMsg] = useState('');
+  const syncContacts = async () => {
+    setSyncing(true);
+    setSyncMsg('');
+    const r = await syncBotContactsApi();
+    setSyncing(false);
+    setSyncMsg(r.ok ? `✅ נמשכו ${r.contacts ?? 0} אנשי קשר (${r.added ?? 0} חדשים)` : `⚠️ ${r.error || 'הסנכרון נכשל'}`);
+    load();
+  };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -40,11 +50,15 @@ export function StatusViewsPanel({ refreshKey = 0 }: { refreshKey?: number }) {
         </span>
         <div className="flex items-center gap-2 text-[11px] text-slate-500">
           <span>{contacts.toLocaleString('en')} אנשי קשר ידועים</span>
+          <button type="button" onClick={syncContacts} disabled={syncing} className="px-2 py-0.5 rounded-md bg-[#182333] border border-slate-700/50 text-slate-300 hover:text-white cursor-pointer disabled:opacity-50" title="משיכת כל אנשי הקשר של הבוט מוואטסאפ, כדי שהסטטוס יוצג לכולם">
+            {syncing ? 'מסנכרן...' : '🔄 משוך אנשי קשר'}
+          </button>
           <button type="button" onClick={load} className="text-slate-400 hover:text-white cursor-pointer" title="רענון">
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
           </button>
         </div>
       </div>
+      {syncMsg && <p className="text-[11px] text-slate-300">{syncMsg}</p>}
       {!posts.length ? (
         <p className="text-[11px] text-slate-500">עוד לא הועלו סטטוסים מהאתר (ב-7 הימים האחרונים)</p>
       ) : (

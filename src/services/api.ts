@@ -1003,10 +1003,19 @@ export interface StatusPost {
   live: boolean;
   viewers: { phone: string; name: string; at: number }[];
 }
-export async function fetchStatusPosts(): Promise<{ posts: StatusPost[]; contacts: number }> {
+export async function fetchStatusPosts(): Promise<{ posts: StatusPost[]; contacts: number; sync: { doneAt?: number; lastTryAt?: number; count?: number } }> {
   const data = await request<any>('/api/status-posts');
   if (!data?.ok) throw new Error(data?.error || 'הטעינה נכשלה');
-  return { posts: Array.isArray(data.posts) ? data.posts : [], contacts: Number(data.contacts) || 0 };
+  return { posts: Array.isArray(data.posts) ? data.posts : [], contacts: Number(data.contacts) || 0, sync: data.sync || {} };
+}
+
+// משיכת כל אנשי הקשר של הבוט מוואטסאפ (כדי שסטטוס יוצג לכולם)
+export async function syncBotContactsApi(): Promise<{ ok: boolean; contacts?: number; added?: number; error?: string }> {
+  try {
+    return await request<any>('/api/status-posts/sync-contacts', { method: 'POST' });
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'הסנכרון נכשל' };
+  }
 }
 
 // כרטיס נהג: כל המידע על נהג אחד

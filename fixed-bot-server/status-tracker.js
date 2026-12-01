@@ -27,12 +27,12 @@ export function createStatusTracker({ file, now = Date.now, onError = () => {} }
     try {
       if (file && fs.existsSync(file)) {
         const d = JSON.parse(fs.readFileSync(file, "utf8"));
-        return { contacts: d.contacts || {}, posts: d.posts || [] };
+        return { contacts: d.contacts || {}, posts: d.posts || [], sync: d.sync || {} };
       }
     } catch (err) {
       onError(err);
     }
-    return { contacts: {}, posts: [] };
+    return { contacts: {}, posts: [], sync: {} };
   }
   function save() {
     if (!file || timer) return;
@@ -130,5 +130,14 @@ export function createStatusTracker({ file, now = Date.now, onError = () => {} }
     });
   }
 
-  return { addContact, addContacts, contacts, addPost, onReceipts, onMessageUpdates, list, _state: state };
+  // משיכת אנשי הקשר מוואטסאפ: מתי הצליחה לאחרונה וכמה ניסיונות היו
+  function syncInfo() {
+    return { ...state.sync };
+  }
+  function noteSync(patch) {
+    state.sync = { ...state.sync, ...patch };
+    save();
+  }
+
+  return { addContact, addContacts, contacts, addPost, onReceipts, onMessageUpdates, list, syncInfo, noteSync, _state: state };
 }

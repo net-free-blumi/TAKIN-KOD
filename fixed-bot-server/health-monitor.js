@@ -41,7 +41,7 @@ const HISTORY_MS = 60 * 60 * 1000;
 // זיכרון שבאמת פנוי (כולל מטמון שהמערכת משחררת לבד)
 function availableMemMB() {
   try {
-    const m = readFileSync("/proc/meminfo", "utf8").match(/MemAvailable:s+(d+)s+kB/);
+    const m = readFileSync("/proc/meminfo", "utf8").match(/MemAvailable:\s+(\d+)\s+kB/);
     if (m) return Number(m[1]) / 1024;
   } catch (e) {}
   return os.freemem() / 1048576;

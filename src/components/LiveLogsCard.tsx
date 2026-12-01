@@ -31,7 +31,7 @@ const TYPE_CONFIG: Record<
 > = {
   all: { label: 'הכל', badgeClass: 'bg-slate-800 text-slate-300 border-slate-700', dotClass: 'bg-slate-400' },
   sent: { label: 'נשלחו לנהג', badgeClass: 'bg-emerald-950/50 text-emerald-300 border-emerald-500/30', dotClass: 'bg-emerald-400' },
-  rejected: { label: 'נדחו', badgeClass: 'bg-rose-950/50 text-rose-300 border-rose-500/30', dotClass: 'bg-rose-400' },
+  rejected: { label: 'נחסמו', badgeClass: 'bg-rose-950/50 text-rose-300 border-rose-500/30', dotClass: 'bg-rose-400' },
   duplicate: { label: 'כפילויות', badgeClass: 'bg-amber-950/50 text-amber-300 border-amber-500/30', dotClass: 'bg-amber-400' },
   command: { label: 'פקודות', badgeClass: 'bg-blue-950/50 text-blue-300 border-blue-500/30', dotClass: 'bg-blue-400' },
   system: { label: 'מערכת', badgeClass: 'bg-teal-950/50 text-teal-300 border-teal-500/30', dotClass: 'bg-teal-400' },
@@ -127,7 +127,7 @@ export const LiveLogsCard: React.FC<LiveLogsCardProps> = ({
               </span>
             </div>
             <p className="text-xs text-slate-400">
-              כל הודעה שסורק הבוט, כולל סיבת אישור/דחייה וזיהוי כפילויות
+              רק מה שחשוב: נסיעות שנשלחו (מלאות, עם הקבוצה), כפילויות, פקודות ושגיאות. הודעות שלא תאמו לחיפוש נספרות למעלה ולא מוצגות כאן
             </p>
           </div>
         </div>
@@ -230,8 +230,23 @@ export const LiveLogsCard: React.FC<LiveLogsCardProps> = ({
                       <p className="text-xs text-slate-200 font-medium truncate group-hover:text-amber-300 transition-colors">
                         {log.message}
                       </p>
+                      {(log.group || log.search) && (
+                        <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                          {log.group && (
+                            <span className="px-1.5 py-0.5 rounded bg-[#132033] border border-[#22344d] text-[10px] text-sky-200 max-w-[260px] truncate" title={log.group}>
+                              👥 {log.group}
+                            </span>
+                          )}
+                          {log.search && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-500/10 border border-amber-500/25 text-[10px] text-amber-200">
+                              🔎 {log.search}
+                            </span>
+                          )}
+                          {log.sender && <span className="text-[10px] text-slate-500">סדרן: {log.sender}</span>}
+                        </div>
+                      )}
                       {log.text && (
-                        <p className="text-[11px] text-slate-400 truncate mt-0.5 font-normal">
+                        <p className="text-[12px] text-slate-300 mt-1 font-normal whitespace-pre-line leading-relaxed border-r-2 border-emerald-500/30 pr-2">
                           {log.text}
                         </p>
                       )}
@@ -241,8 +256,13 @@ export const LiveLogsCard: React.FC<LiveLogsCardProps> = ({
                   {/* Reason or Extra Info */}
                   <div className="flex items-center gap-2 text-[11px] text-slate-400 self-end sm:self-auto shrink-0">
                     {log.reason && (
-                      <span className="px-2 py-0.5 rounded bg-rose-950/30 text-rose-300/90 border border-rose-500/20 text-[10px] truncate max-w-[160px]">
-                        {log.reason}
+                      <span
+                        title={log.reason}
+                        className={`px-2 py-0.5 rounded border text-[10px] truncate max-w-[200px] ${
+                          log.type === 'sent' ? 'bg-emerald-950/30 text-emerald-300/90 border-emerald-500/20' : 'bg-rose-950/30 text-rose-300/90 border-rose-500/20'
+                        }`}
+                      >
+                        {log.type === 'sent' ? `✓ ${log.reason}` : log.reason}
                       </span>
                     )}
                     {log.matchedCity && (
@@ -325,9 +345,21 @@ export const LiveLogsCard: React.FC<LiveLogsCardProps> = ({
                 </div>
               )}
 
+              {activeLogModal.group && (
+                <div className="flex items-center justify-between text-slate-400">
+                  <span>קבוצה:</span>
+                  <span className="text-slate-200">{activeLogModal.group}</span>
+                </div>
+              )}
+              {activeLogModal.search && (
+                <div className="flex items-center justify-between text-slate-400">
+                  <span>החיפוש שתפס:</span>
+                  <span className="text-slate-200">{activeLogModal.search}</span>
+                </div>
+              )}
               {activeLogModal.sender && (
                 <div className="flex items-center justify-between text-slate-400">
-                  <span>שולח / קבוצה:</span>
+                  <span>סדרן:</span>
                   <span className="font-mono text-slate-200">{activeLogModal.sender}</span>
                 </div>
               )}

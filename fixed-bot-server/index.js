@@ -2561,7 +2561,12 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
         const dup = deduper.check(cleanedText, driverPhone, Date.now(), dupRef);
         if (dup.duplicate) {
           if (DEBUG_FILTER) console.log(`[כפילות ${driverPhone}] ${dup.reason} | "${text.replace(/\n/g, " / ").slice(0, 80)}"`);
-          recordEvent("filter_dup", `כפילות עבור ${driverPhone}: ${dup.reason}`);
+          recordEvent("filter_dup", `🔁 כפילות עבור ${driverPhone} (${driverName(driverPhone)}) - לא נשלחה שוב`, {
+            text: cleanedText.slice(0, 2000),
+            group: groupName,
+            reason: dup.reason,
+            driver: driverPhone,
+          });
           // אותה נסיעה בקבוצה מועדפת: ההתראה שכבר נשלחה עוברת לקבוצה הזו (ת יישלח כאן)
           await preferGroupForDuplicate(sock, driverPhone, dup.ref, { jid, groupName, text, cleanedText, m }).catch((err) => recordError("prefer_group", err, { driverPhone }));
           continue;
@@ -2602,8 +2607,11 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
 
         if (result.ok) {
           console.log(`[נשלח לנהג ${driverPhone} דרך ${result.via}] (${verdict.reason}): "${cleanedText.replace(/\n/g, " / ").slice(0, 80)}" | קבוצה: ${groupName}`);
-          recordEvent("sent", `${groupName} ⬅️ ${driverPhone}`, {
-            text: cleanedText.replace(/\n/g, " / ").slice(0, 80),
+          recordEvent("sent", `🚕 נסיעה נשלחה ל${driverName(driverPhone)} (${driverPhone})`, {
+            text: cleanedText.slice(0, 2000),
+            group: groupName,
+            sender: [rideSenderName, rideSenderPhone].filter(Boolean).join(" · "),
+            search: verdict.matchedSearch?.displayText || driverSearch.displayText || "",
             reason: verdict.reason,
             driver: driverPhone,
             via: result.via,
@@ -3047,7 +3055,46 @@ async function suggestAppUpdate(phone, update) {
 // מעקב שימוש לאתר: כל דקה, מי מחפש ומה
 // סטטוסים של הבוט: אנשי הקשר שיראו אותם, ומי צפה (status-tracker.js)
 const statusTracker = createStatusTracker({ file: path.join(__dirname, "driver-app-data", "status-tracker.json"), onError: (err) => recordError("status_tracker", err) });
+// משיכה חד-פעמית של כל אנשי הקשר של הבוט מוואטסאפ (וואטסאפ לא שולח אותם לבד לחיבור קיים).
+// מאפסים רק את גרסת אוסף אנשי הקשר (critical_unblock_low) ומבקשים סנכרון - וואטסאפ מחזיר תמונה מלאה,
+// ו-Baileys מוציא contacts.upsert לכל איש קשר. שום אוסף אחר לא נוגע. עד 3 ניסיונות אוטומטיים בסך הכל
+const CONTACTS_COLLECTION = "critical_unblock_low";
+let contactsSyncRunning = false;
+async function syncBotContacts(sock, { manual = false } = {}) {
+  if (contactsSyncRunning || !sock?.resyncAppState || !sock.authState?.keys) return { ok: false, error: "סנכרון כבר רץ או שהבוט לא מחובר" };
+  const info = statusTracker.syncInfo();
+  if (!manual && (info.doneAt || (info.attempts || 0) >= 3)) return { ok: false, skipped: true };
+  if (manual && info.lastTryAt && Date.now() - info.lastTryAt < 10 * 60 * 1000) return { ok: false, error: "אפשר לסנכרן שוב בעוד כמה דקות" };
+  contactsSyncRunning = true;
+  const before = statusTracker.contacts().length;
+  statusTracker.noteSync({ attempts: (info.attempts || 0) + 1, lastTryAt: Date.now() });
+  try {
+    await sock.authState.keys.set({ "app-state-sync-version": { [CONTACTS_COLLECTION]: null } });
+    await Promise.race([
+      sock.resyncAppState([CONTACTS_COLLECTION], false),
+      new Promise((_, reject) => setTimeout(() => reject(new Error("סנכרון אנשי הקשר לקח יותר מדי זמן")), 90 * 1000)),
+    ]);
+    await new Promise((r) => setTimeout(r, 1500));
+    const after = statusTracker.contacts().length;
+    console.log(`📇 סנכרון אנשי קשר של הבוט: ${after} אנשי קשר (${after - before} חדשים)`);
+    if (after > 0) statusTracker.noteSync({ doneAt: Date.now(), count: after });
+    return { ok: true, contacts: after, added: after - before };
+  } catch (err) {
+    recordError("contacts_sync", err, { manual });
+    return { ok: false, error: err.message };
+  } finally {
+    contactsSyncRunning = false;
+  }
+}
+
 setMainSocketHook((sock) => {
+  // דקה אחרי שהבוט מחובר, אם עוד לא נמשכו אנשי הקשר
+  sock.ev.on("connection.update", ({ connection }) => {
+    if (connection !== "open") return;
+    setTimeout(() => {
+      if (getMainBotSock() === sock) syncBotContacts(sock).catch(() => {});
+    }, 60 * 1000).unref?.();
+  });
   sock.ev.on("contacts.upsert", (list) => statusTracker.addContacts(list));
   sock.ev.on("contacts.update", (list) => statusTracker.addContacts(list));
   sock.ev.on("messaging-history.set", ({ contacts }) => statusTracker.addContacts(contacts));
@@ -3758,8 +3805,10 @@ const dashboardRuntime = {
         return /^\d{9,13}$/.test(phone) ? { phone, name: names.get(phone) || "" } : null;
       }),
       contacts: statusTracker.contacts().length,
+      sync: statusTracker.syncInfo(),
     };
   },
+  syncBotContacts: () => syncBotContacts(getMainBotSock(), { manual: true }),
   broadcastToDrivers: async (message, targetType = "all", options = {}) => {
     const mainSock = getMainBotSock();
     if (!mainSock || !getMainBotStatus().connected) {
