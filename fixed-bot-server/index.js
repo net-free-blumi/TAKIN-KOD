@@ -117,6 +117,7 @@ import {
   initSavedTelegramSessions,
   setTelegramSystemCallbacks,
   claimTelegramRide,
+  sendTelegramBotStart,
   hasPendingTelegramVerification,
   sendRideAlertToTelegram,
   getTelegramDialogs,
@@ -436,6 +437,20 @@ async function sendWhatsAppClaim(info, phone, { claimText = "תן", privateOnly 
   if (!sock) return result;
 
   if (isDriveBot) {
+    // יש קישור וואטסאפ: שולחים בדיוק את הטקסט שבקישור. אין, ויש רק קישור טלגרם (t.me/<bot>?start=...):
+    // שולחים בטלגרם של הנהג בדיוק את מה שהקישור שולח (/start ...). לא ממציאים פקודה
+    const tg = /(?:https?:\/\/)?t\.me\/([A-Za-z0-9_]+bot)\?start=([^&\s]+)/i.exec(rawText);
+    if (!route.drivebotCommand && tg) {
+      result.drivebotUrl = `https://t.me/${tg[1]}?start=${tg[2]}`;
+      const r = await sendTelegramBotStart(phone, tg[1], tg[2]).catch(() => ({ ok: false }));
+      if (r?.ok) {
+        result.sentToDriveBot = result.sent = true;
+        result.commandText = `/start ${tg[2]} (בטלגרם שלך, כמו לחיצה על הקישור)`;
+      } else {
+        result.linkOnly = true;
+      }
+      return result;
+    }
     const target = route.drivebotPhone || "972552732722";
     try {
       await sock.sendMessage(`${target}@s.whatsapp.net`, { text: result.commandText });
@@ -520,10 +535,12 @@ async function performWebClaim(targetAlertInfo, phone, claimText, privateOnly = 
   // האתר שולח את קוד דרייבוט כטקסט התפיסה. הוא תקף רק כשהיעד הוא דרייבוט.
   const rawText = targetAlertInfo.rawText || targetAlertInfo.rideData?.rawText || "";
   const webText = extractRequestPhone(rawText) ? "תן" : claimText;
-  const { sent, isDriveBot, requestPhone, route: parsedRoute, sentInGroup, sentDirect, sentToDriveBot, sentDirectPhones } =
-    await sendWhatsAppClaim(targetAlertInfo, phone, { claimText: webText, privateOnly });
+  const claimResult = await sendWhatsAppClaim(targetAlertInfo, phone, { claimText: webText, privateOnly });
+  const { sent, isDriveBot, requestPhone, route: parsedRoute, sentInGroup, sentDirect, sentToDriveBot, sentDirectPhones } = claimResult;
   let message = "";
-  if (!sent) {
+  if (claimResult.linkOnly) {
+    message = `לנסיעה הזו יש רק קישור טלגרם של דרייבוט, והטלגרם שלך לא מחובר. לתפיסה לחץ על הקישור: ${claimResult.drivebotUrl}`;
+  } else if (!sent) {
     message = "הבקשה לא נשלחה. אפשר לנסות שוב או לפנות לסדרן.";
   } else if (isDriveBot) {
     message = `נשלחה פקודת תפיסה ישירות לבוט דרייבוט (${parsedRoute.drivebotCommand || 'ת'})! לא נשלח תן לקבוצה כנדרש.`;
@@ -2278,6 +2295,8 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
             claimReply += `🔒 לא הצלחתי לשלוח בפרטי (לא נמצא מספר או שהשליחה נכשלה). לא שלחתי לקבוצה.\n`;
             if (targetAlertInfo.telegramUrl) claimReply += `🔗 ${targetAlertInfo.telegramUrl}\n`;
             claimReply += `לשליחה רגילה לחץ *✋ ת*.\n`;
+          } else if (result.linkOnly) {
+            claimReply += `🔗 לנסיעה הזו יש רק קישור טלגרם של דרייבוט, והטלגרם שלך לא מחובר לבוט - לכן לא שלחתי כלום.\nלתפיסה לחץ על הקישור: ${result.drivebotUrl}\n`;
           } else if (!result.sent) {
             claimReply += `⚠️ השליחה נכשלה, או שאין מספר סדרן וגישת כתיבה בקבוצה. אפשר לנסות שוב.\n`;
           } else if (isDriveBot) {

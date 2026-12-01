@@ -363,9 +363,6 @@ export function extractDriveBotInfo(rawText) {
     const tgMatch = text.match(/(?:https?:\/\/)?t\.me\/prod_drivebot\?start=([^&\s\n]+)/i);
     if (tgMatch) {
       drivebotUrl = `https://t.me/prod_drivebot?start=${tgMatch[1]}`;
-      // אותו קוד נסיעה כמו בקישור הוואטסאפ: start=t-950356803-0pen3d -> "ת 950356803 0pen3d"
-      const code = /^t-(\d{6,12})-([a-z0-9]+)$/i.exec(tgMatch[1]);
-      if (code) drivebotCommand = `ת ${code[1]} ${code[2]}`;
     }
   }
 

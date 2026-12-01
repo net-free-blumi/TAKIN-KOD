@@ -1214,3 +1214,11 @@ setInterval(async () => {
 }, 60 * 1000);
 // לשימוש בבדיקות בלבד
 export const __tgTest = { handleIncomingTelegramMessage };
+
+// לחיצה על קישור t.me/<bot>?start=<payload> בשם הנהג: אותה פקודה בדיוק (/start payload) מהטלגרם שלו
+export async function sendTelegramBotStart(driverPhone, botUsername, payload) {
+  const client = activeTelegramClients.get(cleanPhone(driverPhone));
+  if (!client || !client.connected) return { ok: false, reason: "הטלגרם של הנהג לא מחובר" };
+  await client.sendMessage(botUsername, { message: `/start ${payload}` });
+  return { ok: true };
+}

@@ -37,7 +37,7 @@ const check = (c, l) => { if (!c) { bad++; console.log("❌", l); } else console
 const rides = splitDriveBotRides(msg);
 check(rides.length === 4, `4 נסיעות נפרדות (קיבלתי ${rides.length}), בלי בלוק הפרסומת`);
 check(extractDriveBotInfo(rides[0]).drivebotCommand === "ת 499155439 gd66wp", "נסיעה 1: קוד מקישור הוואטסאפ");
-check(extractDriveBotInfo(rides[2]).drivebotCommand === "ת 053423376 0pen3d", "נסיעה 3: קוד מקישור הטלגרם (פת 100)");
+check(extractDriveBotInfo(rides[2]).drivebotCommand === null && /start=t-053423376-0pen3d$/.test(extractDriveBotInfo(rides[2]).drivebotUrl), "נסיעה 3 (רק טלגרם): בלי פקודה מומצאת, הקישור המקורי נשמר");
 const pt = processDriverCommand("פנוי פתח תקווה");
 check(matchesAnySearch(rides[2], { active: true, searches: [pt] }, "x").ok, "פת 100 מגיעה למי שמחפש פתח תקווה");
 check(!matchesAnySearch(rides[0], { active: true, searches: [pt] }, "x").ok, "ים שמש לא מגיעה למי שמחפש פתח תקווה");
