@@ -170,6 +170,16 @@ export const DriverQrPanel: React.FC<DriverQrPanelProps> = ({ phone, onConnected
     connectedRef.current = false;
   }, [phone]);
 
+  // סגירת החלון באמצע ברקוד שלא נסרק = ביטול. בלי זה השרת המשיך לייצר ברקודים עד שנגמרו
+  const liveRef = useRef({ active: false, cancelled: false, phone: '', isBot: false });
+  liveRef.current = { active, cancelled: userCancelled, phone: phone.trim(), isBot };
+  useEffect(() => () => {
+    const live = liveRef.current;
+    if (live.active && !live.cancelled && !connectedRef.current && live.phone) {
+      cancelPairingApi(live.phone, live.isBot).catch(() => {});
+    }
+  }, []);
+
   // ביטול מוחלט ועצירה של יצירת ברקודים, טוקנים וקודים
   const handleCancelAndStop = async () => {
     setCancelling(true);
