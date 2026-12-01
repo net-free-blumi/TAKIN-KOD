@@ -1,4 +1,5 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import { fetchErrors } from '../services/api.ts';
 import { 
   Bug, 
   X, 
@@ -38,16 +39,64 @@ const CATEGORY_MAP: Record<string, { label: string; badge: string }> = {
   uncaught_exception: { label: 'קריסה Uncaught', badge: 'bg-rose-950/80 text-rose-200 border-rose-500/50' },
   unhandled_rejection: { label: 'חריגת Promise', badge: 'bg-red-950/80 text-red-200 border-red-500/50' },
   system_event: { label: 'שגיאת מערכת', badge: 'bg-slate-800 text-slate-300 border-slate-700' },
+  ride_delivery_failed: { label: 'נסיעה לא נמסרה', badge: 'bg-rose-950/60 text-rose-300 border-rose-500/30' },
+  server_overload: { label: 'עומס חריג בשרת', badge: 'bg-amber-950/60 text-amber-300 border-amber-500/30' },
+  auto_rollback: { label: 'עדכון בוטל אוטומטית', badge: 'bg-fuchsia-950/60 text-fuchsia-300 border-fuchsia-500/30' },
+  site_client: { label: 'שגיאה באתר (דפדפן)', badge: 'bg-sky-950/60 text-sky-300 border-sky-500/30' },
+  express_api_error: { label: 'שגיאת API', badge: 'bg-red-950/60 text-red-300 border-red-500/30' },
+  main_message_handler: { label: 'עיבוד הודעה (בוט ראשי)', badge: 'bg-slate-800 text-slate-300 border-slate-700' },
+  driver_message_handler: { label: 'עיבוד הודעה (נהג)', badge: 'bg-slate-800 text-slate-300 border-slate-700' },
 };
+
+const fmtDateTime = (ms?: number) =>
+  ms ? new Date(ms).toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '';
+
+// כל מה שידוע על שגיאה אחת, כטקסט להדבקה בשיחת תיקון
+function errorToText(err: ErrorReport, idx?: number): string {
+  const label = CATEGORY_MAP[err.category]?.label || err.category;
+  let t = `### ${idx !== undefined ? `[${idx + 1}] ` : ''}${label} (${err.category})\n`;
+  t += `**הודעה:** ${err.message}\n`;
+  t += `**פעמים:** ${err.count || 1} | ראשונה: ${fmtDateTime(err.firstAt || err.t)} | אחרונה: ${fmtDateTime(err.lastAt || err.t)}\n`;
+  if (err.hint) t += `**מה זה אומר:** ${err.hint}\n`;
+  if (err.details && Object.keys(err.details).length > 0) t += `**פרטים:**\n\`\`\`json\n${JSON.stringify(err.details, null, 2)}\n\`\`\`\n`;
+  if (err.context) t += `**מצב המערכת ברגע השגיאה:**\n\`\`\`json\n${JSON.stringify(err.context, null, 2)}\n\`\`\`\n`;
+  if (err.trail?.length) t += `**מה קרה רגע לפני:**\n\`\`\`\n${err.trail.join('\n')}\n\`\`\`\n`;
+  if (err.stack) t += `**Stack:**\n\`\`\`\n${err.stack}\n\`\`\`\n`;
+  return t;
+}
 
 export const BugTrackerModal: React.FC<BugTrackerModalProps> = ({
   isOpen,
   onClose,
-  errors,
+  errors: summaryErrors,
   onClearErrors,
   onRefreshErrors,
   isApiConnected,
 }) => {
+  // הרענון השוטף מביא רשימה קלה; כשהיומן פתוח טוענים את כל הפרטים (הקשר, מה קרה לפני, Stack)
+  const [fullErrors, setFullErrors] = useState<ErrorReport[] | null>(null);
+  const [system, setSystem] = useState<Record<string, any> | null>(null);
+  const [loadingFull, setLoadingFull] = useState(false);
+  const loadFull = useCallback(async () => {
+    setLoadingFull(true);
+    try {
+      const res = await fetchErrors(true);
+      setFullErrors(res.errors);
+      setSystem(res.system || null);
+    } finally {
+      setLoadingFull(false);
+    }
+  }, []);
+  useEffect(() => {
+    if (isOpen) loadFull();
+  }, [isOpen, loadFull]);
+  // שגיאה חדשה הגיעה בזמן שהיומן פתוח - טוענים שוב את הפרטים
+  const newestSummary = summaryErrors[0]?.id + ':' + (summaryErrors[0]?.count || 1);
+  useEffect(() => {
+    if (isOpen && fullErrors && newestSummary !== fullErrors[0]?.id + ':' + (fullErrors[0]?.count || 1)) loadFull();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [newestSummary]);
+  const errors = fullErrors ?? summaryErrors;
   const [copied, setCopied] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
@@ -78,23 +127,18 @@ export const BugTrackerModal: React.FC<BugTrackerModalProps> = ({
   if (!isOpen) return null;
 
   const handleCopyReport = () => {
-    let report = `# 🐞 דוח באגים ושגיאות מערכת - נסיעות בוט\n`;
-    report += `תאריך הפקה: ${new Date().toLocaleString('he-IL')}\n`;
+    let report = `# 🐞 דוח באגים ושגיאות מערכת - תפסתי בוט\n`;
+    report += `תאריך הפקה: ${new Date().toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem' })}\n`;
     report += `סטטוס שרת: ${isApiConnected ? 'מחובר (Online)' : 'מנותק (Offline)'}\n`;
-    report += `סך כל השגיאות שנלכדו: ${errors.length}\n\n`;
+    report += `אתר: ${window.location.host} | דפדפן: ${navigator.userAgent}\n`;
+    report += `סוגי שגיאות שונים: ${errors.length} | סך הופעות: ${errors.reduce((n, e) => n + (e.count || 1), 0)}\n\n`;
+    if (system) report += `## מצב המערכת עכשיו\n\`\`\`json\n${JSON.stringify(system, null, 2)}\n\`\`\`\n\n`;
 
     if (errors.length === 0) {
       report += `✅ אין שגיאות פעילות במערכת - הכל תקין!\n`;
     } else {
-      errors.slice(0, 30).forEach((err, idx) => {
-        report += `### [${idx + 1}] ${err.time} | קטגוריה: ${err.category}\n`;
-        report += `**הודעה:** ${err.message}\n`;
-        if (err.details && Object.keys(err.details).length > 0) {
-          report += `**פרטים:** \`\`\`json\n${JSON.stringify(err.details, null, 2)}\n\`\`\`\n`;
-        }
-        if (err.stack) {
-          report += `**Stack:**\n\`\`\`\n${err.stack.split('\n').slice(0, 5).join('\n')}\n\`\`\`\n`;
-        }
+      errors.slice(0, 40).forEach((err, idx) => {
+        report += errorToText(err, idx);
         report += `──────────────────────────────────\n\n`;
       });
     }
@@ -108,6 +152,7 @@ export const BugTrackerModal: React.FC<BugTrackerModalProps> = ({
     setIsClearing(true);
     try {
       await onClearErrors();
+      setFullErrors([]);
       setShowClearConfirm(false);
     } finally {
       setIsClearing(false);
@@ -163,11 +208,11 @@ export const BugTrackerModal: React.FC<BugTrackerModalProps> = ({
 
           <div className="flex items-center gap-2">
             <button
-              onClick={onRefreshErrors}
+              onClick={() => { onRefreshErrors(); loadFull(); }}
               className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
               title="רענן יומן שגיאות"
             >
-              <RefreshCw className="w-4 h-4" />
+              <RefreshCw className={`w-4 h-4 ${loadingFull ? 'animate-spin' : ''}`} />
             </button>
             <button
               onClick={onClose}
@@ -284,8 +329,16 @@ export const BugTrackerModal: React.FC<BugTrackerModalProps> = ({
                           </span>
                           <span className="font-mono text-slate-400 text-[11px] flex items-center gap-1">
                             <Clock className="w-3 h-3 text-slate-500" />
-                            {err.time || (err.t ? new Date(err.t).toLocaleTimeString('he-IL') : '')}
+                            {fmtDateTime(err.lastAt || err.t) || err.time}
                           </span>
+                          {(err.count || 1) > 1 && (
+                            <span
+                              className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-950/60 text-amber-300 border border-amber-500/30"
+                              title={`חזרה ${err.count} פעמים, לראשונה ב-${fmtDateTime(err.firstAt)}`}
+                            >
+                              ×{err.count}
+                            </span>
+                          )}
                         </div>
                         <p className="font-semibold text-slate-100 break-words">{err.message}</p>
                       </div>
@@ -303,6 +356,30 @@ export const BugTrackerModal: React.FC<BugTrackerModalProps> = ({
                   {/* Expanded Details */}
                   {isExpanded && (
                     <div className="pt-2 border-t border-[#1b2636] space-y-2 animate-in fade-in duration-150">
+                      {err.hint && (
+                        <div className="p-2.5 rounded-lg bg-amber-950/30 border border-amber-500/20 text-amber-100/90 text-[11px] leading-relaxed">
+                          💡 <b>מה זה אומר:</b> {err.hint}
+                        </div>
+                      )}
+                      <div className="text-[11px] text-slate-400">
+                        חזרה <b className="text-slate-200">{err.count || 1}</b> פעמים · ראשונה: {fmtDateTime(err.firstAt || err.t)} · אחרונה: {fmtDateTime(err.lastAt || err.t)}
+                      </div>
+                      {err.trail && err.trail.length > 0 && (
+                        <div>
+                          <div className="text-[10px] font-bold text-slate-400 mb-1">מה קרה בבוט רגע לפני:</div>
+                          <pre className="p-2.5 rounded-lg bg-[#080d14] border border-[#1e2a3a] text-slate-300 font-mono text-[10px] overflow-x-auto max-h-36 whitespace-pre-wrap" dir="auto">
+                            {err.trail.join('\n')}
+                          </pre>
+                        </div>
+                      )}
+                      {err.context && (
+                        <div>
+                          <div className="text-[10px] font-bold text-slate-400 mb-1">מצב המערכת ברגע השגיאה (גרסת קוד, חיבורים, עומס):</div>
+                          <pre className="p-2.5 rounded-lg bg-[#080d14] border border-[#1e2a3a] text-slate-300 font-mono text-[10px] overflow-x-auto max-h-40" dir="ltr">
+                            {JSON.stringify(err.context, null, 2)}
+                          </pre>
+                        </div>
+                      )}
                       {err.details && Object.keys(err.details).length > 0 && (
                         <div>
                           <div className="text-[10px] font-bold text-slate-400 mb-1 flex items-center gap-1">
@@ -327,8 +404,7 @@ export const BugTrackerModal: React.FC<BugTrackerModalProps> = ({
                       <div className="flex justify-end pt-1">
                         <button
                           onClick={() => {
-                            const errText = `שגיאה [${err.category}]: ${err.message}\n${err.stack || ''}\nפרטים: ${JSON.stringify(err.details || {})}`;
-                            navigator.clipboard.writeText(errText);
+                            navigator.clipboard.writeText(`# 🐞 באג בתפסתי בוט\n${errorToText(err)}`);
                           }}
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#162130] hover:bg-[#1c2a3d] text-slate-300 text-[11px] cursor-pointer"
                         >

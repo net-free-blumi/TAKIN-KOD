@@ -535,6 +535,7 @@ export async function startMainBot(callbacks = {}, options = {}) {
         const reason = String(code || lastDisconnect?.error?.message || "closed");
         const nowPaired = isPairedCreds(sock.authState?.creds);
         recordConnEvent("main", "close", reason);
+        noteAbnormalClose("main", code, lastDisconnect?.error);
         if (code === 405) onVersionRejected();
         detachSock(sock);
         mainBotStatus.connected = false;
@@ -951,6 +952,7 @@ async function createDriverSocket(driverPhone, callbacks = {}) {
       sessionObj.status = "disconnected";
       sessionObj.lastDisconnectReason = String(code || lastDisconnect?.error?.message || "closed");
       recordConnEvent(driverPhone, "close", sessionObj.lastDisconnectReason);
+      noteAbnormalClose(driverPhone, code, lastDisconnect?.error);
       if (code === 405) onVersionRejected();
       onStatusChange?.(driverPhone, sessionObj);
 
@@ -1328,6 +1330,31 @@ export function getConnectionHealth() {
     counts: per,
     recent: connHistory.slice(-30).map((e) => ({ ...e, who: mask(e.who) })),
   };
+}
+
+// לניטור (health-monitor.js): מי מחובר ומי מקושר בדיסק (נהג שלא מקושר לא אמור להתריע)
+export function getHealthConnections() {
+  const drivers = [];
+  for (const [phone, sess] of driverSessions.entries()) {
+    let paired = false;
+    try { paired = isPairedOnDisk(path.join(SESSIONS_DIR, phone)); } catch (e) {}
+    drivers.push({ phone, connected: sess.status === "connected", paired, status: sess.status });
+  }
+  let mainPaired = false;
+  try { mainPaired = isPairedOnDisk(BOT_AUTH_DIR); } catch (e) {}
+  return { main: { connected: Boolean(mainBotStatus.connected), paired: mainPaired, status: mainBotStatus.state }, drivers };
+}
+
+// קודי ניתוק שאינם חלק רגיל מחיבור מחדש - נרשמים ביומן הבאגים באתר עם כל הפרטים
+const ABNORMAL_CLOSE = { 401: "המכשיר נותק מהטלפון (Logged out)", 403: "וואטסאפ חסם את החיבור (403)", 405: "וואטסאפ דחה את גרסת הלקוח (405) - הגרסה מתעדכנת אוטומטית", 411: "אי התאמה במכשיר המקושר (411)", 440: "החשבון מחובר ממקום אחר (440 conflict)", 500: "קבצי החיבור פגומים (500 badSession)" };
+function noteAbnormalClose(who, code, err) {
+  const label = ABNORMAL_CLOSE[code];
+  if (!label) return;
+  try {
+    recordError(who === "main" ? "baileys_connection" : "baileys_driver_disconnect", new Error(`${who === "main" ? "הבוט הראשי" : "נהג " + who}: ${label}`), {
+      who, code, baileysMessage: String(err?.message || "").slice(0, 200), waVersion: cachedWaVersion ? cachedWaVersion.join(".") : null,
+    });
+  } catch (e) {}
 }
 
 export function getAllSessionsSummary() {

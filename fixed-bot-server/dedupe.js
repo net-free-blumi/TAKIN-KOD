@@ -89,6 +89,38 @@ export function extractCoreRideText(text) {
     .trim();
 }
 
+// שורות "איך לבקש" שמשתנות בין סדרנים/קבוצות לאותה נסיעה
+const ASK_LINE_RE = /לבקש|לבקשת|ללחוץ|הקישור|ווצאפ|וואטסאפ|באישי|בפרטי|ללא\s*פון|בלי\s*פון|ניתן\s*לבקש|סדרן\s*:/;
+// מילים שלא משנות את הנסיעה עצמה: קיצור פנימי, זמן/זמנים, מיידי, מספר נוסעים (א1), ש/שח
+const NOISE_WORDS = new Set(["פ", "פנימי", "פנים", "זמן", "זמנים", "מיידי", "מיידית", "דחוף", "ש", "שח", "שקל", "נסיעה", "קצר", "תחנה"]);
+
+// טביעת אצבע של נסיעה: מחיר + המילים המשמעותיות לפי הסדר, בלי שעה, טלפונים, קישורים ושורות "לבקש"
+// "8:20 פ שמש 80 / רמה ד להר טוב" = "פנימי שמש 80 א1 / רמה ד להר טוב זמןן". מחיר שונה = נסיעה אחרת (העלאת מחיר)
+export function rideFingerprint(text) {
+  const price = extractPrice(text);
+  if (!price) return null;
+  const words = String(text || "")
+    .replace(URL_RE, " ")
+    .split("\n")
+    .filter((line) => !ASK_LINE_RE.test(line))
+    .join(" ")
+    .replace(PHONE_RE, " ")
+    .replace(/\b\d{9,}\b/g, " ")
+    .replace(TIME_RE, " ")
+    .replace(/[֑-ׇ]/g, "")
+    .replace(/["'`´׳״“”‘’]/g, "")
+    .replace(/(\d+)\s*(?:₪|ש"ח|שח|ש)(?![א-ת])/g, "$1")
+    .replace(/[^א-ת0-9\s]/g, " ")
+    .replace(/([א-ת])\1{2,}/g, "$1") // זמןןן -> זמן, זמניםםםם -> זמנים
+    .replace(/([ןםך])\1+/g, "$1")
+    .split(/\s+/)
+    .filter((w) => w && !NOISE_WORDS.has(w) && !/^א\d$/.test(w) && !/^\d$/.test(w));
+  const uniq = [...new Set(words)]; // הסדר נשמר: "רמה ד לרמה ב" ≠ "רמה ב לרמה ד"
+  const meaningful = uniq.filter((w) => !/^\d+$/.test(w));
+  if (meaningful.length < 2) return null;
+  return `${price}|${uniq.join(" ")}`;
+}
+
 export function extractPrice(text) {
   const cleaned = String(text).replace(URL_RE, " ").replace(PHONE_RE, " ").replace(TIME_RE, " ").replace(/\d{6,}/g, " ");
 
@@ -139,7 +171,11 @@ export function createDeduper(findPlaces, { windowMs = 5 * 60 * 1000, windowFor 
       keys.push({ key: `${prefix}text:${norm}`, label: "אותה הודעה בדיוק" });
     }
 
-    // 5. רחובות + מחיר
+    // 5. אותה נסיעה בניסוח קצת שונה (שעה בהתחלה, "פ"/"פנימי", טלפון הסדרן, "לבקש פה", זמןן)
+    const fp = rideFingerprint(text);
+    if (fp) keys.push({ key: `${prefix}fp:${fp}`, label: "אותה נסיעה בניסוח קצת שונה (אותו מחיר ואותם מקומות)" });
+
+    // 6. רחובות + מחיר
     const price = extractPrice(text);
     const phones = extractPhones(text);
     const places = findPlaces ? findPlaces(text) : [];

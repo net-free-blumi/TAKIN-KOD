@@ -56,6 +56,13 @@ if [ "$BEFORE" = "$AFTER" ] && [ "${FORCE:-0}" != "1" ]; then
   exit 0
 fi
 
+# עדכון שכבר גרם לקריסה וחזרנו ממנו אחורה - לא מנסים אותו שוב (עד קומיט חדש או FORCE=1)
+BAD_COMMIT_FILE="/tmp/wa-bad-commit"
+if [ -f "$BAD_COMMIT_FILE" ] && [ "$(cat "$BAD_COMMIT_FILE")" = "$AFTER" ] && [ "${FORCE:-0}" != "1" ]; then
+  echo "⏭️ העדכון $AFTER גרם לקריסה וחזרנו אחורה - מדלגים עליו עד שיעלה תיקון"
+  exit 0
+fi
+
 # האם השתנה קוד שהבוט מריץ? שינויים באתר בלבד לא מצדיקים הפעלה מחדש
 if [ "$BEFORE" = "none" ]; then
   BOT_CHANGED=1
@@ -75,14 +82,16 @@ for f in $DATA_ITEMS; do
 done
 
 # העתקת קוד הבוט לשורש (בלי קבצי נתונים)
-if [ -d fixed-bot-server ]; then
+copy_bot_code() {
+  [ -d fixed-bot-server ] || return 0
   for item in fixed-bot-server/* fixed-bot-server/.[!.]*; do
     [ -e "$item" ] || continue
     name="$(basename "$item")"
     case " $DATA_ITEMS node_modules " in *" $name "*) continue ;; esac
     cp -rf "$item" ./
   done
-fi
+}
+copy_bot_code
 
 if [ "$LOCK_BEFORE" != "$LOCK_AFTER" ] || [ ! -d node_modules ]; then
   echo "מתקין תלויות..."
@@ -100,4 +109,31 @@ fi
 echo "מפעיל מחדש את הבוט ($BEFORE -> $AFTER)..."
 PM2_NAME="${PM2_NAME:-wa-bot}"
 pm2 restart "$PM2_NAME" --update-env --kill-timeout 8000   || pm2 restart "$PM2_NAME" --update-env   || pm2 restart wa-rides-bot --update-env   || pm2 restart all
+
+# ==========================================
+# חזרה אוטומטית אחורה: אם הבוט קורס שוב ושוב אחרי העדכון (למשל שגיאה בקוד),
+# חוזרים לגרסה הקודמת שעבדה, מסמנים את העדכון כפגום, והבוט מדווח לקבוצת התיקונים
+# ==========================================
+pm2_state() {
+  pm2 jlist 2>/dev/null | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{const p=JSON.parse(d).find(x=>x.name===process.argv[1]);console.log(p?p.pm2_env.restart_time+" "+p.pm2_env.status:"0 missing")}catch(e){console.log("0 unknown")}})' "$PM2_NAME"
+}
+if [ "$BEFORE" != "none" ] && [ "${NO_ROLLBACK:-0}" != "1" ]; then
+  R0="$(pm2_state | cut -d' ' -f1)"
+  sleep 75
+  STATE="$(pm2_state)"
+  R1="$(echo "$STATE" | cut -d' ' -f1)"
+  ST="$(echo "$STATE" | cut -d' ' -f2)"
+  if [ "$ST" != "online" ] || [ $((R1 - R0)) -ge 2 ]; then
+    echo "🚨 הבוט קורס אחרי העדכון ($ST, הפעלות מחדש: $((R1 - R0))). חוזר לגרסה הקודמת $BEFORE"
+    echo "$AFTER" > "$BAD_COMMIT_FILE"
+    CRASH_LOG="$(pm2 logs "$PM2_NAME" --err --lines 25 --nostream 2>/dev/null | tail -n 25 | cut -c1-300)"
+    git reset -q --hard "$BEFORE" && copy_bot_code
+    LOCK_NOW="$(md5sum < fixed-bot-server/package-lock.json 2>/dev/null)"
+    [ "$LOCK_NOW" != "$LOCK_AFTER" ] && npm install --omit=dev --no-audit --no-fund
+    node -e 'const fs=require("fs");fs.writeFileSync("/tmp/wa-rollback.json",JSON.stringify({at:Date.now(),bad:process.argv[1],good:process.argv[2],status:process.argv[3],log:process.argv[4]}))' "$AFTER" "$BEFORE" "$ST" "$CRASH_LOG"
+    pm2 restart "$PM2_NAME" --update-env --kill-timeout 8000 || pm2 restart "$PM2_NAME" --update-env
+    echo "↩️ חזרה לגרסה $BEFORE הושלמה"
+    exit 1
+  fi
+fi
 echo "✅ עדכון הושלם"

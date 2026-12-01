@@ -3,8 +3,8 @@ import { isStopCommand, hasStopWord } from "./matcher.js";
 import { BillingError, DEFAULT_TEXTS, TEXT_TITLES, TEXT_FIELDS, METHODS as BILLING_METHODS, fillText } from "./billing.js";
 import os from "os";
 import crypto from "crypto";
-import { exec, spawn } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { exec, execSync, spawn } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createBroadcastMedia, MAX_FILES as MAX_BROADCAST_FILES } from "./broadcast-media.js";
@@ -93,6 +93,15 @@ const failedBySocket = new Map(); // socket ip -> { count, resetAt } (אי אפ�
 const MAX_FAILURES_PER_SOCKET = 30;
 const apiRateLimits = new Map(); // ip -> { count: number, resetAt: number }
 let lastWebhookDeployAt = 0;
+
+// ניקוי תקופתי: בלי זה כל IP שאי פעם פנה לשרת נשאר בזיכרון לנצח (דליפה איטית, ובהתקפה - מהירה)
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, exp] of sessions) if (now > exp) sessions.delete(k);
+  for (const [k, r] of apiRateLimits) if (now > r.resetAt) apiRateLimits.delete(k);
+  for (const [k, r] of failedLogins) if (now > (r.lockedUntil || 0) && now > (r.windowEnd || 0)) failedLogins.delete(k);
+  for (const [k, r] of failedBySocket) if (r.resetAt && now > r.resetAt) failedBySocket.delete(k);
+}, 10 * 60 * 1000).unref?.();
 
 // ==========================================
 // עדכון אוטומטי מ-GitHub
@@ -239,26 +248,162 @@ function requireAuth(req, res, next) {
   next();
 }
 
-const ERROR_LOG_MAX = 150;
-const errorReports = [];
+// ==========================================
+// יומן באגים: נשמר בדיסק (לא נעלם בעדכון/הפעלה מחדש), שגיאה שחוזרת מתאחדת לשורה אחת עם מונה,
+// ולכל באג נשמר כל מה שצריך כדי לתקן: גרסת הקוד, מצב השרת והחיבורים, מה קרה רגע לפני, והסבר מה לבדוק
+// ==========================================
+const ERROR_LOG_MAX = 200;
+const ERROR_LOG_FILE = path.join(__dirname, "driver-app-data", "error-log.json");
+const errorReports = loadErrorLog();
+let errorSaveTimer = null;
+
+// הסבר קצר לכל סוג באג: מה זה אומר ומה לבדוק
+export const ERROR_HINTS = {
+  baileys_connection: "הבוט הראשי נותק מוואטסאפ בקוד חריג. שומר החיבורים מנסה לחבר אוטומטית; 401 = צריך לחבר מחדש מהאתר; 405 = הגרסה מתעדכנת לבד.",
+  baileys_driver_disconnect: "חשבון נהג נותק בקוד חריג. 401 = הנהג הסיר את המכשיר בטלפון וצריך לחבר מחדש; 440 = וואטסאפ פתוח במקום אחר.",
+  pairing_rejected_lid: "וואטסאפ דחה קוד צימוד. לנסות שוב בעוד כמה דקות או לחבר עם QR.",
+  pairing_code_request: "הפקת קוד צימוד נכשלה. בדרך כלל זמני; לנסות שוב.",
+  send_approval: "שליחת הודעה לנהג נכשלה. לבדוק שהבוט הראשי מחובר ושהמספר נכון.",
+  ride_delivery_failed: "נסיעה שתאמה לחיפוש לא נמסרה לנהג (גם לא בגיבוי). לבדוק שהבוט הראשי וחשבון הנהג מחוברים.",
+  uncaught_exception: "קריסה בקוד שנתפסה (הבוט ממשיך לרוץ). ה-Stack מראה בדיוק את הקובץ והשורה.",
+  unhandled_rejection: "פעולה אסינכרונית נכשלה בלי טיפול. ה-Stack מראה את המקור.",
+  express_api_error: "בקשה מהאתר/אפליקציה נכשלה בשרת. בפרטים: הנתיב והשיטה.",
+  site_client: "שגיאה בדפדפן באתר הניהול. בפרטים: הדף, הדפדפן והשורה בקוד.",
+  server_overload: "השרת היה עמוס בצורה חריגה לאורך זמן. בפרטים: מעבד, עיכוב וזיכרון.",
+  auto_rollback: "עדכון קוד גרם לקריסה בעלייה, והשרת חזר לבד לגרסה הקודמת. ב-Stack: שגיאת הקריסה. צריך לתקן ולהעלות שוב.",
+  main_message_handler: "עיבוד הודעה בבוט הראשי נכשל. ההודעה עצמה דולגה, הבוט ממשיך.",
+  driver_message_handler: "עיבוד הודעה מקבוצה של נהג נכשל. ההודעה דולגה, הבוט ממשיך.",
+  driver_app: "שגיאה בשרת של אפליקציית הנהגים.",
+  billing: "שגיאה במערכת המנויים/תשלומים.",
+  system_event: "אירוע מערכת שסומן כשגיאה.",
+};
+
+function loadErrorLog() {
+  try {
+    if (!existsSync(ERROR_LOG_FILE)) return [];
+    const data = JSON.parse(readFileSync(ERROR_LOG_FILE, "utf8"));
+    return Array.isArray(data) ? data.slice(0, ERROR_LOG_MAX) : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function saveErrorLogSoon() {
+  if (errorSaveTimer) return;
+  errorSaveTimer = setTimeout(() => {
+    errorSaveTimer = null;
+    try {
+      mkdirSync(path.dirname(ERROR_LOG_FILE), { recursive: true });
+      const tmp = ERROR_LOG_FILE + ".tmp";
+      writeFileSync(tmp, JSON.stringify(errorReports));
+      renameSync(tmp, ERROR_LOG_FILE);
+    } catch (e) {
+      console.error("שמירת יומן הבאגים נכשלה:", e.message);
+    }
+  }, 3000);
+  errorSaveTimer.unref?.();
+}
+
+let codeVersion = null;
+function getCodeVersion() {
+  if (codeVersion) return codeVersion;
+  try {
+    const out = execSync('git log -1 --format="%h|%cd|%s" --date=iso', { cwd: process.cwd(), timeout: 4000, stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
+    const [commit, date, ...subject] = out.split("|");
+    codeVersion = { commit, date, subject: subject.join("|").slice(0, 120) };
+  } catch (e) {
+    codeVersion = { commit: "לא ידוע" };
+  }
+  return codeVersion;
+}
+
+// מצב המערכת ברגע השגיאה
+function errorContext() {
+  const c = { code: getCodeVersion() };
+  try {
+    c.server = {
+      uptimeMin: Math.round(process.uptime() / 60),
+      rssMB: Math.round(process.memoryUsage().rss / 1048576),
+      freeMemMB: Math.round(os.freemem() / 1048576),
+      load: os.loadavg().map((n) => +n.toFixed(2)),
+      node: process.version,
+    };
+  } catch (e) {}
+  try {
+    const s = ctx?.getAllSessions?.();
+    if (s) {
+      c.whatsapp = {
+        mainBot: s.bot?.connected ? "מחובר" : `מנותק (${s.bot?.state || ""} ${s.bot?.lastDisconnectReason || ""})`.trim(),
+        drivers: (s.drivers || []).map((d) => `${maskPhone(d.phone)}:${d.status}${d.status !== "connected" && d.lastDisconnectReason ? `(${d.lastDisconnectReason})` : ""}`).join(", "),
+      };
+    }
+  } catch (e) {}
+  try {
+    const h = ctx?.health?.snapshot?.();
+    if (h?.last) c.load = h;
+  } catch (e) {}
+  return c;
+}
+
+function errorFingerprint(category, message) {
+  return `${category}|${String(message).replace(/\d+/g, "N").slice(0, 200)}`;
+}
 
 export function recordError(category, err, extra = {}) {
   const message = String(err?.message || err || "שגיאה לא מוגדרת");
-  const stack = err?.stack ? String(err.stack) : null;
-  const item = {
-    id: `err-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    t: Date.now(),
-    timestamp: Date.now(),
-    time: new Date().toLocaleTimeString("he-IL", { timeZone: "Asia/Jerusalem" }),
-    date: new Date().toISOString(),
-    category: category || "general",
-    message,
-    stack,
-    details: extra,
-  };
-  errorReports.unshift(item);
-  if (errorReports.length > ERROR_LOG_MAX) errorReports.length = ERROR_LOG_MAX;
-  console.error(`🔴 [ErrorTracker] [${category}]:`, message, extra);
+  const stack = err?.stack ? String(err.stack).split("\n").slice(0, 14).join("\n") : null;
+  const now = Date.now();
+  const cat = category || "general";
+  const fp = errorFingerprint(cat, message);
+  let details = {};
+  try { details = JSON.parse(JSON.stringify(extra || {})); } catch (e) { details = { note: "פרטים לא ניתנים להצגה" }; }
+
+  // מה קרה בבוט רגע לפני (בלי הודעות סריקה שוטפות)
+  const trail = logs
+    .filter((r) => !["group_msg", "scan", "filter_reject", "filter_skip"].includes(r.type))
+    .slice(0, 8)
+    .map((r) => `${r.time} [${r.type}] ${String(r.message || "").slice(0, 140)}`);
+
+  const existing = errorReports.findIndex((e) => e.fp === fp);
+  if (existing !== -1) {
+    // אותה שגיאה שוב: מעדכנים מונה, זמן אחרון והקשר עדכני, ומקפיצים לראש הרשימה
+    const item = errorReports[existing];
+    errorReports.splice(existing, 1);
+    item.count = (item.count || 1) + 1;
+    item.lastAt = now;
+    item.t = now;
+    item.timestamp = now;
+    item.time = new Date(now).toLocaleTimeString("he-IL", { timeZone: "Asia/Jerusalem" });
+    item.date = new Date(now).toISOString();
+    item.message = message;
+    item.details = details;
+    if (stack) item.stack = stack;
+    item.context = errorContext();
+    item.trail = trail;
+    errorReports.unshift(item);
+  } else {
+    errorReports.unshift({
+      id: `err-${now}-${Math.random().toString(36).slice(2, 6)}`,
+      fp,
+      t: now,
+      timestamp: now,
+      firstAt: now,
+      lastAt: now,
+      count: 1,
+      time: new Date(now).toLocaleTimeString("he-IL", { timeZone: "Asia/Jerusalem" }),
+      date: new Date(now).toISOString(),
+      category: cat,
+      message,
+      stack,
+      details,
+      hint: ERROR_HINTS[cat] || "",
+      context: errorContext(),
+      trail,
+    });
+    if (errorReports.length > ERROR_LOG_MAX) errorReports.length = ERROR_LOG_MAX;
+  }
+  saveErrorLogSoon();
+  console.error(`🔴 [ErrorTracker] [${cat}]:`, message, extra);
 }
 
 // יומן הפעילות (לקריאה בלבד, עבור ה-AI של המנהל)
@@ -314,9 +459,18 @@ export function recordEvent(type, message, extra = {}) {
 export function setWaConnection() {}
 export function setPairingCode() {}
 
+// זיכרון פנוי אמיתי: בלינוקס os.freemem() לא כולל מטמון שהמערכת משחררת לבד, ולכן השרת נראה "מלא" כשהוא לא
+function availableMem() {
+  try {
+    const m = readFileSync("/proc/meminfo", "utf8").match(/MemAvailable:s+(d+)s+kB/);
+    if (m) return Number(m[1]) * 1024;
+  } catch (e) {}
+  return os.freemem();
+}
+
 function metrics() {
   const total = os.totalmem();
-  const free = os.freemem();
+  const free = availableMem();
   const used = total - free;
   const load = os.loadavg();
   const rss = process.memoryUsage().rss;
@@ -456,6 +610,7 @@ function getUnifiedStatus(requestedPhone, isAuthenticated = false) {
       processUptimeMs: Date.now() - startedAt,
       pm2: process.env.PM2_NAME || "wa-bot",
       node: process.version,
+      health: ctx?.health?.snapshot?.() || null, // מעבד/עיכוב/זיכרון: עכשיו, ממוצע 10 דק', שיא שעה
     },
     stats: {
       ...stats,
@@ -716,16 +871,19 @@ export function startDashboard(runtime) {
 
     bySocket.count += 1;
     failedBySocket.set(socketIp, bySocket);
-    const currentAttempts = (failed && now < failed.lockedUntil + 15 * 60 * 1000 ? failed.count : 0) + 1;
+    // ניסיונות נספרים בחלון של 15 דקות מהטעות הראשונה (קודם המונה התאפס בכל ניסיון והחסימה לא הופעלה אף פעם)
+    const inWindow = failed && now < (failed.windowEnd || 0);
+    const currentAttempts = (inWindow ? failed.count : 0) + 1;
+    const windowEnd = inWindow ? failed.windowEnd : now + 15 * 60 * 1000;
     if (currentAttempts >= 5) {
-      failedLogins.set(ip, { count: currentAttempts, lockedUntil: now + 15 * 60 * 1000 });
+      failedLogins.set(ip, { count: 0, windowEnd: 0, lockedUntil: now + 15 * 60 * 1000 });
       recordEvent("system", `⚠️ כתובת ${ip} נחסמה ל-15 דקות עקב 5 ניסיונות התחברות שגויים`);
       return res.status(429).json({
         ok: false,
         error: "יותר מדי ניסיונות שגויים! הגישה נחסמה ל-15 דקות להגנה מפני פריצה.",
       });
     } else {
-      failedLogins.set(ip, { count: currentAttempts, lockedUntil: 0 });
+      failedLogins.set(ip, { count: currentAttempts, windowEnd, lockedUntil: 0 });
     }
 
     return res.status(401).json({ 
@@ -1661,19 +1819,51 @@ export function startDashboard(runtime) {
   });
 
   // יומן שגיאות ובאגים ייעודי (Live Error Tracker API) - מוגן באבטחה מלאה
-  app.get("/api/errors", requireAuth, (_req, res) => {
-    res.json({ ok: true, errors: errorReports });
+  app.get("/api/errors", requireAuth, (req, res) => {
+    // summary=1: רשימה קלה לרענון השוטף באתר (כל 2.5 שניות). הפרטים המלאים רק כשפותחים את יומן הבאגים
+    if (req.query?.summary) {
+      return res.json({ ok: true, errors: errorReports.map(({ id, t, timestamp, time, date, category, message, count, firstAt, lastAt }) => ({ id, t, timestamp, time, date, category, message, count, firstAt, lastAt })) });
+    }
+    // system = מצב המערכת עכשיו, לדוח המלא שמעתיקים לתיקון
+    res.json({ ok: true, errors: errorReports, system: errorContext(), hints: ERROR_HINTS });
   });
 
   app.post("/api/errors/clear", requireAuth, (_req, res) => {
     errorReports.length = 0;
+    saveErrorLogSoon();
     recordEvent("system", "יומן השגיאות נוקה מהאתר");
     res.json({ ok: true, message: "יומן השגיאות נוקה בהצלחה" });
   });
 
+  // שגיאות מהדפדפן של אתר הניהול (קריסת מסך, בקשה שנכשלה). מוגבל בקצב ובגודל - אי אפשר להציף
+  const clientErrorHits = new Map();
+  app.post("/api/errors/client", (req, res) => {
+    const ip = req.socket?.remoteAddress || "unknown";
+    const now = Date.now();
+    const hit = clientErrorHits.get(ip);
+    if (hit && now - hit.at < 60000 && hit.n >= 10) return res.status(429).json({ ok: false });
+    clientErrorHits.set(ip, hit && now - hit.at < 60000 ? { at: hit.at, n: hit.n + 1 } : { at: now, n: 1 });
+    if (clientErrorHits.size > 500) clientErrorHits.clear();
+    const b = req.body || {};
+    const clip = (v, n) => String(v ?? "").slice(0, n);
+    const err = new Error(clip(b.message, 300) || "שגיאה בדפדפן");
+    err.stack = clip(b.stack, 3000) || null;
+    recordError("site_client", err, {
+      kind: clip(b.kind, 40),
+      page: clip(b.page, 200),
+      source: clip(b.source, 200),
+      line: clip(b.line, 20),
+      browser: clip(req.headers["user-agent"], 200),
+      screen: clip(b.screen, 30),
+      loggedIn: Boolean(extractToken(req) && isValidToken(extractToken(req))),
+      siteVersion: clip(b.version, 40),
+    });
+    res.json({ ok: true });
+  });
+
   // טיפול שגיאות גלובלי מאובטח ללא חשיפת נתיבי שרת או Stack Traces למשתמשים
-  app.use((err, _req, res, _next) => {
-    recordError("express_api_error", err);
+  app.use((err, req, res, _next) => {
+    recordError("express_api_error", err, { method: req?.method, path: String(req?.path || "").slice(0, 120) });
     res.status(500).json({ ok: false, error: "שגיאת שרת פנימית (השגיאה תועדה ביומן המאובטח)" });
   });
 

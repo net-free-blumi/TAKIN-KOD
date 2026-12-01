@@ -80,6 +80,7 @@ import {
   disconnectDriverSession,
   resetDriverAuth,
   getAllSessionsSummary,
+  getHealthConnections,
   getConnectionHealth,
   initSavedDriverSessions,
   isDriverSessionConnected,
@@ -130,6 +131,7 @@ import { createBilling, BillingError, normalizePhone as billingPhone, localPhone
 import { buildWeeklySummaryText } from "./weekly-summary.js";
 import { createSupport, SupportError } from "./support-tickets.js";
 import { createUsageLog } from "./usage-log.js";
+import { createHealthMonitor } from "./health-monitor.js";
 import { buildRideAlertText, buildPostText, createRideCounter, ALERT_FIELDS, POST_FIELDS } from "./ride-alert-text.js";
 
 const DEBUG_FILTER = true;
@@ -682,6 +684,25 @@ export async function sendBugReportToGroup(sock, reportText) {
   }
 
   return false;
+}
+
+// עריכות הודעה בוואטסאפ מגיעות כהודעה חדשה. זוכרים אילו הודעות כבר נשלחו לכל נהג (שעתיים)
+const alertedMsgIds = new Map(); // driver|group|msgId -> at
+const ALERTED_TTL_MS = 2 * 60 * 60 * 1000;
+export function editedOriginalId(m) {
+  const msg = m?.message || {};
+  const pm = msg.editedMessage?.message?.protocolMessage || msg.protocolMessage;
+  if (!pm?.editedMessage) return null;
+  return pm.key?.id || null;
+}
+export function markAlerted(driverPhone, groupJid, msgId, now = Date.now()) {
+  if (!msgId) return;
+  alertedMsgIds.set(`${driverPhone}|${groupJid}|${msgId}`, now);
+  if (alertedMsgIds.size > 5000) for (const [k, at] of alertedMsgIds) if (now - at > ALERTED_TTL_MS) alertedMsgIds.delete(k);
+}
+export function wasAlerted(driverPhone, groupJid, msgId, now = Date.now()) {
+  const at = alertedMsgIds.get(`${driverPhone}|${groupJid}|${msgId}`);
+  return Boolean(at && now - at < ALERTED_TTL_MS);
 }
 
 // חילוץ טקסט מהודעה (כולל כיתוב של תמונה/וידאו ועטיפות של הודעות זמניות)
@@ -2514,6 +2535,14 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
           continue;
         }
 
+        // עריכה של הודעה שכבר נשלחה לנהג (הסדרן תיקן מחיר/פרט) אינה נסיעה חדשה
+        const editOf = editedOriginalId(m);
+        if (editOf && wasAlerted(driverPhone, jid, editOf)) {
+          if (DEBUG_FILTER) console.log(`[עריכה ${driverPhone}] הסדרן ערך נסיעה שכבר נשלחה, לא נשלחת שוב | "${text.replace(/\n/g, " / ").slice(0, 80)}"`);
+          recordEvent("filter_dup", `עריכה של נסיעה שכבר נשלחה לנהג ${driverPhone}`);
+          continue;
+        }
+
         // בדיקת כפילות מבודדת לפי נהג. ref זוכר מאיזו קבוצה ואיזו התראה הגיעה הפעם הראשונה
         const dupRef = { groupJid: jid, alertId: null };
         const dup = deduper.check(cleanedText, driverPhone, Date.now(), dupRef);
@@ -2553,6 +2582,7 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
         const result = await deliverRideAlert(sock, driverPhone, rideData, m);
         if (result.ok) {
           dupRef.alertId = result.alertId || null;
+          markAlerted(driverPhone, jid, m.key?.id);
           // בזמן השליחה הגיעה אותה נסיעה מקבוצה מועדפת
           if (dupRef.pendingSwitch) await preferGroupForDuplicate(sock, driverPhone, dupRef, dupRef.pendingSwitch).catch(() => false);
         }
@@ -3722,7 +3752,49 @@ const dashboardRuntime = {
   getTelegramBotLink: (phone) => getBotLinkStatus(phone),
   getTelegramBotInfo: () => getTelegramBotInfo(),
 };
+// ניטור עומס השרת וחיבורים: הודעה לקבוצת התיקונים רק כשמשהו חריג באמת (לא יותר מפעם ב-6 שעות לכל סוג)
+const health = createHealthMonitor({
+  // דרך הבוט הראשי, ואם הוא מנותק - דרך חשבון של נהג מחובר (אחרת התראה על ניתוק הבוט הראשי לא הייתה מגיעה)
+  send: (text) => {
+    const backup = getHealthConnections().drivers.find((d) => d.connected);
+    return sendBugReportToGroup(backup ? getDriverSession(backup.phone)?.sock : null, text);
+  },
+  getConnections: () => getHealthConnections(),
+  onAbnormal: (kind, text) => {
+    if (kind === "load") recordError("server_overload", new Error("השרת עמוס בצורה חריגה 10 דקות ברציפות"), { report: text.replace(/\*/g, "") });
+  },
+});
+dashboardRuntime.health = health;
 startDashboard(dashboardRuntime);
+// דקה אחרי העלייה (כדי שהחיבורים יספיקו לעלות), דגימה כל 30 שניות
+setTimeout(() => health.start(30000), 60 * 1000).unref?.();
+
+// עדכון שגרם לקריסה והשרת חזר לבד לגרסה הקודמת (auto-sync.sh): רושמים ביומן הבאגים ומדווחים לקבוצת התיקונים
+setTimeout(async () => {
+  const file = "/tmp/wa-rollback.json";
+  try {
+    if (!fs.existsSync(file)) return;
+    const info = JSON.parse(fs.readFileSync(file, "utf8"));
+    fs.renameSync(file, file + ".reported");
+    if (Date.now() - (info.at || 0) > 6 * 60 * 60 * 1000) return;
+    const err = new Error(`עדכון ${String(info.bad).slice(0, 7)} גרם לקריסה - השרת חזר אוטומטית לגרסה ${String(info.good).slice(0, 7)}`);
+    err.stack = String(info.log || "");
+    recordError("auto_rollback", err, { badCommit: info.bad, goodCommit: info.good, statusAfterUpdate: info.status });
+    const backup = getHealthConnections().drivers.find((d) => d.connected);
+    await sendBugReportToGroup(
+      backup ? getDriverSession(backup.phone)?.sock : null,
+      `↩️ *עדכון גרם לקריסה - השרת חזר לבד לגרסה הקודמת*
+
+עדכון פגום: ${String(info.bad).slice(0, 7)}
+גרסה פעילה עכשיו: ${String(info.good).slice(0, 7)}
+
+הבוט עובד כרגיל. העדכון הפגום לא ינוסה שוב עד שיעלה תיקון.
+כל הפרטים (כולל שגיאת הקריסה) ביומן הבאגים באתר.`
+    );
+  } catch (e) {
+    console.error("דיווח על חזרה לגרסה קודמת נכשל:", e.message);
+  }
+}, 90 * 1000).unref?.();
 
 // הפעלת הבוט הראשי ושחזור סשנים שמורים של נהגים
 async function boot() {

@@ -26,6 +26,16 @@ export interface ErrorReport {
   message: string;
   stack?: string | null;
   details?: Record<string, any>;
+  /** כמה פעמים השגיאה חזרה (שגיאות זהות מתאחדות לשורה אחת) */
+  count?: number;
+  firstAt?: number;
+  lastAt?: number;
+  /** הסבר קצר: מה זה אומר ומה לבדוק */
+  hint?: string;
+  /** מצב המערכת ברגע השגיאה: גרסת קוד, שרת, חיבורי וואטסאפ, עומס */
+  context?: Record<string, any>;
+  /** מה קרה בבוט רגע לפני השגיאה */
+  trail?: string[];
 }
 
 export interface DriverState {
@@ -50,6 +60,14 @@ export interface ServerMetrics {
   processUptimeMs?: number;
   pm2?: string;
   node?: string;
+  /** ניטור השרת: מעבד של הבוט, עיכוב בעיבוד הודעות, דיסק */
+  health?: {
+    last?: { cpuPct: number; lagMs: number; rssMB: number; freeMemMB: number; load1: number } | null;
+    avg10m?: { cpuPct: number; lagMs: number; rssMB: number } | null;
+    peak1h?: { cpuPct: number; lagMs: number } | null;
+    alerting?: string[];
+    disk?: { freeGB: number; totalGB: number; freeInodesPct: number; usedInodes: number; totalInodes: number } | null;
+  } | null;
 }
 
 export interface BotStats {

@@ -83,6 +83,20 @@ export const StatsCards: React.FC<StatsCardsProps> = ({ server, stats }) => {
             {isRecentReboot ? 'זינוק זמני לאחר אתחול' : (server.loadAvg && server.loadAvg.length > 0 ? server.loadAvg.join(', ') : '—')}
           </span>
         </div>
+        {server.health?.avg10m && (
+          <div
+            className="text-[11px] text-slate-400 flex items-center justify-between mt-1"
+            title="כמה מעבד הבוט עצמו צורך, וכמה זמן הודעה מחכה לפני שהיא מעובדת (ממוצע 10 דקות). מעל שנייה ברציפות - נשלחת התראה לקבוצת התיקונים"
+          >
+            <span>הבוט: <strong className="text-slate-200 font-mono">{server.health.avg10m.cpuPct}%</strong> מעבד</span>
+            <span>
+              עיכוב:{' '}
+              <strong className={`font-mono ${server.health.avg10m.lagMs >= 500 ? 'text-rose-400' : 'text-emerald-400'}`}>
+                {server.health.avg10m.lagMs}ms
+              </strong>
+            </span>
+          </div>
+        )}
       </div>
 
       {/* RAM Card */}
@@ -116,6 +130,15 @@ export const StatsCards: React.FC<StatsCardsProps> = ({ server, stats }) => {
               : '—'}
           </span>
         </div>
+        {server.health?.disk && (
+          <div
+            className="text-[11px] text-slate-400 flex items-center justify-between mt-1"
+            title="מקום פנוי בדיסק, ומקומות פנויים לקבצים (כל נהג צובר הרבה קבצי מפתחות קטנים של וואטסאפ). מתחת ל-3GB או 15% - נשלחת התראה"
+          >
+            <span>דיסק פנוי: <strong className={`font-mono ${server.health.disk.freeGB <= 5 ? 'text-rose-400' : 'text-slate-200'}`}>{server.health.disk.freeGB}GB</strong></span>
+            <span>קבצים: <strong className={`font-mono ${server.health.disk.freeInodesPct <= 25 ? 'text-rose-400' : 'text-slate-200'}`}>{server.health.disk.freeInodesPct}% פנוי</strong></span>
+          </div>
+        )}
       </div>
 
       {/* Uptime Card */}

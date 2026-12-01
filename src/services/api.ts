@@ -291,17 +291,50 @@ export async function fetchLogs(type: string = 'all', limit: number = 80, phone?
   }
 }
 
-export async function fetchErrors(): Promise<{ ok: boolean; errors: ErrorReport[] }> {
+// full=false: רשימה קלה לרענון השוטף. full=true: כל הפרטים + מצב המערכת (כשיומן הבאגים פתוח)
+export async function fetchErrors(full = false): Promise<{ ok: boolean; errors: ErrorReport[]; system?: Record<string, any> }> {
   const cfg = loadConfig();
   if (cfg.useDemoMode) {
     return { ok: true, errors: [] };
   }
   try {
-    const res = await request<any>('/api/errors');
+    const res = await request<any>(full ? '/api/errors' : '/api/errors?summary=1');
     const rawList = Array.isArray(res?.errors) ? res.errors : [];
-    return { ok: true, errors: rawList };
+    return { ok: true, errors: rawList, system: res?.system };
   } catch {
     return { ok: true, errors: [] };
+  }
+}
+
+// שגיאה בדפדפן (קריסת מסך / שגיאת JS) נשלחת ליומן הבאגים בשרת, עם הדף והדפדפן. לא יותר מ-5 בדקה
+let clientErrorsSent: number[] = [];
+const clientErrorSeen = new Set<string>();
+export function reportClientError(kind: string, message: string, stack?: string, source?: string, line?: number | string) {
+  try {
+    const now = Date.now();
+    clientErrorsSent = clientErrorsSent.filter((t) => now - t < 60000);
+    const key = `${kind}|${message}`;
+    if (clientErrorsSent.length >= 5 || clientErrorSeen.has(key)) return;
+    clientErrorSeen.add(key);
+    clientErrorsSent.push(now);
+    const token = getStoredToken();
+    fetch(resolveEndpoint('/api/errors/client'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify({
+        kind,
+        message: String(message || '').slice(0, 300),
+        stack: String(stack || '').slice(0, 3000),
+        source: source || '',
+        line: line ?? '',
+        page: window.location.pathname + window.location.hash,
+        screen: `${window.innerWidth}x${window.innerHeight}`,
+        version: document.querySelector('meta[name="version"]')?.getAttribute('content') || '',
+      }),
+      keepalive: true,
+    }).catch(() => {});
+  } catch {
+    // דיווח על שגיאה לעולם לא מפיל את האתר
   }
 }
 
