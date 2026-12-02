@@ -190,7 +190,18 @@ export async function runStatus({ sock, targets = [], audience = null, selfJid =
       ? { text: step.text }
       : contentFor(step.media, readFile(step.media.path), step.caption, step.media.thumb || null);
     const options = step.text ? { statusJidList, backgroundColor, font: 1 } : { statusJidList };
-    const sent = await sock.sendMessage(STATUS_JID, content, options);
+    // וואטסאפ לפעמים דוחה זמנית את הכנת השליחה (not-acceptable / rate-overlimit), למשל רגע אחרי חיבור מחדש.
+    // הדחייה קורית לפני שמשהו נשלח, אז בטוח לנסות שוב: עד 2 ניסיונות נוספים (אחרי 5 ו-15 שניות)
+    let sent;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        sent = await sock.sendMessage(STATUS_JID, content, options);
+        break;
+      } catch (err) {
+        if (attempt >= 2 || !/not-acceptable|rate-overlimit/i.test(String(err?.message || ""))) throw err;
+        await new Promise((r) => setTimeout(r, attempt === 0 ? 5000 : 15000));
+      }
+    }
     result.posted++;
     result.posts.push({ id: sent?.key?.id || null, key: sent?.key || null, kind: step.text ? "text" : step.media.kind, preview: step.text || step.caption || "" });
     onProgress({ ...result, sentCount: Math.round((result.posted / plan.length) * total) });
