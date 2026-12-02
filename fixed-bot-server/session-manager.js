@@ -339,6 +339,8 @@ function fastSkipOldGroupBacklog(sock) {
       try {
         await sock.sendMessageAck(node);
         backlogSkipped++;
+        sock.__skippedGroupNodes = (sock.__skippedGroupNodes || 0) + 1;
+        sock.__lastSkipAgeSec = age;
         if (Date.now() - backlogSkipLogAt > 30000) {
           backlogSkipLogAt = Date.now();
           console.log(`⚡ דילוג מהיר על הודעות קבוצה ישנות מהמצבור: ${backlogSkipped} עד עכשיו`);
@@ -1345,9 +1347,10 @@ export async function ensureDriverActive(phone, why = "") {
 export function takeDriverRawGroupCount(phone) {
   const sock = driverSessions.get(cleanPhone(phone))?.sock;
   if (!sock) return null;
-  const n = sock.__rawGroupNodes || 0;
+  const r = { raw: sock.__rawGroupNodes || 0, skipped: sock.__skippedGroupNodes || 0, lastSkipAgeMin: Math.round((sock.__lastSkipAgeSec || 0) / 60) };
   sock.__rawGroupNodes = 0;
-  return n;
+  sock.__skippedGroupNodes = 0;
+  return r;
 }
 
 // חיבור מחדש של נהג אחד (אותם פרטי חיבור, בלי קוד חדש): לחיבור שתקוע ולא מעביר הודעות

@@ -813,8 +813,9 @@ setInterval(() => {
   } catch (e) {}
   for (const [phone, g] of groupDiagByDriver) {
     const ok = g.total - g.undecrypted - g.stale;
-    const raw = takeDriverRawGroupCount(phone);
-    console.log(`📥 [קבוצות נהג ${phone}] 10 דק': הגיעו מוואטסאפ ${raw ?? "?"} | עובדו ${g.total} | תקינות ${ok} | לא פוענחו ${g.undecrypted}${g.undecrypted ? ` (${g.lastStub})` : ""} | באיחור ${g.stale}`);
+    const rc = takeDriverRawGroupCount(phone);
+    const raw = rc ? rc.raw - rc.skipped : null; // הודעות חיות (בלי מצבור ישן שדולג)
+    console.log(`📥 [קבוצות נהג ${phone}] 10 דק': הגיעו מוואטסאפ ${rc?.raw ?? "?"}${rc?.skipped ? ` (מתוכן ${rc.skipped} מצבור ישן שדולג, האחרונה בת ${rc.lastSkipAgeMin} דק')` : ""} | עובדו ${g.total} | תקינות ${ok} | לא פוענחו ${g.undecrypted}${g.undecrypted ? ` (${g.lastStub})` : ""} | באיחור ${g.stale}`);
     if (g.total || !isDriverSessionConnected(phone)) continue;
     if (raw >= 20) {
       // הודעות הגיעו מוואטסאפ אבל לא עברו עיבוד: החיבור של הנהג תקוע - מתחברים מחדש (אותם פרטים, שניות ספורות)
