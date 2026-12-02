@@ -10,6 +10,7 @@ import {
   billingClaimDecision,
   billingAnnounce,
 } from '../services/api.ts';
+import { askConfirm } from './ConfirmDialog';
 
 interface BillingModalProps {
   isOpen: boolean;
@@ -385,8 +386,8 @@ const SettingsTab: React.FC<{ data: BillingData; busy: boolean; run: Run }> = ({
           </p>
         </div>
         <button disabled={busy}
-          onClick={() => {
-            if (!s.enabled && !window.confirm('להדליק את החיוב? נהגים בלי מנוי יקבלו ניסיון, ומי שהמנוי שלו הסתיים ייחסם.')) return;
+          onClick={async () => {
+            if (!s.enabled && !(await askConfirm('להדליק את החיוב?\nמי שהמנוי שלו הסתיים ייחסם.'))) return;
             run(() => saveBillingSettings({ enabled: !s.enabled }), s.enabled ? 'החיוב כובה' : 'החיוב הודלק');
           }}
           className={`${btn} ${s.enabled ? 'bg-rose-950/50 border-rose-500/50 text-rose-200' : 'bg-emerald-900/50 border-emerald-500/50 text-emerald-200'}`}>
@@ -460,7 +461,7 @@ const AnnounceTab: React.FC<{ data: BillingData; busy: boolean; run: Run }> = ({
         <textarea value={message} onChange={(e) => setMessage(e.target.value)} rows={10} className={`${input} w-full leading-relaxed`} dir="rtl" />
         <button disabled={busy || !endDate}
           onClick={async () => {
-            if (!window.confirm(`לקבוע ניסיון עד ${endDate.split('-').reverse().join('.')} ל-${count} נהגים${send ? ' ולשלוח להם את ההודעה' : ''}?`)) return;
+            if (!(await askConfirm(`לקבוע ניסיון עד ${endDate.split('-').reverse().join('.')} ל-${count} נהגים${send ? ' ולשלוח להם את ההודעה' : ''}?`))) return;
             const next = await run(() => billingAnnounce({ endDate, message, enable, send, targetType }), 'בוצע');
             if (next?.trial) setResult(`ניסיון נקבע ל-${next.trial.changed} נהגים (${next.trial.skipped} לא שונו)${next.broadcast ? ` · ההודעה נשלחה ל-${next.broadcast.sentCount}${next.broadcast.failedCount ? `, נכשלו ${next.broadcast.failedCount}` : ''}` : ''}`);
           }}

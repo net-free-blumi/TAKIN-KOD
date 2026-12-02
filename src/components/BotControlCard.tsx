@@ -25,6 +25,7 @@ import {
 import { WhatsAppState } from '../types.ts';
 import { syncFromGitHubApi, requestPairingCodeApi, resetMainBotAuthApi, cancelPairingApi, testConnectBotApi } from '../services/api.ts';
 import { DriverQrPanel } from './DriverQrPanel.tsx';
+import { askConfirm } from './ConfirmDialog';
 
 interface BotControlCardProps {
   wa: WhatsAppState;
@@ -95,7 +96,7 @@ export const BotControlCard: React.FC<BotControlCardProps> = ({
   };
 
   const handleResetBotAuth = async () => {
-    if (!window.confirm('איפוס ינתק את הבוט הראשי מוואטסאפ ויעביר את קובצי החיבור לארכיון. להמשיך?')) return;
+    if (!(await askConfirm('לאפס את החיבור?\nהבוט הראשי יתנתק מוואטסאפ.', { danger: true, yes: 'כן, לאפס' }))) return;
     setResettingAuth(true);
     setPairingError(null);
     setResetSuccessMessage(null);

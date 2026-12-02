@@ -1,6 +1,7 @@
 import React from 'react';
 import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
+import { ConfirmHost } from './components/ConfirmDialog';
 import './index.css';
 import { reportClientError } from './services/api.ts';
 
@@ -47,5 +48,6 @@ class ErrorBoundary extends React.Component<{ children: React.ReactNode }, { fai
 createRoot(document.getElementById('root')!).render(
   <ErrorBoundary>
     <App />
+    <ConfirmHost />
   </ErrorBoundary>,
 );

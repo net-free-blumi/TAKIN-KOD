@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Eye, RefreshCw, ChevronDown, ChevronUp, Trash2 } from 'lucide-react';
 import { fetchStatusPosts, deleteStatusApi, StatusPost } from '../services/api.ts';
+import { askConfirm } from './ConfirmDialog';
 
 // הסטטוסים שהבוט העלה ב-7 הימים האחרונים: כמה צפו ומי (מתעדכן כל 30 שניות כשהחלון פתוח)
 const KIND: Record<string, string> = { text: '📝 טקסט', image: '🖼️ תמונה', video: '🎬 סרטון', audio: '🎙️ הקלטה' };
@@ -15,7 +16,7 @@ export function StatusViewsPanel({ refreshKey = 0 }: { refreshKey?: number }) {
   const [deleting, setDeleting] = useState<string | null>(null);
   const [msg, setMsg] = useState('');
   const remove = async (p: StatusPost) => {
-    if (!window.confirm(p.deletedAt ? 'לשלוח שוב מחיקה לסטטוס הזה?' : 'למחוק את הסטטוס הזה? הוא ייעלם אצל כל מי שרואה אותו וגם בטלפון של הבוט. אי אפשר לבטל.')) return;
+    if (!(await askConfirm(p.deletedAt ? 'למחוק שוב?' : 'למחוק את הסטטוס?', { danger: true, yes: 'כן, למחוק' }))) return;
     setDeleting(p.id);
     setMsg('');
     const r = await deleteStatusApi(p.id);

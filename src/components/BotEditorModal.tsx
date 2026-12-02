@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { X, Save, RotateCcw, ChevronUp, ChevronDown, Eye, EyeOff, Lock, Trash2, Undo2, Search, Smartphone, Zap, MousePointerClick, ListChecks } from 'lucide-react';
 import { fetchBotTexts, saveBotTextsApi, BotTexts, BotScreen, BotCard, BotCommand } from '../services/api.ts';
+import { askConfirm } from './ConfirmDialog';
 
 // עורך הבוט - שליטה מלאה בכל מה שהנהג רואה ויכול לעשות בבוט:
 // 📱 מסכים: עריכת כל שורה, כפתור ושורת תפריט, עם תצוגה חיה כמו בוואטסאפ
@@ -108,8 +109,8 @@ export function BotEditorModal({ isOpen, onClose }: Props) {
       return n;
     });
 
-  const close = () => {
-    if (dirty && !window.confirm('יש שינויים שלא נשמרו. לסגור בלי לשמור?')) return;
+  const close = async () => {
+    if (dirty && !(await askConfirm('לסגור בלי לשמור את השינויים?', { danger: true, yes: 'כן, לסגור' }))) return;
     onClose();
   };
 
@@ -527,7 +528,7 @@ export function BotEditorModal({ isOpen, onClose }: Props) {
                 <>
                   <div className="flex items-center justify-between mb-3">
                     <p className="text-xs text-slate-400">{changes.length} שינויים לעומת הבוט המקורי</p>
-                    <button onClick={() => window.confirm('להחזיר את כל הבוט למקור? (יחול אחרי שמירה)') && setDraft(norm(EMPTY))} className="px-3 py-1.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs cursor-pointer">
+                    <button onClick={async () => (await askConfirm('להחזיר את כל הבוט למקור?', { danger: true })) && setDraft(norm(EMPTY))} className="px-3 py-1.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs cursor-pointer">
                       החזר הכל למקור
                     </button>
                   </div>
