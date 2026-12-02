@@ -1700,7 +1700,7 @@ export function startDashboard(runtime) {
     }
   });
 
-  // הסטטוסים שהבוט העלה (7 ימים): כמה צפו ומי
+  // הסטטוסים שהבוט העלה (30 יום): כמה צפו ומי
   app.get("/api/status-posts", requireAuth, (_req, res) => {
     if (typeof ctx?.statusPosts !== "function") return res.json({ ok: true, posts: [], contacts: 0 });
     try {

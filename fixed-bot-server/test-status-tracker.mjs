@@ -42,8 +42,8 @@ tr.addPost({ id: "MSG1", kind: "text", preview: "x", audience: 3, at: t });
 check(list[0].live === true, "סטטוס של היום מסומן 'באוויר'");
 t += 25 * 60 * 60 * 1000;
 check(tr.list()[0].live === false, "אחרי 24 שעות - פג");
-t += 7 * 24 * 60 * 60 * 1000;
-check(tr.list().length === 0, "סטטוסים ישנים מ-7 ימים נמחקים מהרשימה");
+t += 30 * 24 * 60 * 60 * 1000;
+check(tr.list().length === 0, "סטטוסים ישנים מ-30 יום נמחקים מהרשימה");
 
 console.log(bad ? `❌ ${bad} בדיקות נכשלו` : "✅ כל בדיקות הסטטוסים והצפיות עברו");
 process.exit(bad ? 1 : 0);

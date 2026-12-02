@@ -7,8 +7,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
-const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
-const MAX_POSTS = 60;
+const KEEP_MS = 30 * 24 * 60 * 60 * 1000; // 30 יום: באתר אפשר לראות סטטוסים של ימים קודמים
+const MAX_POSTS = 200;
 export const MAX_AUDIENCE = 2500;
 export const STATUS_JID = "status@broadcast";
 
