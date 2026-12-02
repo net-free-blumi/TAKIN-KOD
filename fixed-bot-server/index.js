@@ -798,6 +798,23 @@ export function isStaleMessage(m, isGroup = String(m?.key?.remoteJid || "").ends
 }
 let staleSkipped = 0;
 let staleLogTimer = null;
+const groupDiagByDriver = new Map(); // driverPhone -> { total, undecrypted, stale, lastStub }
+function groupDiag(phone) {
+  if (!groupDiagByDriver.has(phone)) groupDiagByDriver.set(phone, { total: 0, undecrypted: 0, stale: 0, lastStub: "" });
+  return groupDiagByDriver.get(phone);
+}
+setInterval(() => {
+  // נהג עם חיפוש פעיל שלא הגיעה אליו אף הודעת קבוצה - גם הוא נרשם (0 הודעות)
+  try {
+    for (const [phone, st] of Object.entries(getAllUserSearches())) if (st?.active) groupDiag(cleanPhone(phone));
+  } catch (e) {}
+  for (const [phone, g] of groupDiagByDriver) {
+    const ok = g.total - g.undecrypted - g.stale;
+    console.log(`📥 [קבוצות נהג ${phone}] 10 דק': ${g.total} הודעות | תקינות ${ok} | לא פוענחו ${g.undecrypted}${g.undecrypted ? ` (${g.lastStub})` : ""} | באיחור ${g.stale}`);
+  }
+  groupDiagByDriver.clear();
+}, 10 * 60 * 1000).unref?.();
+
 function noteStaleSkipped() {
   staleSkipped++;
   if (staleLogTimer) return;
@@ -1700,6 +1717,16 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
       console.log(`💬 [נהג ${sessionContext.driverPhone}] הודעה פרטית נכנסת (${upsert.type}): ${m.message ? "פוענחה" : `לא פוענחה (stub ${m.messageStubType ?? "?"} ${String(m.messageStubParameters?.[0] || "").slice(0, 40)})`}`);
     }
     driverApp.ingestChats(sock, upsert, sessionContext.driverPhone);
+    // אבחון קבוצות לכל נהג: כמה הודעות קבוצה הגיעו, כמה לא פוענחו, כמה באיחור (סיכום כל 10 דקות)
+    for (const m of messages) {
+      if (!String(m?.key?.remoteJid || "").endsWith("@g.us")) continue;
+      const g = groupDiag(sessionContext.driverPhone);
+      g.total++;
+      if (!m.message) {
+        g.undecrypted++;
+        g.lastStub = `${m.messageStubType ?? "?"} ${String(m.messageStubParameters?.[0] || "").slice(0, 40)}`;
+      } else if (isStaleMessage(m, true)) g.stale++;
+    }
   }
 
   for (const m of messages) {
