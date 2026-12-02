@@ -140,7 +140,16 @@ function toSingleSelect(buttonText, sections) {
 /**
  * שליחת הודעת Native Flow ברמת relay עם צומת biz (ובצ'אט פרטי גם bot - לפי הווריאנט)
  */
-export async function relayNativeFlow(sock, jid, { title = "", body = "", footer = "", nativeButtons = [], quoted = null, variant, messageId }) {
+// הודעות כפתורים שנשלחו לאחרונה: אם הטלפון של הנמען לא מצליח לפענח אחת מהן ("בהמתנה להודעה זו"),
+// שולחים לו את אותו תוכן כטקסט רגיל (index.js מאזין לבקשות הפענוח החוזר של וואטסאפ)
+export const recentInteractive = new Map(); // messageId -> { jid, text, at, fallbackSent }
+function rememberInteractive(id, jid, text) {
+  if (!id) return;
+  recentInteractive.set(id, { jid, text, at: Date.now(), fallbackSent: false });
+  if (recentInteractive.size > 2000) recentInteractive.delete(recentInteractive.keys().next().value);
+}
+
+export async function relayNativeFlow(sock, jid, { title = "", body = "", footer = "", nativeButtons = [], quoted = null, variant, messageId, fallbackText }) {
   const cfg = INTERACTIVE_VARIANTS[variant] || INTERACTIVE_VARIANTS.A;
   const { generateWAMessageFromContent, proto, isJidGroup } = await import("@whiskeysockets/baileys");
   const IM = proto.Message.InteractiveMessage;
@@ -182,6 +191,7 @@ export async function relayNativeFlow(sock, jid, { title = "", body = "", footer
   if (!isGroup && cfg.botNode) additionalNodes.push({ tag: "bot", attrs: { biz_bot: "1" } });
 
   await sock.relayMessage(jid, waMsg.message, { messageId: waMsg.key.id, additionalNodes });
+  rememberInteractive(waMsg.key.id, jid, fallbackText || body);
   console.log(`🔘 [כפתורים] נשלחה הודעה אינטראקטיבית (וריאנט ${variant}, ${nativeButtons.map((b) => b.name).join("+")}) ל-${jid} id=${waMsg.key.id}`);
   return waMsg;
 }
@@ -223,7 +233,7 @@ export async function sendCard(sock, jid, card, { variant, quoted = null } = {})
   if (card.menu) nativeButtons.push(toSingleSelect(card.menu.label, card.menu.sections));
   if (v !== "off" && nativeButtons.length && sock.relayMessage) {
     try {
-      return await relayNativeFlow(sock, jid, { body: card.text, nativeButtons, variant: v, quoted });
+      return await relayNativeFlow(sock, jid, { body: card.text, nativeButtons, variant: v, quoted, fallbackText: cardToText(card) });
     } catch (e) {
       console.log(`ℹ️ [כפתורים] שליחה אינטראקטיבית נכשלה (${e?.message}) - שולח טקסט`);
     }
@@ -279,7 +289,7 @@ export async function sendInteractiveTest(sock, jid) {
 export const CLAIM_BUTTON_PREFIX = "claim:";
 export const CLAIM_PRIVATE_PREFIX = "claimp:"; // אותה נסיעה, בלי הודעה בקבוצה
 
-export async function sendRideAlertInteractive(sock, jid, { body, quoted = null, variant }) {
+export async function sendRideAlertInteractive(sock, jid, { body, quoted = null, variant, fallbackText }) {
   const v = variant || getInteractiveVariant();
   if (v === "off" || !sock?.relayMessage) return null;
   const { generateMessageID } = await import("@whiskeysockets/baileys");
@@ -297,5 +307,5 @@ export async function sendRideAlertInteractive(sock, jid, { body, quoted = null,
     ]),
   ];
 
-  return await relayNativeFlow(sock, jid, { body, nativeButtons, quoted, variant: v, messageId });
+  return await relayNativeFlow(sock, jid, { body, nativeButtons, quoted, variant: v, messageId, fallbackText });
 }

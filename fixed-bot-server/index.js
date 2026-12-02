@@ -42,6 +42,7 @@ import {
   getInteractiveVariant,
   setInteractiveVariant,
   INTERACTIVE_VARIANTS,
+  recentInteractive,
 } from "./interactive.js";
 import * as ui from "./bot-ui.js";
 import { 
@@ -1120,7 +1121,7 @@ async function deliverToMessengers(driverSock, driverPhone, rideData, originalMs
         // כפתורים (ת / טלגרם / סדרן / תפריט) - רק מהבוט הראשי ורק אם נבחר פורמט שעובד; אחרת טקסט רגיל עם ציטוט
         if (a.via === "main" && getInteractiveVariant() !== "off") {
           try {
-            sentMsg = await sendRideAlertInteractive(a.sock, jid, { body: buttonsMsg, quoted: quotedGroupMsg });
+            sentMsg = await sendRideAlertInteractive(a.sock, jid, { body: buttonsMsg, quoted: quotedGroupMsg, fallbackText: alertMsg });
           } catch (e) {
             console.log(`ℹ️ [כפתורים] התראה עם כפתורים נכשלה (${e.message}) - שולח טקסט`);
             sentMsg = null;
@@ -3196,6 +3197,42 @@ setMainSocketHook((sock) => {
       let added = 0;
       for (const id of mine) if (statusTracker.addView(id, viewer, Number(a.t) * 1000 || Date.now())) added++;
       if (added) console.log(`👁️ צפייה חדשה בסטטוס נספרה`);
+    } catch (e) {}
+  });
+  // הודעת כפתורים שהטלפון של הנהג לא הצליח לפענח ("בהמתנה להודעה זו"): וואטסאפ שולח בקשת פענוח חוזר (retry).
+  // Baileys שולח מחדש אוטומטית; אם זה לא עזר (בקשה שנייה, או שאין אישור מסירה תוך 25 שניות) -
+  // שולחים לנהג את אותו תוכן כטקסט רגיל, כדי ששום הודעה לא תישאר תקועה
+  const sendInteractiveFallback = async (id, why) => {
+    const entry = recentInteractive.get(id);
+    if (!entry || entry.fallbackSent || getMainBotSock() !== sock) return;
+    entry.fallbackSent = true;
+    try {
+      const sent = await sock.sendMessage(entry.jid, { text: entry.text });
+      const alert = sentAlertsCache.get(id);
+      if (alert && sent?.key?.id) sentAlertsCache.set(sent.key.id, { ...alert, msgId: sent.key.id });
+      console.log(`📨 [כפתורים] הודעה ${id} לא פוענחה אצל ${entry.jid} (${why}) - נשלחה שוב כטקסט רגיל`);
+      recordEvent("system", `הודעת כפתורים לא נפתחה אצל נהג - נשלחה שוב כטקסט (${why})`);
+    } catch (err) {
+      recordError("interactive_fallback", err, { id });
+    }
+  };
+  sock.ws?.on?.("CB:receipt", (node) => {
+    try {
+      const a = node?.attrs || {};
+      if (!a.id || !recentInteractive.has(a.id)) return;
+      const entry = recentInteractive.get(a.id);
+      if (a.type === "retry") {
+        const retry = (node.content || []).find((c) => c?.tag === "retry");
+        const count = Number(retry?.attrs?.count || 1);
+        console.log(`🔁 [כפתורים] בקשת פענוח חוזר להודעה ${a.id} מ-${a.from}${a.participant ? ` (${a.participant})` : ""} - ניסיון ${count}`);
+        entry.retryAt = Date.now();
+        if (count >= 2) return sendInteractiveFallback(a.id, `בקשה ${count}`);
+        setTimeout(() => {
+          if (!entry.deliveredAfterRetry) sendInteractiveFallback(a.id, "אין אישור מסירה אחרי שליחה מחדש");
+        }, 25 * 1000).unref?.();
+      } else if (entry.retryAt) {
+        entry.deliveredAfterRetry = true;
+      }
     } catch (e) {}
   });
   // סטטוס שהועלה מהטלפון של הבוט מגיע לבוט כהודעה שלו ב-status@broadcast: גם הוא נכנס לרשימה (צפיות ומחיקה)
