@@ -324,6 +324,24 @@ function wrapSendStore(sock) {
 const BACKLOG_SKIP_AGE_SEC = 3 * 60;
 let backlogSkipped = 0;
 let backlogSkipLogAt = 0;
+// Baileys מבקש מוואטסאפ רק חבילה אחת (100) של הודעות מהמצבור אחרי כל חיבור, ווואטסאפ מחכה לבקשה הבאה.
+// במכשיר עם מצבור גדול (שעות של קבוצות) ההודעות החיות תקועות מאחורי המצבור ולא מגיעות בכלל.
+// לכן: כשחבילה ישנה מסתיימת (2 שניות בלי הודעה ישנה נוספת) מבקשים את החבילה הבאה, עד שהמצבור נגמר.
+function requestNextOfflineBatch(sock) {
+  clearTimeout(sock.__offlineBatchTimer);
+  sock.__offlineBatchTimer = setTimeout(async () => {
+    if (sock.ws?.isOpen === false) return;
+    try {
+      await sock.sendNode({ tag: "ib", attrs: {}, content: [{ tag: "offline_batch", attrs: { count: "100" } }] });
+      sock.__offlineBatchesRequested = (sock.__offlineBatchesRequested || 0) + 1;
+      if (sock.__offlineBatchesRequested % 20 === 1) {
+        console.log(`📦 [מצבור] ביקשנו מוואטסאפ את החבילה הבאה של הודעות ישנות (${sock.__offlineBatchesRequested} עד עכשיו בחיבור הזה, האחרונה בת ${Math.round((sock.__lastSkipAgeSec || 0) / 60)} דק')`);
+      }
+    } catch (e) {}
+  }, 2000);
+  sock.__offlineBatchTimer.unref?.();
+}
+
 function fastSkipOldGroupBacklog(sock) {
   const ws = sock?.ws;
   if (!ws?.listeners || typeof sock.sendMessageAck !== "function") return;
@@ -341,6 +359,7 @@ function fastSkipOldGroupBacklog(sock) {
         backlogSkipped++;
         sock.__skippedGroupNodes = (sock.__skippedGroupNodes || 0) + 1;
         sock.__lastSkipAgeSec = age;
+        requestNextOfflineBatch(sock);
         if (Date.now() - backlogSkipLogAt > 30000) {
           backlogSkipLogAt = Date.now();
           console.log(`⚡ דילוג מהיר על הודעות קבוצה ישנות מהמצבור: ${backlogSkipped} עד עכשיו`);
