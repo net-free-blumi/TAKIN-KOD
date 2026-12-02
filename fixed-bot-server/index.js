@@ -93,6 +93,7 @@ import {
   purgeAllDriverSessions,
   ensureDriverSessionForQr,
   getDriverSession,
+  ensureDriverActive,
   cleanOldSenderKeyFiles,
   startMainBotQr,
   cancelMainBotPairing,
@@ -811,6 +812,8 @@ setInterval(() => {
   for (const [phone, g] of groupDiagByDriver) {
     const ok = g.total - g.undecrypted - g.stale;
     console.log(`📥 [קבוצות נהג ${phone}] 10 דק': ${g.total} הודעות | תקינות ${ok} | לא פוענחו ${g.undecrypted}${g.undecrypted ? ` (${g.lastStub})` : ""} | באיחור ${g.stale}`);
+    // אף הודעת קבוצה ב-10 דקות: כנראה המכשיר המקושר "פסיבי" בוואטסאפ - מסמנים אותו מחדש כפעיל (בלי ניתוק)
+    if (!g.total && isDriverSessionConnected(phone)) ensureDriverActive(phone, "0 הודעות קבוצה ב-10 דקות").catch(() => {});
   }
   groupDiagByDriver.clear();
 }, 10 * 60 * 1000).unref?.();

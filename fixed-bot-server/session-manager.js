@@ -977,6 +977,10 @@ async function createDriverSocket(driverPhone, callbacks = {}) {
       console.log(`🚕 [נהג ${driverPhone}] וואטסאפ מחובר ומסונכרן בהצלחה! (התחברות ראשונית: ${isFirstEverPairing ? "כן" : "לא - שחזור/התחברות מחדש"})`);
       sessionObj.status = "connected";
       sessionObj.registered = true;
+      // ליתר ביטחון: מכשיר מקושר שלא סומן "פעיל" לא מקבל הודעות קבוצה בכלל (ראו ensureDriverActive)
+      setTimeout(() => {
+        if (driverSessions.get(driverPhone)?.sock === sock) ensureDriverActive(driverPhone, "אחרי חיבור");
+      }, 20 * 1000).unref?.();
       sessionObj.pairingCode = null;
       sessionObj.qr = null;
       sessionObj.qrTimestamp = null;
@@ -1315,6 +1319,24 @@ export function getDriverLinkState(phone) {
 
 export function disconnectDriverSession(phone) {
   return purgeDriverSessionAndAuth(phone);
+}
+
+// וואטסאפ שולח הודעות קבוצה רק למכשיר מקושר שסימן את עצמו "פעיל" (passive=active).
+// Baileys שולח את הסימון פעם אחת בהתחברות, ואם הוא נכשל (למשל העלאת מפתחות שלקחה יותר מדי זמן)
+// המכשיר נשאר "פסיבי": מחובר ומקבל הודעות פרטיות, אבל אף הודעת קבוצה - כלומר אף נסיעה.
+// שליחה חוזרת של הסימון לא מנתקת כלום ובטוחה תמיד
+export async function ensureDriverActive(phone, why = "") {
+  const session = driverSessions.get(cleanPhone(phone));
+  const sock = session?.sock;
+  if (!sock?.query || session.status !== "connected") return false;
+  try {
+    await sock.query({ tag: "iq", attrs: { to: "s.whatsapp.net", xmlns: "passive", type: "set" }, content: [{ tag: "active", attrs: {} }] });
+    if (why !== "אחרי חיבור") console.log(`📡 [נהג ${cleanPhone(phone)}] סומן מחדש כמכשיר פעיל בוואטסאפ (${why})`);
+    return true;
+  } catch (err) {
+    console.log(`⚠️ [נהג ${cleanPhone(phone)}] סימון כמכשיר פעיל נכשל (${why}): ${err?.message || err}`);
+    return false;
+  }
 }
 
 export function getDriverSession(phone) {
