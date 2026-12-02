@@ -332,6 +332,8 @@ function fastSkipOldGroupBacklog(sock) {
   ws.removeAllListeners("CB:message");
   ws.on("CB:message", async (node) => {
     const a = node?.attrs || {};
+    // אבחון: כמה הודעות קבוצה הגיעו מוואטסאפ לחיבור הזה בכלל (לפני פענוח ועיבוד)
+    if (String(a.from || "").endsWith("@g.us")) sock.__rawGroupNodes = (sock.__rawGroupNodes || 0) + 1;
     const age = Math.floor(Date.now() / 1000) - Number(a.t || 0);
     if (a.offline !== undefined && String(a.from || "").endsWith("@g.us") && Number(a.t) && age > BACKLOG_SKIP_AGE_SEC) {
       try {
@@ -1337,6 +1339,28 @@ export async function ensureDriverActive(phone, why = "") {
     console.log(`⚠️ [נהג ${cleanPhone(phone)}] סימון כמכשיר פעיל נכשל (${why}): ${err?.message || err}`);
     return false;
   }
+}
+
+// כמה הודעות קבוצה הגיעו מוואטסאפ לחיבור של הנהג מאז הקריאה הקודמת (ומאפס)
+export function takeDriverRawGroupCount(phone) {
+  const sock = driverSessions.get(cleanPhone(phone))?.sock;
+  if (!sock) return null;
+  const n = sock.__rawGroupNodes || 0;
+  sock.__rawGroupNodes = 0;
+  return n;
+}
+
+// חיבור מחדש של נהג אחד (אותם פרטי חיבור, בלי קוד חדש): לחיבור שתקוע ולא מעביר הודעות
+export function restartDriverSocket(phone, why = "") {
+  const p = cleanPhone(phone);
+  const s = driverSessions.get(p);
+  if (!s || driverConnecting.has(p) || driverReconnectTimers.has(p)) return false;
+  console.log(`🔄 [נהג ${p}] חיבור מחדש יזום (${why})`);
+  if (s.sock) killSock(s.sock);
+  s.sock = null;
+  s.status = "disconnected";
+  connectDriverSession(p, lastDriverCallbacks).catch((e) => console.error(`חיבור מחדש יזום - נהג ${p}:`, e.message));
+  return true;
 }
 
 export function getDriverSession(phone) {

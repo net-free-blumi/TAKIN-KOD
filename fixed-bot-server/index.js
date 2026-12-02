@@ -94,6 +94,8 @@ import {
   ensureDriverSessionForQr,
   getDriverSession,
   ensureDriverActive,
+  takeDriverRawGroupCount,
+  restartDriverSocket,
   cleanOldSenderKeyFiles,
   startMainBotQr,
   cancelMainBotPairing,
@@ -811,9 +813,17 @@ setInterval(() => {
   } catch (e) {}
   for (const [phone, g] of groupDiagByDriver) {
     const ok = g.total - g.undecrypted - g.stale;
-    console.log(`📥 [קבוצות נהג ${phone}] 10 דק': ${g.total} הודעות | תקינות ${ok} | לא פוענחו ${g.undecrypted}${g.undecrypted ? ` (${g.lastStub})` : ""} | באיחור ${g.stale}`);
-    // אף הודעת קבוצה ב-10 דקות: כנראה המכשיר המקושר "פסיבי" בוואטסאפ - מסמנים אותו מחדש כפעיל (בלי ניתוק)
-    if (!g.total && isDriverSessionConnected(phone)) ensureDriverActive(phone, "0 הודעות קבוצה ב-10 דקות").catch(() => {});
+    const raw = takeDriverRawGroupCount(phone);
+    console.log(`📥 [קבוצות נהג ${phone}] 10 דק': הגיעו מוואטסאפ ${raw ?? "?"} | עובדו ${g.total} | תקינות ${ok} | לא פוענחו ${g.undecrypted}${g.undecrypted ? ` (${g.lastStub})` : ""} | באיחור ${g.stale}`);
+    if (g.total || !isDriverSessionConnected(phone)) continue;
+    if (raw >= 20) {
+      // הודעות הגיעו מוואטסאפ אבל לא עברו עיבוד: החיבור של הנהג תקוע - מתחברים מחדש (אותם פרטים, שניות ספורות)
+      restartDriverSocket(phone, `${raw} הודעות קבוצה הגיעו ולא עובדו ב-10 דקות`);
+      recordEvent("system", `חיבור הנהג ${phone} היה תקוע (הודעות קבוצה לא עובדו) - חובר מחדש`);
+    } else {
+      // וואטסאפ לא שלח בכלל הודעות קבוצה למכשיר: מסמנים אותו מחדש כפעיל (בלי ניתוק)
+      ensureDriverActive(phone, "0 הודעות קבוצה ב-10 דקות").catch(() => {});
+    }
   }
   groupDiagByDriver.clear();
 }, 10 * 60 * 1000).unref?.();
