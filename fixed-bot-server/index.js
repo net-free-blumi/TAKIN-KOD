@@ -3218,7 +3218,7 @@ function statusAudience() {
     ...(usersNow.approvedUsers || []).map((u) => cleanPhone(u.phone)),
     ...(usersNow.pendingUsers || []).map((u) => cleanPhone(u.phone)),
     ...statusTracker.contacts(),
-  ])].filter((p) => /^d{9,13}$/.test(p) && p !== botPhone).slice(0, MAX_AUDIENCE);
+  ])].filter((p) => /^\d{9,13}$/.test(p) && p !== botPhone).slice(0, MAX_AUDIENCE);
   return { audience, botPhone };
 }
 async function deleteStatus(id) {
@@ -3245,17 +3245,15 @@ async function deleteStatus(id) {
   // דרך נוספת: הודעת מחיקה ישירה בלי סימון "עריכה" (edit=7), כמו שחלק מגרסאות וואטסאפ שולחות למחיקת סטטוס
   try {
     const { proto } = await import("@whiskeysockets/baileys");
-    for (const participant of participants) {
-      const key = { remoteJid: "status@broadcast", fromMe: true, id, ...(participant ? { participant } : {}) };
-      await sock.relayMessage("status@broadcast", { protocolMessage: { key, type: proto.Message.ProtocolMessage.Type.REVOKE } }, { statusJidList });
-      sent++;
-    }
+    const key = { remoteJid: "status@broadcast", fromMe: true, id };
+    await sock.relayMessage("status@broadcast", { protocolMessage: { key, type: proto.Message.ProtocolMessage.Type.REVOKE } }, { statusJidList });
+    sent++;
   } catch (err) {
     console.error("מחיקת סטטוס בדרך הישירה נכשלה:", err.message);
   }
   if (!sent) throw new Error("שליחת המחיקה לוואטסאפ נכשלה");
   statusTracker.markDeleted(id);
-  console.log(`🗑️ סטטוס ${id} - נשלחו ${sent} הודעות מחיקה (שולח: ${participants.map((p) => (p ? p.split("@")[1] : "ללא")).join(",")})`);
+  console.log(`🗑️ סטטוס ${id} - נשלחו ${sent} הודעות מחיקה ל-${statusJidList.length} אנשי קשר (שולח: ${participants.map((p) => (p ? p.split("@")[1] : "ללא")).join(",")})`);
   recordEvent("broadcast", "סטטוס נמחק מהאתר");
   return { ok: true };
 }
@@ -3962,12 +3960,7 @@ const dashboardRuntime = {
     const approved = usersNow.approvedUsers || [];
     // סטטוס: כמו בטלפון - מוצג לכל אנשי הקשר של הבוט (וגם לבוט עצמו, כדי שיופיע בוואטסאפ שלו). אין בחירת נהגים
     if (options.asStatus) {
-      const botPhone = cleanPhone(usersNow.botPhone || mainSock.user?.id || "");
-      const audience = [...new Set([
-        ...approved.map((u) => cleanPhone(u.phone)),
-        ...(usersNow.pendingUsers || []).map((u) => cleanPhone(u.phone)),
-        ...statusTracker.contacts(),
-      ])].filter((p) => /^\d{9,13}$/.test(p) && p !== botPhone).slice(0, MAX_AUDIENCE);
+      const { audience, botPhone } = statusAudience();
       const what = media.length ? `${media.length} קבצים${cleanMsg ? " וטקסט" : ""}` : "טקסט";
       const status = await runStatus({
         sock: mainSock,
