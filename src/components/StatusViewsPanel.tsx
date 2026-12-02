@@ -39,7 +39,8 @@ export function StatusViewsPanel({ refreshKey = 0 }: { refreshKey?: number }) {
 
   useEffect(() => {
     load();
-    const t = setInterval(load, 30000);
+    // צפיות מתעדכנות כמעט מיד: בדיקה כל 5 שניות כשהדף פתוח ומוצג
+    const t = setInterval(() => { if (!document.hidden) load(); }, 5000);
     return () => clearInterval(t);
   }, [load, refreshKey]);
 
