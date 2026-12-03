@@ -801,6 +801,7 @@ export function isStaleMessage(m, isGroup = String(m?.key?.remoteJid || "").ends
 }
 let staleSkipped = 0;
 let staleLogTimer = null;
+const undecryptedGroupIds = new Map(); // driver|msgId -> זמן הכישלון
 const groupDiagByDriver = new Map(); // driverPhone -> { total, undecrypted, stale, lastStub }
 function groupDiag(phone) {
   if (!groupDiagByDriver.has(phone)) groupDiagByDriver.set(phone, { total: 0, undecrypted: 0, stale: 0, lastStub: "" });
@@ -819,7 +820,7 @@ setInterval(() => {
     const ok = g.total - g.undecrypted - g.stale;
     const rc = takeDriverRawGroupCount(phone);
     const raw = rc ? rc.raw - rc.skipped : null; // הודעות חיות (בלי מצבור ישן שדולג)
-    console.log(`📥 [קבוצות נהג ${phone}] 10 דק': הגיעו מוואטסאפ ${rc?.raw ?? "?"}${rc?.skipped ? ` (מתוכן ${rc.skipped} מצבור ישן שדולג, האחרונה בת ${rc.lastSkipAgeMin} דק')` : ""} | פרטיות/אחרות ${rc?.other ?? "?"} | מסומנות מצבור ${rc?.offline ?? "?"} | מצבור נגמר: ${rc ? (rc.offlineDone ? "כן" : "לא") : "?"} | עובדו ${g.total} | תקינות ${ok} | לא פוענחו ${g.undecrypted}${g.undecrypted ? ` (${g.lastStub})` : ""} | באיחור ${g.stale}`);
+    console.log(`📥 [קבוצות נהג ${phone}] 10 דק': הגיעו מוואטסאפ ${rc?.raw ?? "?"}${rc?.skipped ? ` (מתוכן ${rc.skipped} מצבור ישן שדולג, האחרונה בת ${rc.lastSkipAgeMin} דק')` : ""} | פרטיות/אחרות ${rc?.other ?? "?"} | מסומנות מצבור ${rc?.offline ?? "?"} | מצבור נגמר: ${rc ? (rc.offlineDone ? "כן" : "לא") : "?"} | עובדו ${g.total} | תקינות ${ok} | לא פוענחו ${g.undecrypted}${g.undecrypted ? ` (${g.lastStub})` : ""} | חזרו מפוענחות ${g.recovered || 0}${g.recovered ? ` (עד ${g.recoverSec} שנ')` : ""} | באיחור ${g.stale}`);
     // תיקון אוטומטי רק לנהג עם חיפוש פעיל (נהג בלי חיפוש רק מופיע בסיכום)
     if (g.total || !isDriverSessionConnected(phone) || !getAllUserSearches()[phone]?.active) continue;
     if (raw >= 20) {
@@ -1741,10 +1742,23 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
       if (!String(m?.key?.remoteJid || "").endsWith("@g.us")) continue;
       const g = groupDiag(sessionContext.driverPhone);
       g.total++;
+      const failKey = `${sessionContext.driverPhone}|${m.key?.id}`;
       if (!m.message) {
         g.undecrypted++;
         g.lastStub = `${m.messageStubType ?? "?"} ${String(m.messageStubParameters?.[0] || "").slice(0, 40)}`;
-      } else if (isStaleMessage(m, true)) g.stale++;
+        // וואטסאפ מבקש מהשולח לשלוח שוב; בודקים אם ההודעה חוזרת מפוענחת (כלומר לא הלכה לאיבוד)
+        if (m.key?.id) {
+          undecryptedGroupIds.set(failKey, Date.now());
+          if (undecryptedGroupIds.size > 20000) undecryptedGroupIds.delete(undecryptedGroupIds.keys().next().value);
+        }
+      } else {
+        if (undecryptedGroupIds.has(failKey)) {
+          g.recovered = (g.recovered || 0) + 1;
+          g.recoverSec = Math.max(g.recoverSec || 0, Math.round((Date.now() - undecryptedGroupIds.get(failKey)) / 1000));
+          undecryptedGroupIds.delete(failKey);
+        }
+        if (isStaleMessage(m, true)) g.stale++;
+      }
     }
   }
 
