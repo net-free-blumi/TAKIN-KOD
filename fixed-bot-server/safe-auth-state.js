@@ -39,6 +39,8 @@ function parseJson(text) {
   return JSON.parse(text, BufferJSON.reviver);
 }
 
+const dirtyFlushers = new Set();
+
 export async function useSafeMultiFileAuthState(folder) {
   await mkdir(folder, { recursive: true });
 
@@ -76,7 +78,24 @@ export async function useSafeMultiFileAuthState(folder) {
     return enqueue(name, () => atomicWrite(join(folder, name), text, name === "creds.json"));
   };
 
+  // מפתחות קבוצות (sender-key) משתנים בכל הודעת קבוצה, וקבצים שלהם מגיעים ל-450KB.
+  // כתיבה של כל אחד מהם בכל הודעה העמיסה את המעבד (שרת של ליבה אחת). לכן: שומרים את הערך האחרון בזיכרון
+  // וכותבים לדיסק פעם בשנייה (וגם בכיבוי מסודר). קריאה מחזירה תמיד את הערך האחרון מהזיכרון.
+  // מפתח קבוצה ישן בשנייה אחת לא שובר פענוח: הוא מתקדם קדימה לבד להודעה הבאה.
+  const dirtySenderKeys = new Map();
+  let dirtyTimer = null;
+  const flushDirty = () => {
+    clearTimeout(dirtyTimer);
+    dirtyTimer = null;
+    const tasks = [];
+    for (const [file, value] of dirtySenderKeys) tasks.push(writeData(value, file));
+    dirtySenderKeys.clear();
+    return Promise.all(tasks);
+  };
+  dirtyFlushers.add(flushDirty);
+
   const readData = async (file) => {
+    if (dirtySenderKeys.has(file)) return dirtySenderKeys.get(file);
     const name = fixFileName(file);
     await queues.get(join(folder, name));
     try {
@@ -132,6 +151,7 @@ export async function useSafeMultiFileAuthState(folder) {
   if (!creds) creds = initAuthCreds();
 
   const flush = async () => {
+    await flushDirty();
     while (pending.size) await Promise.allSettled([...pending]);
   };
 
@@ -158,6 +178,15 @@ export async function useSafeMultiFileAuthState(folder) {
             for (const id in data[category]) {
               const value = data[category][id];
               const file = `${category}-${id}.json`;
+              if (category === "sender-key" && value) {
+                dirtySenderKeys.set(file, value);
+                if (!dirtyTimer) {
+                  dirtyTimer = setTimeout(() => flushDirty().catch(() => {}), 1000);
+                  dirtyTimer.unref?.();
+                }
+                continue;
+              }
+              dirtySenderKeys.delete(file);
               tasks.push(value ? writeData(value, file) : removeData(file));
             }
           }
@@ -179,6 +208,7 @@ export async function useSafeMultiFileAuthState(folder) {
 
 // מחכה שכל הכתיבות של כל החשבונות יסתיימו (עם תקרת זמן)
 export async function flushAllAuthStates(timeoutMs = 5000) {
+  await Promise.allSettled([...dirtyFlushers].map((fn) => fn()));
   const deadline = Date.now() + timeoutMs;
   while (pendingAll.size && Date.now() < deadline) {
     await Promise.race([Promise.allSettled([...pendingAll]), new Promise((r) => setTimeout(r, deadline - Date.now()))]);

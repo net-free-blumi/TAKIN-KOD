@@ -1754,6 +1754,7 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
       } else {
         if (undecryptedGroupIds.has(failKey)) {
           g.recovered = (g.recovered || 0) + 1;
+          m.__recoveredAfterRetry = true; // הודעה שהשולח שלח שוב אחרי כישלון פענוח - לא ישנה, רק התעכבה
           g.recoverSec = Math.max(g.recoverSec || 0, Math.round((Date.now() - undecryptedGroupIds.get(failKey)) / 1000));
           undecryptedGroupIds.delete(failKey);
         }
@@ -1789,7 +1790,8 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
     if (m.key.fromMe && !isGroup) continue;
 
     // הודעות שהגיעו באיחור (אחרי ניתוק / אתחול): קבוצה מעל 3 דקות, פרטי מעל 15. לא שולחים מהן נסיעות
-    if (isStaleMessage(m, isGroup)) {
+    // הודעה שחזרה מפוענחת אחרי בקשת שליחה חוזרת מקבלת עד 10 דקות (היא נשלחה בזמן, רק הפענוח התעכב)
+    if (isStaleMessage(m, isGroup) && !(m.__recoveredAfterRetry && messageAgeSec(m) < 10 * 60)) {
       noteStaleSkipped();
       continue;
     }
