@@ -811,12 +811,17 @@ setInterval(() => {
   try {
     for (const [phone, st] of Object.entries(getAllUserSearches())) if (st?.active) groupDiag(cleanPhone(phone));
   } catch (e) {}
+  // כל נהג מחובר מופיע בסיכום (גם בלי חיפוש פעיל), כדי לראות שהודעות מהקבוצות שלו מגיעות בכלל
+  try {
+    for (const d of getAllSessionsSummary().drivers || []) if (d.status === "connected") groupDiag(cleanPhone(d.phone));
+  } catch (e) {}
   for (const [phone, g] of groupDiagByDriver) {
     const ok = g.total - g.undecrypted - g.stale;
     const rc = takeDriverRawGroupCount(phone);
     const raw = rc ? rc.raw - rc.skipped : null; // הודעות חיות (בלי מצבור ישן שדולג)
     console.log(`📥 [קבוצות נהג ${phone}] 10 דק': הגיעו מוואטסאפ ${rc?.raw ?? "?"}${rc?.skipped ? ` (מתוכן ${rc.skipped} מצבור ישן שדולג, האחרונה בת ${rc.lastSkipAgeMin} דק')` : ""} | עובדו ${g.total} | תקינות ${ok} | לא פוענחו ${g.undecrypted}${g.undecrypted ? ` (${g.lastStub})` : ""} | באיחור ${g.stale}`);
-    if (g.total || !isDriverSessionConnected(phone)) continue;
+    // תיקון אוטומטי רק לנהג עם חיפוש פעיל (נהג בלי חיפוש רק מופיע בסיכום)
+    if (g.total || !isDriverSessionConnected(phone) || !getAllUserSearches()[phone]?.active) continue;
     if (raw >= 20) {
       // הודעות הגיעו מוואטסאפ אבל לא עברו עיבוד: החיבור של הנהג תקוע - מתחברים מחדש (אותם פרטים, שניות ספורות)
       restartDriverSocket(phone, `${raw} הודעות קבוצה הגיעו ולא עובדו ב-10 דקות`);
