@@ -330,12 +330,12 @@ let backlogSkipLogAt = 0;
 function requestNextOfflineBatch(sock) {
   clearTimeout(sock.__offlineBatchTimer);
   sock.__offlineBatchTimer = setTimeout(async () => {
-    if (sock.ws?.isOpen === false) return;
+    if (sock.ws?.isOpen === false || sock.__offlineDoneAt) return;
     try {
       await sock.sendNode({ tag: "ib", attrs: {}, content: [{ tag: "offline_batch", attrs: { count: "100" } }] });
       sock.__offlineBatchesRequested = (sock.__offlineBatchesRequested || 0) + 1;
       if (sock.__offlineBatchesRequested % 20 === 1) {
-        console.log(`📦 [מצבור] ביקשנו מוואטסאפ את החבילה הבאה של הודעות ישנות (${sock.__offlineBatchesRequested} עד עכשיו בחיבור הזה, האחרונה בת ${Math.round((sock.__lastSkipAgeSec || 0) / 60)} דק')`);
+        console.log(`📦 [מצבור] ${String(sock.user?.id || "").split("@")[0].split(":")[0]} ביקשנו מוואטסאפ את החבילה הבאה של המצבור (${sock.__offlineBatchesRequested} עד עכשיו בחיבור הזה)`);
       }
     } catch (e) {}
   }, 2000);
@@ -347,6 +347,23 @@ function fastSkipOldGroupBacklog(sock) {
   if (!ws?.listeners || typeof sock.sendMessageAck !== "function") return;
   // אבחון: האם וואטסאפ מודיע שיש מצבור, ומתי הוא נגמר (אחרי זה הודעות חיות אמורות להגיע רגיל)
   const who = () => String(sock.user?.id || "").split("@")[0].split(":")[0] || "?";
+  // כל פריט מהמצבור (הודעה, אישור קריאה, התראה, סטטוס, שיחה) - כשהחבילה נגמרת מבקשים את הבאה.
+  // קודם ביקשנו רק אחרי הודעות קבוצה ישנות, ומצבור שהתחיל באישורים/התראות נתקע לתמיד (נהגים 381, 040: אפס הודעות)
+  ws.on("frame", (node) => {
+    if (node?.attrs?.offline === undefined || sock.__offlineDoneAt) return;
+    sock.__lastOfflineNodeAt = Date.now();
+    requestNextOfflineBatch(sock);
+  });
+  ws.on("CB:ib,,offline_preview", () => {
+    // שומר: אם חבילה לא הגיעה בכלל (10 שניות בלי פריט מהמצבור) מבקשים שוב, עד שוואטסאפ אומר שהמצבור נגמר
+    clearInterval(sock.__offlineWatchdog);
+    sock.__lastOfflineNodeAt = Date.now();
+    sock.__offlineWatchdog = setInterval(() => {
+      if (sock.__offlineDoneAt || sock.ws?.isOpen === false) return clearInterval(sock.__offlineWatchdog);
+      if (Date.now() - (sock.__lastOfflineNodeAt || 0) > 10000) { sock.__lastOfflineNodeAt = Date.now(); requestNextOfflineBatch(sock); }
+    }, 5000);
+    sock.__offlineWatchdog.unref?.();
+  });
   ws.on("CB:ib,,offline_preview", (node) => {
     const p = (node?.content || []).find((x) => x?.tag === "offline_preview")?.attrs || {};
     console.log(`📬 [מצבור ${who()}] וואטסאפ מודיע על מצבור: ${JSON.stringify(p)}`);
