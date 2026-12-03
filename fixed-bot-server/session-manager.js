@@ -345,6 +345,17 @@ function requestNextOfflineBatch(sock) {
 function fastSkipOldGroupBacklog(sock) {
   const ws = sock?.ws;
   if (!ws?.listeners || typeof sock.sendMessageAck !== "function") return;
+  // אבחון: האם וואטסאפ מודיע שיש מצבור, ומתי הוא נגמר (אחרי זה הודעות חיות אמורות להגיע רגיל)
+  const who = () => String(sock.user?.id || "").split("@")[0].split(":")[0] || "?";
+  ws.on("CB:ib,,offline_preview", (node) => {
+    const p = (node?.content || []).find((x) => x?.tag === "offline_preview")?.attrs || {};
+    console.log(`📬 [מצבור ${who()}] וואטסאפ מודיע על מצבור: ${JSON.stringify(p)}`);
+  });
+  ws.on("CB:ib,,offline", (node) => {
+    const p = (node?.content || []).find((x) => x?.tag === "offline")?.attrs || {};
+    sock.__offlineDoneAt = Date.now();
+    console.log(`📭 [מצבור ${who()}] המצבור נגמר (${p.count ?? "?"} פריטים) - מעכשיו רק הודעות חיות`);
+  });
   const original = ws.listeners("CB:message");
   if (!original.length) return;
   ws.removeAllListeners("CB:message");
@@ -352,6 +363,8 @@ function fastSkipOldGroupBacklog(sock) {
     const a = node?.attrs || {};
     // אבחון: כמה הודעות קבוצה הגיעו מוואטסאפ לחיבור הזה בכלל (לפני פענוח ועיבוד)
     if (String(a.from || "").endsWith("@g.us")) sock.__rawGroupNodes = (sock.__rawGroupNodes || 0) + 1;
+    else sock.__rawOtherNodes = (sock.__rawOtherNodes || 0) + 1;
+    if (a.offline !== undefined) sock.__rawOfflineNodes = (sock.__rawOfflineNodes || 0) + 1;
     const age = Math.floor(Date.now() / 1000) - Number(a.t || 0);
     if (a.offline !== undefined && String(a.from || "").endsWith("@g.us") && Number(a.t) && age > BACKLOG_SKIP_AGE_SEC) {
       try {
@@ -1366,9 +1379,11 @@ export async function ensureDriverActive(phone, why = "") {
 export function takeDriverRawGroupCount(phone) {
   const sock = driverSessions.get(cleanPhone(phone))?.sock;
   if (!sock) return null;
-  const r = { raw: sock.__rawGroupNodes || 0, skipped: sock.__skippedGroupNodes || 0, lastSkipAgeMin: Math.round((sock.__lastSkipAgeSec || 0) / 60) };
+  const r = { other: sock.__rawOtherNodes || 0, offline: sock.__rawOfflineNodes || 0, offlineDone: !!sock.__offlineDoneAt, raw: sock.__rawGroupNodes || 0, skipped: sock.__skippedGroupNodes || 0, lastSkipAgeMin: Math.round((sock.__lastSkipAgeSec || 0) / 60) };
   sock.__rawGroupNodes = 0;
   sock.__skippedGroupNodes = 0;
+  sock.__rawOtherNodes = 0;
+  sock.__rawOfflineNodes = 0;
   return r;
 }
 

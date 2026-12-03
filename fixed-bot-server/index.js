@@ -819,7 +819,7 @@ setInterval(() => {
     const ok = g.total - g.undecrypted - g.stale;
     const rc = takeDriverRawGroupCount(phone);
     const raw = rc ? rc.raw - rc.skipped : null; // הודעות חיות (בלי מצבור ישן שדולג)
-    console.log(`📥 [קבוצות נהג ${phone}] 10 דק': הגיעו מוואטסאפ ${rc?.raw ?? "?"}${rc?.skipped ? ` (מתוכן ${rc.skipped} מצבור ישן שדולג, האחרונה בת ${rc.lastSkipAgeMin} דק')` : ""} | עובדו ${g.total} | תקינות ${ok} | לא פוענחו ${g.undecrypted}${g.undecrypted ? ` (${g.lastStub})` : ""} | באיחור ${g.stale}`);
+    console.log(`📥 [קבוצות נהג ${phone}] 10 דק': הגיעו מוואטסאפ ${rc?.raw ?? "?"}${rc?.skipped ? ` (מתוכן ${rc.skipped} מצבור ישן שדולג, האחרונה בת ${rc.lastSkipAgeMin} דק')` : ""} | פרטיות/אחרות ${rc?.other ?? "?"} | מסומנות מצבור ${rc?.offline ?? "?"} | מצבור נגמר: ${rc ? (rc.offlineDone ? "כן" : "לא") : "?"} | עובדו ${g.total} | תקינות ${ok} | לא פוענחו ${g.undecrypted}${g.undecrypted ? ` (${g.lastStub})` : ""} | באיחור ${g.stale}`);
     // תיקון אוטומטי רק לנהג עם חיפוש פעיל (נהג בלי חיפוש רק מופיע בסיכום)
     if (g.total || !isDriverSessionConnected(phone) || !getAllUserSearches()[phone]?.active) continue;
     if (raw >= 20) {
