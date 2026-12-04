@@ -404,9 +404,44 @@ function fastSkipOldGroupBacklog(sock) {
   });
 }
 
+// הלוג של Baileys שקט, חוץ משליחה חוזרת של הודעות. "ממתין להודעה זו" אצל מי שקיבל = הטלפון שלו לא פענח
+// וביקש שליחה חוזרת. בלי השורות האלה אין דרך לדעת אם הבקשה הגיעה ומה קרה איתה.
+const RETRY_EVENTS = new Map([
+  ["recv retry request", "🔁 [שליחה חוזרת] מכשיר ביקש שוב הודעה ששלחנו"],
+  ["recv retry request, but message not available", "⚠️ [שליחה חוזרת] ביקשו שוב הודעה שכבר לא שמורה אצלנו"],
+  ["failed to inject session from retry receipt", "⚠️ [שליחה חוזרת] תיקון ההצפנה מול המכשיר נכשל"],
+  ["reg id mismatch on retry without bundle, deleting session", "⚠️ [שליחה חוזרת] המכשיר הוחלף, מתחילים הצפנה מחדש"],
+  ["base key collision on retry, forcing fresh session", "⚠️ [שליחה חוזרת] התנגשות מפתחות, מתחילים הצפנה מחדש"],
+  ["reached retry limit, clearing", "❌ [שליחה חוזרת] נגמרו הנסיונות, ההודעה לא פוענחה אצל המקבל"],
+  ["reached retry limit with new retry manager, clearing", "❌ [שליחה חוזרת] נגמרו הנסיונות, ההודעה לא פוענחה אצל המקבל"],
+]);
+function retryLogger(bindings = {}) {
+  const note = (obj, msg) => {
+    const text = typeof obj === "string" ? obj : msg;
+    const label = text && RETRY_EVENTS.get(text);
+    if (!label) return;
+    const a = obj?.attrs || {};
+    const who = String(a.participant || obj?.participant || a.from || obj?.key?.remoteJid || obj?.jid || "").split("@")[0].slice(-4);
+    const chat = String(obj?.key?.remoteJid || a.from || obj?.jid || "");
+    const kind = chat.endsWith("@g.us") ? "קבוצה" : "פרטי";
+    const id = String(obj?.key?.id || obj?.msgId || a.id || obj?.id || "").slice(0, 10);
+    console.log(`${label} | ${kind} | מכשיר ...${who}${obj?.retryCount ? ` | נסיון ${obj.retryCount}` : ""}${id ? ` | ${id}` : ""}`);
+  };
+  return {
+    level: "info", // לא "debug": אחרת Baileys מחשב שורות לוג על כל פריים לא מטופל
+    child: (more) => retryLogger({ ...bindings, ...more }),
+    trace() {},
+    debug: note,
+    info: note,
+    warn: note,
+    error() {},
+    fatal() {},
+  };
+}
+
 // יצירת סוקט אחידה לבוט הראשי ולנהגים עם KeepAlive עמיד למניעת ניתוקי סרק
 function buildSocket(version, state) {
-  const logger = pino({ level: "silent" });
+  const logger = retryLogger();
   const sock = makeWASocket({
     version,
     auth: {

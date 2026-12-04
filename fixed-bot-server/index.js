@@ -2,7 +2,7 @@ import cron from "node-cron";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { nonRideReason, normalizeText, extractPrice, isSearchCommand, isStopCommand, hasStopWord, extractRequestPhone, parseDriverCommand, processDriverCommand, rideMatches, matchesAnySearch, findPlaces, extractDispatcherContact, buildQuotedRideMessage, noPrivateRequest } from "./matcher.js";
+import { nonRideReason, normalizeText, extractPrice, isSearchCommand, isStopCommand, hasStopWord, extractRequestPhone, parseDriverCommand, processDriverCommand, rideMatches, matchesAnySearch, findPlaces, extractDispatcherContact, buildQuotedRideMessage, noPrivateRequest, privateRequestOnly } from "./matcher.js";
 import { createDeduper } from "./dedupe.js";
 import { isCommandDisabled, disabledReplyText } from "./bot-texts.js";
 import { startDashboard, recordEvent, recordError, getRecentEvents, getErrorReports } from "./dashboard-api.js";
@@ -485,18 +485,23 @@ async function sendWhatsAppClaim(info, phone, { claimText = "תן", privateOnly 
   if (requestPhone) {
     targets.set(`${requestPhone}@s.whatsapp.net`, requestPhone);
   } else {
-    if (!privateOnly && info.groupJid) {
-      result.sentInGroup = await sendRideClaimReply(sock, info.groupJid, text, quote);
-    }
+    const senderName = info.senderName || info.rideData?.senderName || "";
     // "לא לבקש באישי" (בהודעה או בשם של הסדרן בוואטסאפ): רק תגובה בקבוצה, בלי פנייה בפרטי
-    result.groupOnly = !privateOnly && Boolean(info.groupJid) && noPrivateRequest(rawText, info.senderName || info.rideData?.senderName || "");
+    result.groupOnly = !privateOnly && Boolean(info.groupJid) && noPrivateRequest(rawText, senderName);
+    // "לאישי" / "באישי" / "רק בפרטי": רק בפרטי, בלי תגובה בקבוצה
+    const askedPrivate = !privateOnly && !result.groupOnly && Boolean(info.groupJid) && privateRequestOnly(rawText, senderName);
     if (!result.groupOnly) {
       addPhone(info.senderPhone);
       addPhone(extractDispatcherContact(info));
     }
     // סדרן עם מספר מוסתר: אפשר לפנות אליו בפרטי דרך ה-LID
-    if (privateOnly && !targets.size && String(info.senderJid || "").endsWith("@lid")) {
+    if ((privateOnly || askedPrivate) && !targets.size && String(info.senderJid || "").endsWith("@lid")) {
       targets.set(info.senderJid, "סדרן עם מספר מוסתר");
+    }
+    // ביקש בפרטי אבל אין לנו לאן לפנות בפרטי: עדיף בקבוצה מאשר לפספס את הנסיעה
+    result.privateRequested = askedPrivate && targets.size > 0;
+    if (!privateOnly && !result.privateRequested && info.groupJid) {
+      result.sentInGroup = await sendRideClaimReply(sock, info.groupJid, text, quote);
     }
   }
 
@@ -505,6 +510,10 @@ async function sendWhatsAppClaim(info, phone, { claimText = "תן", privateOnly 
       result.sentDirect = true;
       result.sentDirectPhones.push(label);
     }
+  }
+  // ביקש בפרטי והשליחה בפרטי נכשלה: בקבוצה, כדי לא לפספס
+  if (result.privateRequested && !result.sentDirect && info.groupJid) {
+    result.sentInGroup = await sendRideClaimReply(sock, info.groupJid, text, quote);
   }
   result.sent = result.sentInGroup || result.sentDirect;
   if (result.sent) {

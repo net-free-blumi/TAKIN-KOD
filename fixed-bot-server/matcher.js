@@ -1087,6 +1087,26 @@ const NO_PRIVATE_RE = /(?:לא|אין|בלי|אסור)\s*(?:ל?בקש\S*|לפנ�
 export function noPrivateRequest(text = "", senderName = "") {
   return NO_PRIVATE_RE.test(String(text || "")) || NO_PRIVATE_RE.test(String(senderName || ""));
 }
+
+// ההפך: הסדרן ביקש לבקש רק בפרטי ("לאישי", "באישי", "רק בפרטי", "לבקש באישי") - בלי תגובה בקבוצה.
+// לא כש"לא לבקש באישי", ולא כשמותר גם וגם ("באישי או בקבוצה")
+// שורה שהיא רק "לאישי" / "באישי בלבד" / "רק בפרטי", או "לבקש / בקשות / פניות באישי" בתוך שורה.
+// לא "בפרטי לאחר אישור" (הבקשה בקבוצה, הפרטים אחר כך)
+const ASK = "(?:רק|לבקש|בקשות|פניות|לפנות|תגובות|לשלוח|בקשה)";
+const PRIVATE_WORD = "(?:ב|ל)(?:אישי|פרטי)";
+const PRIVATE_LINE_RE = new RegExp(`^(?:${ASK}\\s*)*${PRIVATE_WORD}(?:\\s*בלבד)?$`);
+const PRIVATE_ASK_RE = new RegExp(`(?<![א-ת])${ASK}\\s*(?:רק\\s*)?${PRIVATE_WORD}(?![א-ת])(?!\\s*(?:לאחר|אחרי|אחר))`);
+const EITHER_RE = /(?:או|\/)\s*(?:ב|ל)?קבוצה|(?:ב|ל)?קבוצה\s*(?:או|\/)/;
+function asksPrivate(text) {
+  const lines = String(text || "").split(/\n/).map((l) => l.replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim());
+  return lines.some((l) => PRIVATE_LINE_RE.test(l) || PRIVATE_ASK_RE.test(l));
+}
+export function privateRequestOnly(text = "", senderName = "") {
+  const t = String(text || "");
+  const name = String(senderName || "");
+  if (noPrivateRequest(t, name) || EITHER_RE.test(t)) return false;
+  return asksPrivate(t) || asksPrivate(name);
+}
 // שורת פרסומת ("צרף את המספר לקבוצות", "מנהל קבוצה?") - מספר בה הוא לא של הסדרן
 const AD_LINE_RE = /צרף|צרפו|הוסף|הוסיפו|לקבוצות|מנהל\s*קבוצה|מנהלי\s*קבוצות|לפרסום|שפע\s*של\s*עבודה|להצטרפות|הצטרפו/;
 
