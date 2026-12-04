@@ -79,16 +79,18 @@ const appLinkMessage = () =>
   `⬇️ *להורדה:*\n${typeof window !== 'undefined' ? window.location.origin : 'https://nsiot.vercel.app'}/app\n\n` +
   `נכנסים עם מספר הטלפון ועם הקוד שהבוט שולח כאן. כבר מותקנת? מתקינים מעליה, שום דבר לא נמחק.`;
 
-// עדכון חדש לאפליקציה: הגרסה ומה חדש מתוך public/app-version.json
+// עדכון חדש לאפליקציה: מה חדש מתוך public/app-version.json, שמתעדכן בכל גרסה (driver-app/release.mjs)
 interface AppVersionInfo { version: string; notes?: string[] }
 const appUpdateMessage = (info: AppVersionInfo | null) => {
   const link = `${typeof window !== 'undefined' ? window.location.origin : 'https://nsiot.vercel.app'}/app`;
-  const notes = (info?.notes || []).slice(0, 6).map((n) => `• ${n}`).join('\n');
+  const notes = (info?.notes || []).slice(0, 8).join('\n');
   return (
-    `🆕 *יצא עדכון לאפליקציה${info?.version ? ` · גרסה ${info.version}` : ''}*\n\n` +
-    (notes ? `*מה חדש:*\n${notes}\n\n` : '') +
-    `⬇️ *לעדכון:*\n${link}\n\n` +
-    `מתקינים מעל הגרסה הקיימת, שום דבר לא נמחק.`
+    `📲 *אם לא הורדתם את האפליקציה, רוצו עכשיו להוריד!*\n` +
+    `אם הורדתם, ממליץ לכם מאוד לעדכן לגרסה החדשה${info?.version ? ` (${info.version})` : ''}.\n\n` +
+    `*נוספו תיקונים חדשים:*\n` +
+    (notes ? `${notes}\n\n` : '\n') +
+    `⬇️ *קישור לעדכון:*\n${link}\n\n` +
+    `בהצלחה,\nנסיעות בוט 🚕`
   );
 };
 
