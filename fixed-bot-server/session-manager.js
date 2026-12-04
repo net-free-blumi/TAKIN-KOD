@@ -414,6 +414,9 @@ const RETRY_EVENTS = new Map([
   ["base key collision on retry, forcing fresh session", "⚠️ [שליחה חוזרת] התנגשות מפתחות, מתחילים הצפנה מחדש"],
   ["reached retry limit, clearing", "❌ [שליחה חוזרת] נגמרו הנסיונות, ההודעה לא פוענחה אצל המקבל"],
   ["reached retry limit with new retry manager, clearing", "❌ [שליחה חוזרת] נגמרו הנסיונות, ההודעה לא פוענחה אצל המקבל"],
+  ["error in sending message again", "❌ [שליחה חוזרת] השליחה החוזרת נכשלה"],
+  ["will not send message again, as sent too many times", "❌ [שליחה חוזרת] כבר נשלחה שוב יותר מדי פעמים, לא שולחים"],
+  ["recv retry for not fromMe message", "ℹ️ [שליחה חוזרת] ביקשו שוב הודעה שלא אנחנו שלחנו"],
 ]);
 function retryLogger(bindings = {}) {
   const note = (obj, msg) => {
@@ -421,11 +424,12 @@ function retryLogger(bindings = {}) {
     const label = text && RETRY_EVENTS.get(text);
     if (!label) return;
     const a = obj?.attrs || {};
-    const who = String(a.participant || obj?.participant || a.from || obj?.key?.remoteJid || obj?.jid || "").split("@")[0].slice(-4);
+    const who = String(a.participant || obj?.participant || obj?.key?.participant || a.from || obj?.key?.remoteJid || obj?.jid || "").split("@")[0].slice(-4);
     const chat = String(obj?.key?.remoteJid || a.from || obj?.jid || "");
     const kind = chat.endsWith("@g.us") ? "קבוצה" : "פרטי";
     const id = String(obj?.key?.id || obj?.msgId || a.id || obj?.id || "").slice(0, 10);
-    console.log(`${label} | ${kind} | מכשיר ...${who}${obj?.retryCount ? ` | נסיון ${obj.retryCount}` : ""}${id ? ` | ${id}` : ""}`);
+    const why = obj?.trace ? ` | ${String(obj.trace).split("\n")[0].slice(0, 120)}` : obj?.error?.message ? ` | ${String(obj.error.message).slice(0, 120)}` : "";
+    console.log(`${label} | ${kind} | מכשיר ...${who}${obj?.retryCount ? ` | נסיון ${obj.retryCount}` : ""}${id ? ` | ${id}` : ""}${why}`);
   };
   return {
     level: "info", // לא "debug": אחרת Baileys מחשב שורות לוג על כל פריים לא מטופל
@@ -434,7 +438,7 @@ function retryLogger(bindings = {}) {
     debug: note,
     info: note,
     warn: note,
-    error() {},
+    error: note,
     fatal() {},
   };
 }
