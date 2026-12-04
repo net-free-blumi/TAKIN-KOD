@@ -231,6 +231,8 @@ export function normalizeStatusPayload(raw: any): StatusPayload {
       uptime,
       pm2: raw.server?.pm2 || 'wa-bot',
       node: raw.server?.node || 'Node',
+      // בלי זה הלוח הציג "1 ליבות" ואחוז עומס כפול בשרת עם 2 ליבות
+      cores: Number(raw.server?.cores ?? raw.cores) || undefined,
     },
     stats,
     settings: raw.settings || {
