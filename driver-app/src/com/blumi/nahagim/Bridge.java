@@ -86,6 +86,123 @@ final class Bridge {
         });
     }
 
+    private static final int UPLOAD_PART = 3 * 349525; // the server's MEDIA_PART: base64 parts join cleanly
+    private static final long MAX_UPLOAD = 16L * 1024 * 1024;
+
+    /**
+     * Picks a picture, video or file and sends it to the chat from the driver's WhatsApp, in encrypted parts.
+     * The page gets progress through onNativeProgress, then one reply: 200, 499 = cancelled, or an error.
+     */
+    @JavascriptInterface
+    public void sendFile(int id, String chat, String caption) {
+        if (chat == null || chatNetwork.isShutdown()) return;
+        activity.pickFile(uri -> {
+            if (uri == null) {
+                activity.reply(id, "{\"status\":499,\"body\":{}}");
+                return;
+            }
+            chatNetwork.execute(() -> activity.reply(id, upload(id, uri, chat, caption == null ? "" : caption).toString()));
+        });
+    }
+
+    private JSONObject upload(int id, android.net.Uri uri, String chat, String caption) {
+        android.content.ContentResolver resolver = activity.getContentResolver();
+        try {
+            String name = "קובץ";
+            long size = -1;
+            try (android.database.Cursor c = resolver.query(uri, null, null, null, null)) {
+                if (c != null && c.moveToFirst()) {
+                    int n = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME);
+                    int s = c.getColumnIndex(android.provider.OpenableColumns.SIZE);
+                    if (n >= 0 && !c.isNull(n)) name = c.getString(n);
+                    if (s >= 0 && !c.isNull(s)) size = c.getLong(s);
+                }
+            }
+            if (size > MAX_UPLOAD) return error(413, "הקובץ גדול מדי. אפשר עד 16MB.");
+            String mime = resolver.getType(uri);
+            if (mime == null) mime = "application/octet-stream";
+            byte[] data;
+            try (java.io.InputStream in = resolver.openInputStream(uri)) {
+                if (in == null) return error(400, "אי אפשר לקרוא את הקובץ");
+                java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                byte[] buffer = new byte[65536];
+                for (int n; (n = in.read(buffer)) != -1; ) {
+                    out.write(buffer, 0, n);
+                    if (out.size() > MAX_UPLOAD) return error(413, "הקובץ גדול מדי. אפשר עד 16MB.");
+                }
+                data = out.toByteArray();
+            }
+            if (data.length == 0) return error(400, "הקובץ ריק");
+            int parts = (data.length + UPLOAD_PART - 1) / UPLOAD_PART;
+            String upload = SecureChannel.newRequestId();
+            JSONObject answer = null;
+            for (int part = 0; part < parts; part++) {
+                int from = part * UPLOAD_PART;
+                int length = Math.min(UPLOAD_PART, data.length - from);
+                JSONObject args = new JSONObject()
+                        .put("chat", chat).put("upload", upload).put("part", part).put("parts", parts)
+                        .put("name", name).put("mime", mime).put("caption", caption)
+                        .put("data", java.util.Base64.getEncoder().encodeToString(java.util.Arrays.copyOfRange(data, from, from + length)));
+                answer = chats.call("upload", args.toString());
+                if (answer.optInt("status") != 200) return answer;
+                activity.progress(id, (part + 1) / (double) parts);
+            }
+            return answer;
+        } catch (IOException e) {
+            return statusOnly(0);
+        } catch (GeneralSecurityException e) {
+            return error(502, "החיבור המוצפן נכשל. חבר מחדש את הצ'אטים.");
+        } catch (JSONException | RuntimeException e) {
+            return error(400, "אי אפשר לשלוח את הקובץ הזה");
+        }
+    }
+
+    private static JSONObject error(int status, String message) {
+        try {
+            return new JSONObject().put("status", status).put("body", new JSONObject().put("error", message));
+        } catch (JSONException e) {
+            return new JSONObject();
+        }
+    }
+
+    private static JSONObject statusOnly(int status) {
+        try {
+            return new JSONObject().put("status", status);
+        } catch (JSONException e) {
+            return new JSONObject();
+        }
+    }
+
+    @JavascriptInterface
+    public boolean contactsAllowed() {
+        return activity.contactsAllowed();
+    }
+
+    @JavascriptInterface
+    public void askContacts() {
+        activity.askContacts();
+    }
+
+    /**
+     * Names as saved in the driver's contacts, for the given numbers (972..., digits only).
+     * Returns {"972...": "name"}; numbers that are not saved are left out. Nothing leaves the phone.
+     */
+    @JavascriptInterface
+    public String contactNames(String numbersJson) {
+        JSONObject names = new JSONObject();
+        if (!Contacts.allowed(activity) || numbersJson == null) return names.toString();
+        try {
+            org.json.JSONArray numbers = new org.json.JSONArray(numbersJson);
+            for (int i = 0; i < numbers.length() && i < 50; i++) {
+                String name = Contacts.name(activity, numbers.optString(i));
+                if (!name.isEmpty()) names.put(numbers.optString(i), name);
+            }
+        } catch (JSONException | RuntimeException e) {
+            // Without names the chat shows the WhatsApp name, as before
+        }
+        return names.toString();
+    }
+
     @JavascriptInterface
     public void forgetChats() {
         session.setChatKey(session.token(), "");
@@ -142,6 +259,7 @@ final class Bridge {
                 .put("speech", settings.speech())
                 .put("soundMuted", settings.soundMuted())
                 .put("speechMode", settings.speechMode())
+                .put("alertSound", settings.alertSound())
                 .put("speakPrice", settings.speakPrice())
                 .put("speakScreenOff", settings.speakScreenOff())
                 .put("speechRate", settings.speechRate())
@@ -291,6 +409,18 @@ final class Bridge {
                 activity.reply(id, "{\"status\":0}");
             }
         });
+    }
+
+    @JavascriptInterface
+    public void setAlertSound(String mode) {
+        if ("tok".equals(mode) || "read".equals(mode)) settings.setAlertSound(mode);
+        if ("tok".equals(mode)) Speech.get(activity).stop();
+    }
+
+    /** A sample of the short sound, from the settings screen. */
+    @JavascriptInterface
+    public void playTok() {
+        Speech.get(activity).tok(true);
     }
 
     @JavascriptInterface

@@ -2,7 +2,7 @@
 // הטלפון נלקח תמיד מהטוקן ולעולם לא מהבקשה, כך שנהג רואה ופועל רק בשם עצמו.
 // התראות: long-poll. השרת מחזיק את הבקשה ועונה ברגע שמגיעה נסיעה, בלי צורך ב-Firebase.
 import crypto from "node:crypto";
-import { createDriverChats } from "./driver-app-chats.js";
+import { createDriverChats, findPhones } from "./driver-app-chats.js";
 import { FilterError, cleanClaimText, parseFilters, readFilters, rejectReason } from "./driver-app-filters.js";
 import { createDriverAppStore } from "./driver-app-store.js";
 import { AppError, createDriverAuth, normalizeMobile } from "./driver-app-auth.js";
@@ -71,6 +71,8 @@ export function createDriverApp({
   suggestUpdate = async () => false,
   onError = console.error,
   now = Date.now,
+  // הסדרן אישר לנהג נסיעה: הודעה גם בבוט בוואטסאפ. (phone, ride) -> Promise
+  onApproved = async () => {},
 }) {
   const store = createDriverAppStore(dir, { onError });
   const auth = createDriverAuth({ store, canUseApp: isApproved, isBotOnline, sendCode, onError, now });
@@ -413,7 +415,25 @@ export function createDriverApp({
     }
   }
 
-  // הסדרן אישר: "ק", "קיבלת", "שלך"... בפרטי, מהסדרן של נסיעה שהנהג ביקש. רק סימון, בלי לשמור תוכן
+  // ציטוט, הודעה זמנית וכו': ההודעה עצמה
+  function unwrapMessage(message) {
+    let m = message;
+    for (let i = 0; i < 4 && m; i++) {
+      const inner = m.ephemeralMessage?.message || m.viewOnceMessage?.message || m.viewOnceMessageV2?.message || m.deviceSentMessage?.message;
+      if (!inner) break;
+      m = inner;
+    }
+    return m;
+  }
+
+  // מספרי טלפון בהודעה של הסדרן: בטקסט או בכרטיס איש קשר
+  function customerPhones(message, text) {
+    const contacts = message?.contactsArrayMessage?.contacts || (message?.contactMessage ? [message.contactMessage] : []);
+    const vcards = contacts.flatMap((c) => String(c?.vcard || "").split(/\r?\n/).filter((l) => /TEL/i.test(l)).map((l) => l.slice(l.lastIndexOf(":") + 1)));
+    return findPhones([text.slice(0, 500), ...vcards].join(" , "));
+  }
+
+  // הסדרן אישר: "ק", "קיבלת", "שלך"... או שלח מספר של לקוח, בפרטי, מהסדרן של נסיעה שהנהג ביקש. רק סימון, בלי לשמור תוכן
   function detectApproval(upsert, rawPhone) {
     try {
       if (upsert?.type !== "notify") return;
@@ -426,20 +446,31 @@ export function createDriverApp({
         if (m?.key?.fromMe || !m.message) continue;
         const jid = String(m.key.remoteJid || "");
         if (!/@(s\.whatsapp\.net|lid)$/.test(jid)) continue;
-        const body = m.message.conversation || m.message.extendedTextMessage?.text || "";
+        const message = unwrapMessage(m.message);
+        const body = message?.conversation || message?.extendedTextMessage?.text || "";
         const text = String(body).trim();
-        if (!text || text.length > 40 || !APPROVAL_RE.test(text)) continue;
         const ids = [jid, m.key.senderPn, m.key.remoteJidAlt, m.key.participantPn]
           .filter(Boolean).map((j) => String(j).split("@")[0].split(":")[0]);
+        const word = text && text.length <= 40 && APPROVAL_RE.test(text);
+        const phones = word ? [] : customerPhones(message, text);
+        if (!word && !phones.length) continue;
         const ride = [...waiting].reverse().find((r) =>
           (r.contact && ids.includes(String(r.contact))) || (r.chatJid && ids.includes(String(r.chatJid).split("@")[0])));
         if (!ride) continue;
+        // הסדרן שלח מספר של לקוח (בטקסט או ככרטיס איש קשר) = הנסיעה שלך. לא המספר של הסדרן עצמו
+        const own = new Set([...ids, String(ride.contact || ""), String(phone)].filter((id) => /^972\d{8,9}$/.test(id)).map((id) => id.replace(/^972/, "0")));
+        if (!word && !phones.some((p) => !own.has(p))) continue;
         ride.status = "got";
         ride.approvedAt = now();
+        ride.approvedBy = word ? "word" : "phone";
         data.approvalSeq = Math.max(now(), (data.approvalSeq || 0) + 1);
         ride.approvalSeq = data.approvalSeq;
         store.changed(phone);
         for (const waiter of [...waiters.values()]) if (waiter.phone === phone) waiter.finish();
+        // תקלה בשליחה לוואטסאפ לא מבטלת את האישור באפליקציה
+        Promise.resolve()
+          .then(() => onApproved(phone, { from: ride.from || "", to: ride.to || "", spoken: ride.spoken || "", dispatcher: ride.dispatcher || "", contact: ride.contact || "", by: ride.approvedBy }))
+          .catch((err) => onError(err));
       }
     } catch (err) {
       onError(err);
@@ -480,7 +511,7 @@ export function createDriverApp({
         apprSeq: data.approvalSeq || 0,
         approvals: data.rides
           .filter((r) => r.approvalSeq > apprAfter && now() - r.approvedAt < NOTIFY_MAX_AGE_MS)
-          .map((r) => ({ id: r.id, from: r.from || "", to: r.to || "", spoken: r.spoken || "", dispatcher: r.dispatcher || "", group: r.group || "" })),
+          .map((r) => ({ id: r.id, from: r.from || "", to: r.to || "", spoken: r.spoken || "", dispatcher: r.dispatcher || "", group: r.group || "", by: r.approvedBy || "word" })),
         pubSeq: feed().seq,
         pubs: feed().items.filter((i) => i.seq > pubAfter),
       };

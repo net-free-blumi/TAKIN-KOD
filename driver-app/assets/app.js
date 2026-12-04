@@ -58,6 +58,7 @@
     more: 'M5 12h1M11.5 12h1M18 12h1',
     edit: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4',
     trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6',
+    clip: 'M20 11.5l-8.2 8.2a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8',
   };
 
   const state = {
@@ -212,6 +213,25 @@
       renderLogin();
     }
     const error = new Error(result.status === 0 ? 'אין חיבור לשרת' : result.body?.error || 'הפעולה נכשלה');
+    error.status = result.status;
+    throw error;
+  }
+
+  // בחירת תמונה, סרטון או קובץ ושליחה לצ'אט. null = הנהג ביטל
+  const progressOf = new Map();
+  window.onNativeProgress = (id, done) => progressOf.get(id)?.(done);
+  async function sendFile(chat, caption, onProgress) {
+    if (!native.sendFile) throw new Error('צריך לעדכן את האפליקציה כדי לשלוח קבצים');
+    const id = ++nextId;
+    if (onProgress) progressOf.set(id, onProgress);
+    const result = await new Promise((resolve) => {
+      pending.set(id, resolve);
+      native.sendFile(id, chat, caption || '');
+    });
+    progressOf.delete(id);
+    if (result.status === 200) return result.body;
+    if (result.status === 499) return null;
+    const error = new Error(result.status === 0 ? 'אין חיבור לשרת' : result.body?.error || 'הקובץ לא נשלח');
     error.status = result.status;
     throw error;
   }
@@ -384,6 +404,24 @@
     sheet(h('h2', null, title), filter, list);
   }
 
+  // שם הסדרן כמו באנשי הקשר בטלפון (נשאר בטלפון), ואם אין: השם מהקבוצה
+  const contactName = new Map();
+  window.addEventListener('focus', () => contactName.clear());
+  function dispatcherName(ride) {
+    const phone = String(ride.contact || '');
+    if (phone && native.contactNames && native.contactsAllowed && native.contactsAllowed()) {
+      if (!contactName.has(phone)) {
+        try {
+          contactName.set(phone, JSON.parse(native.contactNames(JSON.stringify([phone])))[phone] || '');
+        } catch {
+          contactName.set(phone, '');
+        }
+      }
+      if (contactName.get(phone)) return contactName.get(phone);
+    }
+    return ride.dispatcher || '';
+  }
+
   // הקראה
   function toggleSpeech() {
     // הושתק מההתראה ("🔇 השתק"): הלחיצה מחזירה את הקול
@@ -395,11 +433,12 @@
     }
     const on = !device().speech;
     native.setSpeech(on);
+    const tok = device().alertSound === 'tok';
     if (on) {
-      toast('צפצוף והקראה, כשהמסך דלוק');
-      if (device().voice === 'missing') voiceHelp();
+      toast(tok ? '"טוק" קצר על כל נסיעה, כשהמסך דלוק' : 'צפצוף והקראה, כשהמסך דלוק');
+      if (!tok && device().voice === 'missing') voiceHelp();
     } else {
-      toast('ההקראה כבויה');
+      toast(tok ? 'הצליל כבוי' : 'ההקראה כבויה');
     }
     render();
   }
@@ -560,7 +599,7 @@
     const card = h('article', { className: `ride${opts.full ? ' full' : ''}${telegram ? ' tg' : ''}` },
       telegram ? h('div', { className: 'source-tag' }, '✈️ טלגרם') : null,
       h('div', { className: 'top' },
-        button(`${ride.favorite ? '⭐ ' : ''}${ride.dispatcher ? `${ride.group} · ${ride.dispatcher}` : ride.group}`, () => groupSheet(ride), 'group group-link', `הקבוצה ${ride.group}`),
+        button(`${ride.favorite ? '⭐ ' : ''}${dispatcherName(ride) ? `${ride.group} · ${dispatcherName(ride)}` : ride.group}`, () => groupSheet(ride), 'group group-link', `הקבוצה ${ride.group}`),
         h('span', { className: ride.status === 'new' && Date.now() - ride.at < 120000 ? 'age fresh' : 'age' }, at)),
       route || price
         ? h('div', { className: 'headline' },
@@ -736,6 +775,8 @@
     if (approved) {
       const ride = state.mine.find((r) => r.id === approved) || state.rides.find((r) => r.id === approved);
       if (!ride) return toast('הנסיעה כבר לא ברשימה');
+      // כבר בדרך לצ'אט: בלי החלון "קיבלת" מעליו
+      if (ride.approvedAt > (Number(pref('approvalSeen', 0)) || 0)) setPref('approvalSeen', ride.approvedAt);
       if (chats.isPaired() && ride.canChat) return chats.openRide(ride);
       if (ride.contact) return native.whatsapp(String(ride.contact));
       return openRide(ride);
@@ -1063,7 +1104,36 @@
     // לא מוחקים לנהג את מה שהוא מקליד
     if (!typing()) render();
     if (!state.offline) openFromNotification();
+    if (!state.offline) announceApproval();
     if (!state.offline) offerUpdate();
+  }
+
+  // הסדרן אישר ("ק" או מספר של לקוח) כשהאפליקציה פתוחה: חלון גדול עם כניסה לצ'אט
+  const APPROVAL_FRESH_MS = 15 * 60 * 1000;
+  function announceApproval() {
+    const seen = Number(pref('approvalSeen', 0)) || 0;
+    const fresh = state.mine.filter((r) => r.status === 'got' && r.approvedAt > seen && Date.now() - r.approvedAt < APPROVAL_FRESH_MS);
+    if (!fresh.length) return;
+    const ride = fresh.reduce((a, b) => (b.approvedAt > a.approvedAt ? b : a));
+    setPref('approvalSeen', ride.approvedAt);
+    if (state.hidden) return;
+    const route = ride.spoken || (ride.from ? `${ride.from} ← ${ride.to}` : '');
+    const goChat = () => {
+      closeSheet();
+      if (chats.isPaired() && ride.canChat) return chats.openRide(ride);
+      if (ride.contact) return native.whatsapp(String(ride.contact));
+      return openRide(ride);
+    };
+    sheet(
+      h('div', { className: 'approved-sheet' },
+        h('div', { className: 'approved-mark' }, '🎉'),
+        h('h2', null, 'קיבלת! כנס לצ\'אט'),
+        route ? h('p', { className: 'approved-route' }, route) : null,
+        h('p', { className: 'muted' }, ride.approvedBy === 'phone'
+          ? `${dispatcherName(ride) || 'הסדרן'} שלח לך מספר של לקוח`
+          : `${dispatcherName(ride) || 'הסדרן'} אישר לך את הנסיעה`)),
+      button([icon('chat'), h('span', null, ' לצ\'אט עם הסדרן')], goChat, 'primary wide approved-go'),
+      button('אחר כך', closeSheet, 'link wide'));
   }
 
   // גרסה חדשה של האפליקציה: מציעים פעם אחת לכל גרסה (לא חובה). אחר כך זה נשאר כשורה בהגדרות
@@ -1157,6 +1227,7 @@
     pref, setPref, applySize, render, load, layout, toggleSpeech, voiceHelp, speak, rideCard,
     chatList: () => chats.list(),
     secure: (op, args) => secure(op, args),
+    sendFile: (chat, caption, onProgress) => sendFile(chat, caption, onProgress),
     chatsPaired: () => chats.isPaired(),
     me: () => state.me,
     // הנסיעה שביקשת מהסדרן הזה בשלוש השעות האחרונות (לתשובות המהירות בצ'אט)

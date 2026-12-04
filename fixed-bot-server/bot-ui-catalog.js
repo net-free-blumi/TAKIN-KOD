@@ -52,6 +52,7 @@ const SCREENS = [
   ["howClaim", "תפיסת נסיעה", "איך תופסים", () => ui.howClaimCard()],
   ["claimSent", "תפיסת נסיעה", "הבקשה נשלחה", () => ui.claimSentCard(`✋ *בקשת הנסיעה נשלחה. בהצלחה!*\n\n${V("פרטי השליחה")}`, "ID")],
   ["rideGot", "תפיסת נסיעה", "קיבלתי", () => ui.rideGotCard()],
+  ["dispatcherApproved", "תפיסת נסיעה", "הסדרן אישר לך", () => ui.dispatcherApprovedCard({ route: V("ריש לקיש, לרמה ב"), dispatcher: V("סדרן"), contact: V("972521234567"), by: "phone" })],
   ["rideMissedAsk", "תפיסת נסיעה", "לא קיבלתי: למחוק?", () => ui.rideMissedAskCard("ID")],
   ["rideRemoved", "תפיסת נסיעה", "נמחקה מהרשימה", () => ui.rideRemovedCard()],
   ["rideKept", "תפיסת נסיעה", "נשארת ברשימה", () => ui.rideKeptCard()],

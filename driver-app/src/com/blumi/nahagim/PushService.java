@@ -287,7 +287,9 @@ public final class PushService extends Service {
                     if (chat.optInt("unread") <= 0 || at <= since || last == null || last.optBoolean("me")) continue;
                     newest = Math.max(newest, at);
                     if (settings.chatMuted(chat.optString("id"))) continue;
-                    String name = chat.optString("name");
+                    // As saved in the driver's contacts, then the WhatsApp name, then the number
+                    String name = Contacts.name(this, chat.optString("phone"));
+                    if (name.isEmpty()) name = chat.optString("name");
                     if (name.isEmpty()) name = chat.optString("phone").replaceFirst("^972", "0");
                     Notifications.chat(this, chat.optString("id"), name.isEmpty() ? "הודעה חדשה" : name,
                             last.optString("text"), chat.optInt("unread"));

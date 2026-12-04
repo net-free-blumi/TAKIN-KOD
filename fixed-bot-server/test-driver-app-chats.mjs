@@ -1,0 +1,382 @@
+// בדיקות לצ'אטים באפליקציה: תמונות, סרטונים ומדבקות בערוץ המוצפן, ומספר מהסדרן כאישור נסיעה.
+//   node test-driver-app-chats.mjs
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import { EventEmitter } from "node:events";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { MEDIA_PART, createDriverChats, describeMedia, mediaMessageOf, uploadContent } from "./driver-app-chats.js";
+import { open, seal } from "./driver-app-secure.js";
+import { createDriverApp } from "./driver-app.js";
+import { describeRoute } from "./driver-app-route.js";
+import { dispatcherApprovedCard } from "./bot-ui.js";
+
+let passed = 0;
+const tests = [];
+const test = (name, fn) => tests.push([name, fn]);
+
+const PHONE = "972501234567";
+const DISPATCHER = "972521112222";
+
+const image = (extra = {}) => ({
+  imageMessage: {
+    url: "https://mmg.whatsapp.net/x", directPath: "/v/t62/x", mimetype: "image/jpeg",
+    mediaKey: new Uint8Array([1, 2, 3]), fileEncSha256: new Uint8Array([4]), fileSha256: new Uint8Array([5]),
+    fileLength: 1234, width: 800, height: 600, jpegThumbnail: new Uint8Array([9, 9, 9]), ...extra,
+  },
+});
+
+test("תמונה: מה מוצג, ומה צריך להורדה", () => {
+  const found = describeMedia(image({ caption: "הכתובת" }));
+  assert.deepEqual(found.show, { kind: "image", mime: "image/jpeg", w: 800, h: 600, size: 1234, thumb: "CQkJ", caption: "הכתובת" });
+  assert.equal(found.src.field, "imageMessage");
+  assert.equal(found.src.mediaKey, "AQID");
+  // חזרה לצורה ש-Baileys מוריד ממנה
+  const back = mediaMessageOf(found.src);
+  assert.deepEqual([...back.imageMessage.mediaKey], [1, 2, 3]);
+  assert.equal(back.imageMessage.directPath, "/v/t62/x");
+});
+
+test("מדבקה, סרטון, ומה לא מוצג", () => {
+  const sticker = describeMedia({ stickerMessage: { url: "u", directPath: "/d", mimetype: "image/webp", mediaKey: new Uint8Array([1]), isAnimated: true, width: 512, height: 512 } });
+  assert.equal(sticker.show.kind, "sticker");
+  assert.equal(sticker.show.animated, true);
+  assert.equal(sticker.show.thumb, undefined);
+  const video = describeMedia({ ephemeralMessage: { message: { videoMessage: { url: "u", directPath: "/d", mimetype: "video/mp4", mediaKey: new Uint8Array([1]), seconds: 12, fileLength: { toNumber: () => 5000 } } } } });
+  assert.deepEqual([video.show.kind, video.show.seconds, video.show.size], ["video", 12, 5000]);
+  // Lottie, בלי מפתח, טקסט: אין מדיה
+  assert.equal(describeMedia({ stickerMessage: { url: "u", mediaKey: new Uint8Array([1]), mimetype: "application/was", isLottie: true } }), null);
+  assert.equal(describeMedia({ imageMessage: { url: "u" } }), null);
+  assert.equal(describeMedia({ conversation: "שלום" }), null);
+});
+
+// ---------- הערוץ המוצפן, כמו בטלפון ----------
+
+function pairChats({ downloadMedia }) {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "chats-test-"));
+  const sock = { user: { id: `${PHONE}:3@s.whatsapp.net` }, ev: new EventEmitter() };
+  const chats = createDriverChats({
+    dir,
+    isActiveDevice: () => true,
+    getSession: () => ({ status: "connected", sock }),
+    getBotPhone: () => "972500000000",
+    getRide: () => null,
+    quoteForRide: () => null,
+    onError: () => {},
+    downloadMedia,
+  });
+  const device = { id: "dev1", phone: PHONE };
+  const client = crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const started = chats.start(device, { key: client.publicKey.export({ format: "der", type: "spki" }).toString("base64") });
+  const server = crypto.createPublicKey({ key: Buffer.from(started.server, "base64"), format: "der", type: "spki" });
+  const key = crypto.createHash("sha256").update("nahagim-chat-v1").update(crypto.diffieHellman({ privateKey: client.privateKey, publicKey: server })).digest();
+  const code = crypto.createHmac("sha256", key).update("confirm").digest("hex").slice(0, 16).toUpperCase();
+  const at = Math.floor(Date.now() / 1000);
+  chats.ingest(sock, { type: "notify", messages: [{ key: { id: "C1", remoteJid: "972500000000@s.whatsapp.net", fromMe: true }, message: { conversation: `אישור צאטים ${code}` }, messageTimestamp: at }] }, PHONE);
+  assert.equal(chats.isReady("dev1"), true);
+
+  async function op(name, args = {}) {
+    const rid = crypto.randomBytes(12).toString("hex");
+    const { box } = await chats.handle(device, { box: seal(key, { op: name, args, rid, ts: Date.now() }, "req") });
+    return open(key, box, `res|${crypto.createHash("sha256").update(rid).digest("hex")}`);
+  }
+  const done = () => {
+    chats.shutdown();
+    rmSync(dir, { recursive: true, force: true });
+  };
+  return { chats, sock, op, done, dir };
+}
+
+test("תמונה מגיעה לטלפון בחלקים, מוצפנת, ומורדת פעם אחת", async () => {
+  const file = crypto.randomBytes(MEDIA_PART * 2 + 100);
+  let downloads = 0;
+  let given;
+  const env = pairChats({
+    downloadMedia: async (sock, key, src) => {
+      downloads++;
+      given = { key, src };
+      await new Promise((r) => setTimeout(r, 20));
+      return file;
+    },
+  });
+  try {
+    const jid = `${DISPATCHER}@s.whatsapp.net`;
+    env.chats.ingest(env.sock, { type: "notify", messages: [{ key: { id: "IMG1", remoteJid: jid, fromMe: false }, message: image({ fileLength: file.length }), pushName: "סדרן", messageTimestamp: Math.floor(Date.now() / 1000) }] }, PHONE);
+    const sync = await env.op("sync", { rev: 0, chat: jid });
+    assert.equal(sync.status, 200);
+    const msg = sync.body.chat.messages[0];
+    assert.equal(msg.media.kind, "image");
+    assert.equal(msg.media.thumb, "CQkJ");
+    assert.equal(msg.src, undefined, "פרטי ההורדה לא יוצאים לטלפון");
+    assert.equal(msg.jid, undefined);
+
+    // שני חלקים במקביל: הורדה אחת
+    const [p0, p1] = await Promise.all([env.op("media", { chat: jid, id: "IMG1", part: 0 }), env.op("media", { chat: jid, id: "IMG1", part: 1 })]);
+    assert.equal(p0.status, 200, JSON.stringify(p0.body));
+    assert.equal(p0.body.parts, 3);
+    assert.equal(p0.body.mime, "image/jpeg");
+    const p2 = await env.op("media", { chat: jid, id: "IMG1", part: 2 });
+    assert.equal(downloads, 1);
+    // החלקים מתחברים כ-base64 אחד (חלק = כפולה של 3)
+    const joined = Buffer.from(p0.body.data + p1.body.data + p2.body.data, "base64");
+    assert.ok(joined.equals(file));
+    assert.equal(given.key.id, "IMG1");
+    assert.equal(given.src.field, "imageMessage");
+
+    const bad = await env.op("media", { chat: jid, id: "IMG1", part: 3 });
+    assert.equal(bad.status, 400);
+    const missing = await env.op("media", { chat: jid, id: "NOPE", part: 0 });
+    assert.equal(missing.status, 404);
+    const other = await env.op("media", { chat: "972529999999@s.whatsapp.net", id: "IMG1", part: 0 });
+    assert.equal(other.status, 404, "רק מצ'אט של הנהג");
+
+    // נשמר בדיסק בלי התוכן עצמו
+    env.chats.shutdown();
+    const saved = readFileSync(path.join(env.dir, `chats-${PHONE}.json`), "utf8");
+    assert.ok(saved.includes("IMG1"));
+    assert.ok(!saved.includes(file.subarray(0, 30).toString("base64")));
+  } finally {
+    env.done();
+  }
+});
+
+test("הורדה שנכשלה: שגיאה ברורה, ונסיון נוסף מוריד שוב", async () => {
+  let calls = 0;
+  const env = pairChats({
+    downloadMedia: async () => {
+      calls++;
+      if (calls === 1) throw new Error("410 gone");
+      return Buffer.from("ok");
+    },
+  });
+  try {
+    const jid = `${DISPATCHER}@s.whatsapp.net`;
+    env.chats.ingest(env.sock, { type: "notify", messages: [{ key: { id: "V1", remoteJid: jid }, message: { videoMessage: { url: "u", directPath: "/d", mimetype: "video/mp4", mediaKey: new Uint8Array([1]) } }, messageTimestamp: Math.floor(Date.now() / 1000) }] }, PHONE);
+    const first = await env.op("media", { chat: jid, id: "V1", part: 0 });
+    assert.equal(first.status, 502);
+    assert.match(first.body.error, /וואטסאפ/);
+    const second = await env.op("media", { chat: jid, id: "V1", part: 0 });
+    assert.equal(second.status, 200);
+    assert.equal(Buffer.from(second.body.data, "base64").toString(), "ok");
+  } finally {
+    env.done();
+  }
+});
+
+test("סרטון גדול מדי: לא מורידים בכלל", async () => {
+  let calls = 0;
+  const env = pairChats({ downloadMedia: async () => { calls++; return Buffer.from("x"); } });
+  try {
+    const jid = `${DISPATCHER}@s.whatsapp.net`;
+    env.chats.ingest(env.sock, { type: "notify", messages: [{ key: { id: "BIG", remoteJid: jid }, message: { videoMessage: { url: "u", directPath: "/d", mediaKey: new Uint8Array([1]), fileLength: 500 * 1024 * 1024 } }, messageTimestamp: Math.floor(Date.now() / 1000) }] }, PHONE);
+    const r = await env.op("media", { chat: jid, id: "BIG", part: 0 });
+    assert.equal(r.status, 413);
+    assert.equal(calls, 0);
+  } finally {
+    env.done();
+  }
+});
+
+test("הודעה שנמחקה: המדיה נמחקת איתה", async () => {
+  const env = pairChats({ downloadMedia: async () => Buffer.from("x") });
+  try {
+    const jid = `${DISPATCHER}@s.whatsapp.net`;
+    const at = Math.floor(Date.now() / 1000);
+    env.chats.ingest(env.sock, { type: "notify", messages: [{ key: { id: "S1", remoteJid: jid }, message: { stickerMessage: { url: "u", directPath: "/d", mimetype: "image/webp", mediaKey: new Uint8Array([1]) } }, messageTimestamp: at }] }, PHONE);
+    env.chats.ingest(env.sock, { type: "notify", messages: [{ key: { id: "S2", remoteJid: jid }, message: { protocolMessage: { type: 0, key: { id: "S1" } } }, messageTimestamp: at }] }, PHONE);
+    const sync = await env.op("sync", { rev: 0, chat: jid });
+    const msg = sync.body.chat.messages.find((m) => m.id === "S1");
+    assert.equal(msg.text, "ההודעה נמחקה");
+    assert.equal(msg.media, undefined);
+    const r = await env.op("media", { chat: jid, id: "S1", part: 0 });
+    assert.equal(r.status, 404);
+  } finally {
+    env.done();
+  }
+});
+
+test("קבצים מהטלפון: תמונה, סרטון וקובץ נשלחים בחלקים מהוואטסאפ של הנהג", async () => {
+  const env = pairChats({ downloadMedia: async () => { throw new Error("לא אמור להוריד"); } });
+  const sent = [];
+  env.sock.sendMessage = async (jid, content) => {
+    sent.push({ jid, content });
+    const id = `OUT${sent.length}`;
+    const message = content.image
+      ? { imageMessage: { url: "u", directPath: "/d", mimetype: content.mimetype, mediaKey: new Uint8Array([1]), fileLength: content.image.length, caption: content.caption } }
+      : content.document ? { documentMessage: { fileName: content.fileName, mimetype: content.mimetype } } : { conversation: "x" };
+    return { key: { id, remoteJid: jid, fromMe: true }, message };
+  };
+  try {
+    const jid = `${DISPATCHER}@s.whatsapp.net`;
+    env.chats.ingest(env.sock, { type: "notify", messages: [{ key: { id: "T1", remoteJid: jid }, message: { conversation: "שלח תמונה" }, messageTimestamp: Math.floor(Date.now() / 1000) }] }, PHONE);
+    const file = crypto.randomBytes(MEDIA_PART + 500);
+    const parts = [file.subarray(0, MEDIA_PART), file.subarray(MEDIA_PART)];
+    const r0 = await env.op("upload", { chat: jid, upload: "up-123456", part: 0, parts: 2, mime: "image/jpeg", name: "a.jpg", caption: "הכתובת", data: parts[0].toString("base64") });
+    assert.deepEqual(r0.body, { received: 0 });
+    assert.equal(sent.length, 0, "לא נשלח לפני החלק האחרון");
+    const r1 = await env.op("upload", { chat: jid, upload: "up-123456", part: 1, parts: 2, mime: "image/jpeg", name: "a.jpg", caption: "הכתובת", data: parts[1].toString("base64") });
+    assert.equal(r1.status, 200, JSON.stringify(r1.body));
+    assert.equal(sent.length, 1);
+    assert.ok(sent[0].content.image.equals(file));
+    assert.equal(sent[0].content.caption, "הכתובת");
+    // מוצג מיד אצל הנהג, בלי הורדה מוואטסאפ
+    const sync = await env.op("sync", { rev: 0, chat: jid });
+    const mine = sync.body.chat.messages.find((m) => m.id === "OUT1");
+    assert.equal(mine.me, true);
+    assert.equal(mine.media.kind, "image");
+    const back = await env.op("media", { chat: jid, id: "OUT1", part: 1 });
+    assert.equal(back.status, 200);
+
+    // קובץ: נשלח כמסמך עם השם שלו
+    const pdf = await env.op("upload", { chat: jid, upload: "up-pdf-0001", part: 0, parts: 1, mime: "application/pdf", name: "../קבלה.pdf", data: Buffer.from("%PDF").toString("base64") });
+    assert.equal(pdf.status, 200);
+    assert.equal(sent[1].content.fileName, ".._קבלה.pdf");
+    assert.equal(sent[1].content.mimetype, "application/pdf");
+
+    // חלק לא לפי הסדר, גדול מדי, צ'אט זר
+    const skip = await env.op("upload", { chat: jid, upload: "up-skip-01", part: 1, parts: 2, data: "AA==" });
+    assert.equal(skip.status, 409);
+    const huge = await env.op("upload", { chat: jid, upload: "up-huge-01", part: 0, parts: 40, data: "AA==" });
+    assert.equal(huge.status, 413);
+    const stranger = await env.op("upload", { chat: "972529999999@s.whatsapp.net", upload: "up-strange", part: 0, parts: 1, data: "AA==" });
+    assert.equal(stranger.status, 404);
+    assert.equal(sent.length, 2);
+  } finally {
+    env.done();
+  }
+});
+
+test("סוג הקובץ בוואטסאפ", () => {
+  const b = Buffer.from("x");
+  assert.ok(uploadContent(b, { mime: "image/png" }).image);
+  assert.ok(uploadContent(b, { mime: "video/mp4", caption: " " }).video);
+  assert.equal(uploadContent(b, { mime: "video/mp4", caption: " " }).caption, undefined);
+  assert.ok(uploadContent(b, { mime: "image/heic", name: "x.heic" }).document, "פורמט שוואטסאפ לא מציג כתמונה: כקובץ");
+  assert.equal(uploadContent(b, { mime: "bad mime!" }).mimetype, "application/octet-stream");
+});
+
+// ---------- מספר מהסדרן אחרי שביקשת = קיבלת ----------
+
+function makeApp() {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "driver-app-appr-"));
+  const codes = [];
+  const approvedSent = [];
+  const app = createDriverApp({
+    onApproved: async (phone, ride) => approvedSent.push({ phone, ride }),
+    dir,
+    isApproved: () => true,
+    getProfile: () => ({ name: "נהג", whatsappLinked: true }),
+    isBotOnline: () => true,
+    sendCode: async (phone, code) => codes.push(code),
+    describeRide: (data) => ({ text: data.cleanedText, ...describeRoute(data.cleanedText), group: data.groupName, contact: data.contact, dispatcher: "סדרן" }),
+    claimRide: async () => ({ success: true }),
+    getSearch: () => ({ get: () => ({ active: true, searches: [] }) }),
+    describeSearch: (s) => s.mode,
+    onError: (err) => { throw err; },
+  });
+  return { app, dir, codes, approvedSent };
+}
+
+async function call(app, method, url, body, token) {
+  const res = new EventEmitter();
+  res.setHeader = () => {};
+  res.off = res.removeListener;
+  let payload;
+  const done = new Promise((resolve) => {
+    res.end = (text) => {
+      payload = JSON.parse(text);
+      resolve();
+    };
+  });
+  await app.handle({ method, url, originalUrl: url, body: body || {}, headers: token ? { authorization: `Bearer ${token}` } : {}, ip: "1.2.3.4" }, res, () => { throw new Error("next"); });
+  await done;
+  return { status: res.statusCode, body: payload };
+}
+
+async function requestedRide(env) {
+  const r1 = await call(env.app, "POST", "/api/app/auth/request", { phone: "0501234567" });
+  const r2 = await call(env.app, "POST", "/api/app/auth/verify", { challengeId: r1.body.challengeId, code: env.codes.at(-1), device: "test" });
+  const token = r2.body.token;
+  const handle = env.app.addRide(PHONE, { cleanedText: "שמש ים 180", groupName: "קבוצה", contact: DISPATCHER });
+  env.app.linkAlert(handle, "alert-1");
+  env.app.markRequested(PHONE, "alert-1");
+  const first = await call(env.app, "GET", "/api/app/events?after=0&appr=0", null, token);
+  return { token, id: handle.id, cursor: first.body.cursor };
+}
+
+const fromDispatcher = (message, id = "D1") => ({ type: "notify", messages: [{ key: { id, remoteJid: `${DISPATCHER}@s.whatsapp.net`, fromMe: false }, message }] });
+
+test("הסדרן שלח מספר של לקוח אחרי שביקשת: קיבלת, עם התראה", async () => {
+  const env = makeApp();
+  try {
+    const { token, cursor } = await requestedRide(env);
+    env.app.ingestChats({ user: { id: `${PHONE}@s.whatsapp.net` } }, fromDispatcher({ conversation: "תתקשר ללקוח 054-123-4567 הוא מחכה" }), PHONE);
+    const events = await call(env.app, "GET", `/api/app/events?after=${cursor}&appr=1`, null, token);
+    assert.equal(events.body.approvals.length, 1);
+    assert.equal(events.body.approvals[0].by, "phone");
+    const mine = await call(env.app, "GET", "/api/app/rides?view=mine", null, token);
+    assert.equal(mine.body.rides[0].status, "got");
+    assert.equal(mine.body.rides[0].approvedBy, "phone");
+    // גם הודעה בבוט בוואטסאפ, פעם אחת
+    await new Promise((r) => setImmediate(r));
+    assert.equal(env.approvedSent.length, 1);
+    assert.equal(env.approvedSent[0].phone, PHONE);
+    assert.equal(env.approvedSent[0].ride.contact, DISPATCHER);
+    assert.equal(env.approvedSent[0].ride.by, "phone");
+    const card = dispatcherApprovedCard({ route: "שמש ים", dispatcher: "סדרן", contact: DISPATCHER, by: "phone" });
+    assert.match(card.text, /קיבלת את הנסיעה/);
+    assert.match(card.text, /wa\.me\/972521112222 \(0521112222\)/);
+    assert.match(card.text, /מספר של לקוח/);
+  } finally {
+    env.app.shutdown();
+    rmSync(env.dir, { recursive: true, force: true });
+  }
+});
+
+test("כרטיס איש קשר מהסדרן = קיבלת", async () => {
+  const env = makeApp();
+  try {
+    const { token } = await requestedRide(env);
+    env.app.ingestChats({ user: { id: `${PHONE}@s.whatsapp.net` } }, fromDispatcher({ contactMessage: { displayName: "לקוח", vcard: "BEGIN:VCARD\nTEL;type=CELL;waid=972541234567:+972 54-123-4567\nEND:VCARD" } }), PHONE);
+    const mine = await call(env.app, "GET", "/api/app/rides?view=mine", null, token);
+    assert.equal(mine.body.rides[0].status, "got");
+  } finally {
+    env.app.shutdown();
+    rmSync(env.dir, { recursive: true, force: true });
+  }
+});
+
+test("לא אישור: המספר של הסדרן עצמו, המספר של הנהג, טקסט בלי מספר, או מסדרן אחר", async () => {
+  const env = makeApp();
+  try {
+    const { token } = await requestedRide(env);
+    const sock = { user: { id: `${PHONE}@s.whatsapp.net` } };
+    env.app.ingestChats(sock, fromDispatcher({ conversation: "אפשר לחזור אליי 052-111-2222" }, "N1"), PHONE);
+    env.app.ingestChats(sock, fromDispatcher({ conversation: "המספר שלך 050-123-4567?" }, "N2"), PHONE);
+    env.app.ingestChats(sock, fromDispatcher({ conversation: "רגע בודק" }, "N3"), PHONE);
+    env.app.ingestChats(sock, { type: "notify", messages: [{ key: { id: "N4", remoteJid: "972539999999@s.whatsapp.net" }, message: { conversation: "0541234567" } }] }, PHONE);
+    const mine = await call(env.app, "GET", "/api/app/rides?view=mine", null, token);
+    assert.equal(mine.body.rides[0].status, "requested");
+    // "ק" עדיין עובד, ומסומן כמילה
+    env.app.ingestChats(sock, fromDispatcher({ conversation: "ק" }, "N5"), PHONE);
+    const after = await call(env.app, "GET", "/api/app/rides?view=mine", null, token);
+    assert.equal(after.body.rides[0].status, "got");
+    assert.equal(after.body.rides[0].approvedBy, "word");
+  } finally {
+    env.app.shutdown();
+    rmSync(env.dir, { recursive: true, force: true });
+  }
+});
+
+for (const [name, fn] of tests) {
+  try {
+    await fn();
+    passed++;
+    console.log(`✅ ${name}`);
+  } catch (err) {
+    console.error(`❌ ${name}\n${err.stack}`);
+    process.exitCode = 1;
+  }
+}
+console.log(`\n${passed}/${tests.length} עברו`);

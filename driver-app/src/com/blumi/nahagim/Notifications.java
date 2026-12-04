@@ -196,7 +196,7 @@ final class Notifications {
         PendingIntent tap = PendingIntent.getActivity(context, 0, open,
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         String text = (route.isEmpty() ? "הנסיעה שביקשת" : route) + (dispatcher.isEmpty() ? "" : " · " + dispatcher);
-        Notification notification = base(context, RIDES, "✅ הסדרן אישר לך את הנסיעה", text)
+        Notification notification = base(context, RIDES, "✅ קיבלת! כנס לצ'אט", text)
                 .setContentIntent(tap)
                 .addAction(new Notification.Action.Builder(
                         Icon.createWithResource(context, R.drawable.ic_notify), "💬 לצ'אט עם הסדרן", tap).build())

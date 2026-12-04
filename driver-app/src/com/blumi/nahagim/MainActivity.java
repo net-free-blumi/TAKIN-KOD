@@ -186,10 +186,69 @@ public final class MainActivity extends Activity {
                 Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, LOCATION_REQUEST);
     }
 
+    private static final int PICK_FILE = 7;
+    private java.util.function.Consumer<Uri> filePicked;
+
+    /** The phone's own picker (gallery, files, Drive). No storage permission: only the chosen file is readable. */
+    void pickFile(java.util.function.Consumer<Uri> done) {
+        runOnUiThread(() -> {
+            if (filePicked != null) filePicked.accept(null);
+            filePicked = done;
+            Intent pick = new Intent(Intent.ACTION_GET_CONTENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("*/*")
+                    .putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"image/*", "video/*", "application/*", "text/*", "audio/*"});
+            try {
+                startActivityForResult(Intent.createChooser(pick, "בחר תמונה, סרטון או קובץ"), PICK_FILE);
+            } catch (ActivityNotFoundException e) {
+                filePicked = null;
+                done.accept(null);
+            }
+        });
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != PICK_FILE) return;
+        java.util.function.Consumer<Uri> done = filePicked;
+        filePicked = null;
+        if (done != null) done.accept(result == RESULT_OK && data != null ? data.getData() : null);
+    }
+
+    void progress(int id, double done) {
+        run("window.onNativeProgress && window.onNativeProgress(" + id + "," + done + ")");
+    }
+
+    private static final int CONTACTS_REQUEST = 3;
+
+    boolean contactsAllowed() {
+        return Contacts.allowed(this);
+    }
+
+    /** Asks once; after "don't ask again" opens the app's settings page. */
+    void askContacts() {
+        runOnUiThread(() -> {
+            if (contactsAllowed()) {
+                run("window.onNativeContacts && window.onNativeContacts()");
+                return;
+            }
+            if (new Settings(this).page("askedContacts").equals("1")
+                    && !shouldShowRequestPermissionRationale(Manifest.permission.READ_CONTACTS)) {
+                start(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:" + getPackageName())));
+                return;
+            }
+            new Settings(this).setPage("askedContacts", "1");
+            requestPermissions(new String[] {Manifest.permission.READ_CONTACTS}, CONTACTS_REQUEST);
+        });
+    }
+
     @Override
     public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(request, permissions, results);
         if (request == LOCATION_REQUEST) locationChanged();
+        if (request == CONTACTS_REQUEST) run("window.onNativeContacts && window.onNativeContacts()");
     }
 
     void locationChanged() {

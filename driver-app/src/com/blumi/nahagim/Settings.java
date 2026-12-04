@@ -45,6 +45,19 @@ final class Settings {
         prefs.edit().putString("speechMode", mode).commit();
     }
 
+    /** "read" = beep and then the ride is read aloud. "tok" = only a short tok, nothing is read. */
+    String alertSound() {
+        return "tok".equals(prefs.getString("alertSound", "read")) ? "tok" : "read";
+    }
+
+    void setAlertSound(String mode) {
+        prefs.edit().putString("alertSound", mode).commit();
+    }
+
+    boolean tokOnly() {
+        return "tok".equals(alertSound());
+    }
+
     boolean respectQuiet() {
         return prefs.getBoolean("respectQuiet", false);
     }

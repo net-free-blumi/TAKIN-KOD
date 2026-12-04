@@ -43,7 +43,9 @@ final class ChatLink {
                 .put("ts", System.currentTimeMillis())
                 .toString();
         String body = new JSONObject().put("box", SecureChannel.seal(key, request, "req")).toString();
-        Api.Response response = Api.call("POST", "/api/app/chat", body, session.token(), 30000);
+        // A file part, or the last part that sends it from WhatsApp, can take longer than a message
+        int timeout = "upload".equals(operation) || "media".equals(operation) ? 90000 : 30000;
+        Api.Response response = Api.call("POST", "/api/app/chat", body, session.token(), timeout);
 
         if (response.status != 200) {
             if (response.status == 410 && saved.equals(session.chatKey())) session.setChatKey(session.token(), "");

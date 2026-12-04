@@ -37,6 +37,8 @@ final class Speech {
     private static final long CALL_RETRY_MS = 3000;
     // After a call: only a ride from the last minute is still worth reading
     private static final long AFTER_CALL_MS = 60 * 1000;
+    private static final int TOK_MS = 90;
+    private static final long TOK_GAP_MS = 700;
 
     private static Speech instance;
 
@@ -78,6 +80,7 @@ final class Speech {
     private String speakingId;
     private long nextId;
     private boolean waitedForCall;
+    private long lastTok = -TOK_GAP_MS;
 
     private volatile String voice = "checking";
 
@@ -110,7 +113,64 @@ final class Speech {
 
     /** When true, the ride notification is silent because the beep and the voice replace its sound. */
     boolean willRead() {
-        return settings.speech() && !settings.soundMuted() && !"missing".equals(voice) && screenOk() && !quietNow() && !muted();
+        // "tok" needs no Hebrew voice
+        return settings.speech() && !settings.soundMuted() && (settings.tokOnly() || !"missing".equals(voice))
+                && screenOk() && !quietNow() && !muted();
+    }
+
+    /**
+     * Instead of reading: one short "tok", made here (a quick wooden knock), so no sound file and no voice are needed.
+     * Same rules as reading: not during a call, screen and quiet mode as the driver chose. A sample always plays.
+     */
+    void tok(boolean sample) {
+        main.post(() -> {
+            if (!sample) {
+                if (!settings.speech() || settings.soundMuted() || !screenOk() || quietNow()) return;
+                if (audio.getMode() != AudioManager.MODE_NORMAL) return; // never over a call
+                // Several rides at once: one tok
+                if (SystemClock.elapsedRealtime() - lastTok < TOK_GAP_MS) return;
+            }
+            lastTok = SystemClock.elapsedRealtime();
+            playTok();
+        });
+    }
+
+    private void playTok() {
+        try {
+            int rate = 44100;
+            int length = rate * TOK_MS / 1000;
+            short[] pcm = new short[length];
+            float volume = Math.max(0.1f, settings.speechVolume() / 100f) * 0.9f;
+            for (int i = 0; i < length; i++) {
+                double t = (double) i / rate;
+                double attack = Math.min(1, t / 0.0015);
+                double decay = Math.exp(-t / 0.018);
+                double wave = Math.sin(2 * Math.PI * 950 * t) + 0.45 * Math.sin(2 * Math.PI * 1900 * t)
+                        + 0.25 * Math.sin(2 * Math.PI * 520 * t);
+                pcm[i] = (short) (wave / 1.7 * attack * decay * volume * Short.MAX_VALUE);
+            }
+            android.media.AudioTrack track = new android.media.AudioTrack.Builder()
+                    .setAudioAttributes(attributes)
+                    .setAudioFormat(new android.media.AudioFormat.Builder()
+                            .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(rate)
+                            .setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO)
+                            .build())
+                    .setTransferMode(android.media.AudioTrack.MODE_STATIC)
+                    .setBufferSizeInBytes(length * 2)
+                    .build();
+            track.write(pcm, 0, length);
+            audio.requestAudioFocus(focus);
+            track.play();
+            main.postDelayed(() -> {
+                track.release();
+                if (speaking == null) audio.abandonAudioFocusRequest(focus);
+            }, TOK_MS + 400);
+        } catch (RuntimeException e) {
+            // No audio track: fall back to the beep
+            Log.w(TAG, "tok failed", e);
+            beep();
+        }
     }
 
     /** Starts over, so a voice or engine the driver just installed is picked up. */
@@ -162,6 +222,10 @@ final class Speech {
 
     void announce(JSONObject ride) {
         if (!settings.speech() || settings.soundMuted() || !screenOk()) return;
+        if (settings.tokOnly()) {
+            tok(false);
+            return;
+        }
         boolean checked = ride.optBoolean("checked");
         String mode = settings.speechMode();
         double price = checked && settings.speakPrice() ? ride.optDouble("price", 0) : 0;

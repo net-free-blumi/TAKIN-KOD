@@ -557,9 +557,36 @@ window.createSettings = function createSettings(ctx) {
 
     speech() {
       const info = ctx.device();
+      // גרסת אפליקציה ישנה בלי "טוק": המסך הקודם
+      const canTok = Boolean(native.setAlertSound);
+      const tok = canTok && info.alertSound === 'tok';
+      const soundChoice = canTok ? [
+        h('p', { className: 'sub' }, 'מה שומעים כשמגיעה נסיעה'),
+        segments([['read', '🗣️ הקראה'], ['tok', '🔔 רק "טוק" קצר']], tok ? 'tok' : 'read',
+          (value) => { native.setAlertSound(value); ctx.render(); }),
+        h('p', { className: 'muted' }, tok
+          ? 'צליל קצר אחד על כל נסיעה, בלי לקרוא אותה. מסתכלים במסך כשרוצים.'
+          : 'צפצוף ואז פרטי הנסיעה בקול.'),
+      ] : null;
+      if (tok) {
+        return [section(
+          item('צליל על נסיעות חדשות', '"טוק" קצר, גם כשהאפליקציה סגורה.',
+            toggle(info.speech, ctx.toggleSpeech, 'צליל על נסיעות חדשות')),
+          soundChoice,
+          native.setSpeakScreenOff ? item('גם כשהמסך כבוי', 'כבוי = רק כשהמסך דלוק',
+            toggle(Boolean(info.speakScreenOff), () => { native.setSpeakScreenOff(!info.speakScreenOff); ctx.render(); }, 'גם כשהמסך כבוי')) : null,
+          item('לכבד מצב שקט', 'כבוי = מצלצל גם בשקט ובנא לא להפריע',
+            toggle(info.respectQuiet, () => { native.setRespectQuiet(!info.respectQuiet); ctx.render(); }, 'לכבד מצב שקט')),
+          info.muted ? h('p', { className: 'banner' }, 'עוצמת המדיה על אפס, ולכן לא תשמע את הצליל.') : null,
+          h('p', { className: 'sub' }, `עוצמה: ${info.speechVolume}%`),
+          volumeSlider(info.speechVolume),
+          button('השמע דוגמה', () => native.playTok(), 'wide'),
+          h('p', { className: 'muted' }, 'בשיחה אין צליל. העוצמה היא חלק מעוצמת המדיה של הטלפון.'))];
+      }
       return [section(
         item('הקרא נסיעות חדשות', 'צפצוף ואז פרטי הנסיעה, גם כשהאפליקציה סגורה.',
           toggle(info.speech, ctx.toggleSpeech, 'הקרא נסיעות חדשות')),
+        soundChoice,
         native.setSpeakScreenOff ? item('להקריא גם כשהמסך כבוי', 'כבוי = מקריא רק כשהמסך דלוק',
           toggle(Boolean(info.speakScreenOff), () => { native.setSpeakScreenOff(!info.speakScreenOff); ctx.render(); }, 'להקריא גם כשהמסך כבוי')) : null,
         h('p', { className: 'muted' }, 'בשיחה לא מקריא. אחרי השיחה מקריא רק את הנסיעה האחרונה, אם הגיעה בדקה האחרונה. השאר נמצאות ברשימה.'),
@@ -960,7 +987,8 @@ window.createSettings = function createSettings(ctx) {
       ], ctx.openPayments, 'menu-row') : null,
       head('התראות וקול'),
       link('alerts', info.alerts ? 'פועלות' : 'כבויות'),
-      link('speech', info.speech ? (info.speakScreenOff ? 'פועלת, גם כשהמסך כבוי' : 'פועלת, רק כשהמסך דלוק') : 'כבויה'),
+      link('speech', !info.speech ? 'כבויה'
+        : `${info.alertSound === 'tok' ? 'רק "טוק" קצר' : 'פועלת'}, ${info.speakScreenOff ? 'גם כשהמסך כבוי' : 'רק כשהמסך דלוק'}`),
       link('location', info.location && info.locationAllowed ? 'פועל' : 'כבוי'),
       head('תצוגה'),
       link('display', 'מצב כהה, גודל טקסט, מרחק וזמן'),

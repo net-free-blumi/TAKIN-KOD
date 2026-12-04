@@ -291,6 +291,20 @@ export function claimSentCard(text, alertId) {
   };
 }
 
+// הסדרן כתב "ק" או שלח מספר של לקוח, אחרי שהנהג ביקש את הנסיעה
+export function dispatcherApprovedCard({ route = "", dispatcher = "", contact = "", by = "word" } = {}) {
+  const local = String(contact || "").replace(/^972/, "0");
+  const who = dispatcher ? `הסדרן *${dispatcher}*` : "הסדרן";
+  return {
+    text: [
+      "✅ *קיבלת את הנסיעה!*",
+      route ? `🚕 ${route}` : "",
+      by === "phone" ? `${who} שלח לך מספר של לקוח.` : `${who} אישר לך.`,
+      contact ? `💬 לצ'אט איתו: wa.me/${contact}${local ? ` (${local})` : ""}` : "💬 כנס לצ'אט איתו",
+    ].filter(Boolean).join("\n"),
+  };
+}
+
 export function rideGotCard() {
   return { text: "✅ *מעולה, סימנתי שקיבלת.* נסיעה טובה! 🚕" };
 }

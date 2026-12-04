@@ -19,6 +19,29 @@ const PAIR_TTL = 10 * 60 * 1000;
 const CLOCK_SKEW = 5 * 60 * 1000;
 const SENDS_PER_MINUTE = 20;
 const SAVE_DELAY_MS = 4000;
+// מדיה (תמונה, סרטון, מדבקה): עוברת בחלקים בערוץ המוצפן. חלק = כפולה של 3, כדי שה-base64 יתחבר נקי
+export const MEDIA_PART = 3 * 349525; // ~1MB
+export const MAX_MEDIA_BYTES = 40 * 1024 * 1024;
+const MEDIA_CACHE_BYTES = 120 * 1024 * 1024;
+const MEDIA_CACHE_MS = 10 * 60 * 1000;
+const MEDIA_TIMEOUT_MS = 60 * 1000;
+// קובץ שהנהג שולח מהאפליקציה: עד 16MB (המגבלה של וואטסאפ לסרטון)
+export const MAX_UPLOAD_BYTES = 16 * 1024 * 1024;
+const MAX_UPLOAD_PARTS = Math.ceil(MAX_UPLOAD_BYTES / MEDIA_PART);
+const UPLOAD_TTL_MS = 10 * 60 * 1000;
+
+/** מה שולחים בוואטסאפ: תמונה ותמונה, סרטון כסרטון, כל השאר כקובץ עם השם שלו */
+export function uploadContent(buffer, { mime, name, caption } = {}) {
+  const type = String(mime || "").toLowerCase().split(";")[0].trim();
+  const fileName = String(name || "קובץ").replace(/[\\/\u0000-\u001f]/g, "_").slice(0, 120) || "קובץ";
+  const text = String(caption || "").trim().slice(0, 1000);
+  const withCaption = text ? { caption: text } : {};
+  if (/^image\/(jpeg|png|webp)$/.test(type)) return { image: buffer, mimetype: type, ...withCaption };
+  if (/^video\/(mp4|3gpp|quicktime)$/.test(type)) return { video: buffer, mimetype: type, ...withCaption };
+  return { document: buffer, mimetype: /^[\w.+-]+\/[\w.+-]+$/.test(type) ? type : "application/octet-stream", fileName, ...withCaption };
+}
+const MAX_THUMB = 16 * 1024;
+const MEDIA_TYPES = { imageMessage: "image", videoMessage: "video", stickerMessage: "sticker" };
 
 const PHONE_RE = /(?<![\d+])(?:\+?972[\s-]?|0)(?:5\d|7\d|[23489])(?:[\s-]?\d){7}(?!\d)/g;
 
@@ -46,6 +69,74 @@ function unwrap(message) {
     m = inner;
   }
   return m;
+}
+
+const b64 = (value) => (value && value.length ? Buffer.from(value).toString("base64") : undefined);
+const num = (value) => Number(typeof value?.toNumber === "function" ? value.toNumber() : value) || 0;
+
+/** תמונה, סרטון או מדבקה: מה מציגים, ומה צריך כדי להוריד מוואטסאפ (נשאר בשרת) */
+export function describeMedia(message) {
+  const m = unwrap(message);
+  if (!m) return null;
+  const field = Object.keys(MEDIA_TYPES).find((k) => m[k]);
+  if (!field) return null;
+  const media = m[field];
+  const kind = MEDIA_TYPES[field];
+  const mime = String(media.mimetype || (kind === "video" ? "video/mp4" : kind === "sticker" ? "image/webp" : "image/jpeg")).split(";")[0];
+  // מדבקת Lottie (מונפשת בפורמט של וואטסאפ) לא מוצגת בדפדפן: נשארת התווית
+  if (kind === "sticker" && (media.isLottie || !/^image\//.test(mime))) return null;
+  if (!media.directPath && !media.url) return null;
+  if (!media.mediaKey?.length) return null;
+  const show = { kind, mime };
+  const width = num(media.width);
+  const height = num(media.height);
+  if (width > 0 && height > 0) Object.assign(show, { w: width, h: height });
+  const size = num(media.fileLength);
+  if (size > 0) show.size = size;
+  if (kind === "video" && num(media.seconds) > 0) show.seconds = num(media.seconds);
+  if (kind === "sticker" && media.isAnimated) show.animated = true;
+  const thumb = kind !== "sticker" && media.jpegThumbnail?.length && media.jpegThumbnail.length <= MAX_THUMB ? b64(media.jpegThumbnail) : undefined;
+  if (thumb) show.thumb = thumb;
+  if (media.caption) show.caption = String(media.caption).slice(0, 1000);
+  const src = {
+    field,
+    url: media.url || undefined,
+    directPath: media.directPath || undefined,
+    mediaKey: b64(media.mediaKey),
+    fileEncSha256: b64(media.fileEncSha256),
+    fileSha256: b64(media.fileSha256),
+    mediaKeyTimestamp: num(media.mediaKeyTimestamp) || undefined,
+    mimetype: media.mimetype || undefined,
+    fileLength: size || undefined,
+  };
+  return { show, src };
+}
+
+/** הודעה שאפשר להוריד ממנה את הקובץ, בצורה ש-Baileys מכיר */
+export function mediaMessageOf(src) {
+  const buf = (v) => (v ? Buffer.from(v, "base64") : undefined);
+  return {
+    [src.field]: {
+      url: src.url,
+      directPath: src.directPath,
+      mediaKey: buf(src.mediaKey),
+      fileEncSha256: buf(src.fileEncSha256),
+      fileSha256: buf(src.fileSha256),
+      mediaKeyTimestamp: src.mediaKeyTimestamp,
+      mimetype: src.mimetype,
+      fileLength: src.fileLength,
+    },
+  };
+}
+
+async function baileysDownload(sock, key, src) {
+  const { downloadMediaMessage } = await import("@whiskeysockets/baileys");
+  const silent = { level: "silent", child: () => silent, trace() {}, debug() {}, info() {}, warn() {}, error() {}, fatal() {} };
+  return downloadMediaMessage({ key, message: mediaMessageOf(src) }, "buffer", {}, {
+    logger: silent,
+    // קישור שפג תוקפו: מבקשים מוואטסאפ להעלות מחדש
+    reuploadRequest: (msg) => sock.updateMediaMessage(msg),
+  });
 }
 
 /** מה מציגים בבועה. null = הודעת מערכת שלא מציגים */
@@ -88,7 +179,7 @@ export function describeMessage(message) {
   return text ? { text } : null;
 }
 
-export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone, getRide, quoteForRide, getPublishContact = () => null, onIncoming = () => {}, extraOps = {}, onError, now = Date.now }) {
+export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone, getRide, quoteForRide, getPublishContact = () => null, onIncoming = () => {}, extraOps = {}, onError, now = Date.now, downloadMedia = baileysDownload }) {
   const pairings = new Map(); // device id -> { phone, key, code, expiresAt }
   const drivers = new Map();
   const dirty = new Set();
@@ -96,6 +187,9 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
   const seenNonces = new Map();
   const sendTimes = new Map();
   const watched = new WeakSet();
+  const mediaCache = new Map(); // phone|id -> { buffer, at } (לפי סדר שימוש)
+  const mediaLoads = new Map(); // phone|id -> Promise, כדי שחלקים במקביל לא יורידו פעמיים
+  const uploads = new Map(); // device|upload -> { chat, parts, chunks, size, at }
   let timer = null;
 
   function read(file, fallback) {
@@ -160,6 +254,7 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
     if ([...keys.values()].some((r) => r.phone === record.phone)) return;
     drivers.delete(record.phone);
     dirty.delete(record.phone);
+    for (const k of [...mediaCache.keys()]) if (k.startsWith(`${record.phone}|`)) mediaCache.delete(k);
     rmSync(path.join(dir, `chats-${record.phone}.json`), { force: true });
   }
 
@@ -229,7 +324,7 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
       if (!target) return;
       if (protocol.type === 0 || protocol.type === "REVOKE") {
         target.text = "ההודעה נמחקה";
-        for (const extra of ["phones", "location", "quote"]) delete target[extra];
+        for (const extra of ["phones", "location", "quote", "media", "src"]) delete target[extra];
       } else if (protocol.editedMessage) {
         const edited = describeMessage(protocol.editedMessage);
         if (!edited) return;
@@ -252,6 +347,11 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
     const entry = { id: key.id, me, at, text: String(shown.text).slice(0, MAX_TEXT) };
     if (shown.quote) entry.quote = shown.quote;
     if (shown.location) entry.location = shown.location;
+    const media = describeMedia(m.message);
+    if (media) {
+      entry.media = media.show;
+      entry.src = { ...media.src, key: { remoteJid: key.remoteJid, id: key.id, fromMe: me, ...(key.participant ? { participant: key.participant } : {}) } };
+    }
     if (!me) {
       entry.jid = key.remoteJid; // לסימון נקרא
       const own = /^(\d+)@s\.whatsapp\.net$/.exec(id)?.[1]?.replace(/^972/, "0");
@@ -378,6 +478,56 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
       });
   }
 
+  function cacheMedia(cacheKey, buffer) {
+    mediaCache.delete(cacheKey);
+    mediaCache.set(cacheKey, { buffer, at: now() });
+    let total = 0;
+    for (const entry of mediaCache.values()) total += entry.buffer.length;
+    for (const [k, entry] of mediaCache) {
+      if (total <= MEDIA_CACHE_BYTES && now() - entry.at < MEDIA_CACHE_MS) continue;
+      if (k === cacheKey) continue;
+      mediaCache.delete(k);
+      total -= entry.buffer.length;
+    }
+  }
+
+  async function mediaBuffer(phone, message) {
+    const cacheKey = `${phone}|${message.id}`;
+    const cached = mediaCache.get(cacheKey);
+    if (cached && now() - cached.at < MEDIA_CACHE_MS) {
+      cacheMedia(cacheKey, cached.buffer);
+      return cached.buffer;
+    }
+    if (!mediaLoads.has(cacheKey)) {
+      const load = (async () => {
+        const sock = ownSock(phone);
+        if (!sock) throw new AppError(409, "הוואטסאפ שלך לא מחובר כרגע");
+        let buffer;
+        try {
+          const { key, ...src } = message.src;
+          let stop;
+          const limit = new Promise((_, reject) => { stop = setTimeout(() => reject(new Error("timeout")), MEDIA_TIMEOUT_MS); });
+          try {
+            buffer = await Promise.race([downloadMedia(sock, key, src), limit]);
+          } finally {
+            clearTimeout(stop);
+          }
+        } catch (err) {
+          onError(new Error(`chat media download failed: ${err?.name || "Error"} ${String(err?.message || "").slice(0, 60)}`));
+          throw new AppError(502, "לא הצלחנו להוריד את הקובץ מוואטסאפ. נסה שוב או פתח בוואטסאפ.");
+        }
+        if (!buffer?.length) throw new AppError(502, "הקובץ ריק");
+        if (buffer.length > MAX_MEDIA_BYTES) throw new AppError(413, "הקובץ גדול מדי. פתח אותו בוואטסאפ.");
+        buffer = Buffer.from(buffer);
+        cacheMedia(cacheKey, buffer);
+        return buffer;
+      })();
+      mediaLoads.set(cacheKey, load);
+      load.finally(() => mediaLoads.delete(cacheKey)).catch(() => {});
+    }
+    return mediaLoads.get(cacheKey);
+  }
+
   const operations = {
     async sync({ device, args, res }) {
       const { phone } = device;
@@ -405,7 +555,7 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
         rev: d.rev,
         connected: Boolean(ownSock(phone)),
         chats: summary(phone),
-        chat: chat && { id: chat.id, messages: chat.messages.map(({ jid, ...message }) => message) },
+        chat: chat && { id: chat.id, messages: chat.messages.map(({ jid, src, ...message }) => message) },
       };
     },
 
@@ -442,6 +592,28 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
       return { chat: id };
     },
 
+    // תמונה, סרטון או מדבקה מצ'אט של הנהג, בחלקים של ~1MB. התוכן לא נשמר בדיסק
+    async media({ device, args }) {
+      const d = data(device.phone);
+      let id = String(args.chat || "");
+      id = d.aliases[id] || id;
+      const chat = Object.hasOwn(d.chats, id) ? d.chats[id] : null;
+      const message = chat?.messages.find((x) => x.id === String(args.id || ""));
+      if (!message?.src || !message.media) throw new AppError(404, "הקובץ לא נמצא");
+      if ((message.media.size || 0) > MAX_MEDIA_BYTES) throw new AppError(413, "הקובץ גדול מדי. פתח אותו בוואטסאפ.");
+      const buffer = await mediaBuffer(device.phone, message);
+      const parts = Math.max(1, Math.ceil(buffer.length / MEDIA_PART));
+      const part = Math.trunc(Number(args.part) || 0);
+      if (part < 0 || part >= parts) throw new AppError(400, "חלק לא תקין");
+      return {
+        mime: message.media.mime,
+        size: buffer.length,
+        parts,
+        part,
+        data: buffer.subarray(part * MEDIA_PART, (part + 1) * MEDIA_PART).toString("base64"),
+      };
+    },
+
     async send({ device, args }) {
       const text = String(args.text ?? "").trim();
       if (!text || text.length > MAX_TEXT) throw new AppError(400, "ההודעה ריקה או ארוכה מדי");
@@ -475,6 +647,66 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
           message: sent.message || { conversation: text },
           messageTimestamp: Math.floor(now() / 1000),
         }, true);
+      }
+      return { sent: true };
+    },
+
+    // תמונה, סרטון או קובץ מהטלפון לצ'אט קיים, בחלקים של ~1MB, ונשלח מהוואטסאפ של הנהג
+    async upload({ device, args }) {
+      const d = data(device.phone);
+      let id = String(args.chat || "");
+      id = d.aliases[id] || id;
+      if (!privateJid(id) || !Object.hasOwn(d.chats, id)) throw new AppError(404, "הצ'אט לא נמצא");
+      const uploadId = String(args.upload || "");
+      if (!/^[\w-]{8,40}$/.test(uploadId)) throw new AppError(400, "הקובץ לא תקין");
+      const part = Math.trunc(Number(args.part));
+      const parts = Math.trunc(Number(args.parts));
+      if (!(parts >= 1 && parts <= MAX_UPLOAD_PARTS) || !(part >= 0 && part < parts)) throw new AppError(413, "הקובץ גדול מדי (עד 16MB)");
+      for (const [k, u] of uploads) if (now() - u.at > UPLOAD_TTL_MS) uploads.delete(k);
+      const slot = `${device.id}|${uploadId}`;
+      if (part === 0) {
+        for (const k of [...uploads.keys()]) if (k.startsWith(`${device.id}|`)) uploads.delete(k); // קובץ אחד בכל פעם
+        uploads.set(slot, { chat: id, parts, chunks: [], size: 0, at: now() });
+      }
+      const pending = uploads.get(slot);
+      if (!pending || pending.chat !== id || pending.parts !== parts || pending.chunks.length !== part) {
+        uploads.delete(slot);
+        throw new AppError(409, "השליחה נקטעה. נסה שוב.");
+      }
+      const chunk = Buffer.from(String(args.data || ""), "base64");
+      pending.size += chunk.length;
+      if (!chunk.length || pending.size > MAX_UPLOAD_BYTES) {
+        uploads.delete(slot);
+        throw new AppError(413, "הקובץ גדול מדי (עד 16MB)");
+      }
+      pending.chunks.push(chunk);
+      pending.at = now();
+      if (part < parts - 1) return { received: part };
+      uploads.delete(slot);
+
+      const sock = ownSock(device.phone);
+      if (!sock) throw new AppError(409, "הוואטסאפ שלך לא מחובר כרגע");
+      const recent = (sendTimes.get(device.phone) || []).filter((t) => now() - t < 60000);
+      if (recent.length >= SENDS_PER_MINUTE) throw new AppError(429, "יותר מדי הודעות בדקה. נסה עוד רגע.");
+      sendTimes.set(device.phone, [...recent, now()]);
+
+      const buffer = Buffer.concat(pending.chunks);
+      const content = uploadContent(buffer, args);
+      let sent;
+      try {
+        sent = await sock.sendMessage(id, content, { privateChat: true });
+      } catch (err) {
+        onError(new Error(`chat upload send failed: ${err?.name || "Error"} ${String(err?.message || "").slice(0, 60)}`));
+        throw new AppError(502, "הקובץ לא נשלח. בדוק בוואטסאפ ונסה שוב.");
+      }
+      if (sent?.key?.id && keys.has(device.id)) {
+        record(device.phone, sock, {
+          key: { ...sent.key, remoteJid: id, fromMe: true },
+          message: sent.message || { conversation: content.caption || "📎 קובץ" },
+          messageTimestamp: Math.floor(now() / 1000),
+        }, true);
+        // מה שהנהג שלח מוצג מיד, בלי להוריד בחזרה מוואטסאפ
+        if (content.image || content.video) cacheMedia(`${device.phone}|${sent.key.id}`, buffer);
       }
       return { sent: true };
     },

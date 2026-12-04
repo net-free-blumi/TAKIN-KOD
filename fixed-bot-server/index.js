@@ -3810,6 +3810,11 @@ const driverApp = createDriverApp({
     return { name: user?.name || "נהג", whatsappLinked: isDriverSessionConnected(phone) };
   },
   isBotOnline: () => Boolean(getMainBotSock() && getMainBotStatus().connected),
+  // הסדרן אישר ("ק" או מספר של לקוח): גם הודעה בבוט, לא רק באפליקציה
+  onApproved: async (phone, ride) => {
+    const route = ride.spoken || (ride.from ? `${ride.from} ← ${ride.to}` : "");
+    await sendToDriver(phone, ui.dispatcherApprovedCard({ route, dispatcher: ride.dispatcher, contact: ride.contact, by: ride.by }));
+  },
   // ישירות למספר שהוקלד, בלי מיפוי LID שעלול להפנות למישהו אחר
   sendCode: async (phone, code) => {
     const sock = getMainBotSock();
