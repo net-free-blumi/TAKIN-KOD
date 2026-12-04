@@ -393,6 +393,15 @@ test("השבוע באפליקציה: התקבלו, ביקשת, ביצעת, הכ�
     const off = await call(env.app, "POST", "/api/app/week/settings", { off: true }, token);
     assert.equal(off.body.weeklyOff, true);
     assert.equal(env.app.isWeeklyOff("972501234567"), true);
+    // הודעות פרטיות: ברירת המחדל רק בזמן חיפוש, ואפשר לבקש תמיד
+    let me = await call(env.app, "GET", "/api/app/me", null, token);
+    assert.equal(me.body.chatsAnytime, false);
+    const anytime = await call(env.app, "POST", "/api/app/chats/settings", { anytime: true }, token);
+    assert.equal(anytime.body.chatsAnytime, true);
+    me = await call(env.app, "GET", "/api/app/me", null, token);
+    assert.equal(me.body.chatsAnytime, true);
+    const back = await call(env.app, "POST", "/api/app/chats/settings", { anytime: "yes" }, token);
+    assert.equal(back.body.chatsAnytime, false);
   } finally {
     cleanup(env);
   }

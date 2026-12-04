@@ -630,6 +630,7 @@ window.createSettings = function createSettings(ctx) {
           toggle(info.chatAlerts, () => { native.setChatAlerts(!info.chatAlerts); ctx.render(); }, 'התראה על הודעות בצ\'אטים')),
         info.chatAlerts ? valueRow('ממי לא לקבל התראות', 'למשל צ\'אט שכבר מתריע בוואטסאפ',
           info.mutedChats.length ? `${info.mutedChats.length} מושתקים` : 'מכולם', () => go('chatMute')) : null,
+        privateOnlySearching(),
         button('שלח התראת בדיקה', () => native.testNotification(), 'wide'),
         button('צליל והרשאות', () => native.fixNotifications(), 'wide'),
         info.battery ? null : button('ביטול הגבלת סוללה', () => native.fixBattery(), 'wide'))];
@@ -994,6 +995,21 @@ window.createSettings = function createSettings(ctx) {
       h('div', null, h('strong', null, `⚠️ ${problem}`), h('p', { className: 'muted' }, 'לחץ לתיקון, כדי שלא תפספס נסיעות')),
       icon('forward'),
     ], () => (!info.notifications ? native.fixNotifications() : native.fixBattery()), 'menu-row update-row');
+  }
+
+  // הודעות פרטיות באפליקציה רק בזמן חיפוש (ברירת המחדל), או כל הזמן. נשמר בשרת
+  function privateOnlySearching() {
+    const me = ctx.me();
+    if (!me || !('chatsAnytime' in me)) return null;
+    const on = !me.chatsAnytime;
+    return item('הודעות פרטיות רק בזמן חיפוש',
+      on ? 'בלי חיפוש פעיל הודעות פרטיות לא מגיעות לאפליקציה. צ\'אט שכתבת בו או פתחת מנסיעה ב-3 השעות האחרונות ממשיך להגיע'
+        : 'הודעות פרטיות מגיעות לאפליקציה כל הזמן, גם בלי חיפוש',
+      toggle(on, async () => {
+        const body = await api('POST', '/chats/settings', { anytime: on });
+        me.chatsAnytime = body.chatsAnytime;
+        ctx.render();
+      }, 'הודעות פרטיות רק בזמן חיפוש'));
   }
 
   function home() {

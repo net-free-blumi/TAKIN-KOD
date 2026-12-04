@@ -170,6 +170,8 @@ export function createDriverApp({
     onIncoming: (phone) => {
       for (const waiter of [...waiters.values()]) if (waiter.phone === phone) waiter.finish();
     },
+    // הודעות פרטיות רק בזמן חיפוש או הפצה, אלא אם הנהג ביקש לקבל תמיד
+    acceptPrivate: (phone) => store.driver(phone).chatsAnytime === true || Boolean(getSearch().get(phone)?.active) || publishActive(phone),
     extraOps: telegramOps,
     onError,
     now,
@@ -816,6 +818,7 @@ export function createDriverApp({
       support: support ? { unread: support.driverUnread(device.phone) } : null,
       filters: readFilters(store.driver(device.phone).filters),
       chatsReady: chats.isReady(device.id),
+      chatsAnytime: store.driver(device.phone).chatsAnytime === true,
       stats: statsFor(device.phone),
       telegram: telegramState(device.phone),
       billing: billingState(device.phone),
@@ -827,6 +830,13 @@ export function createDriverApp({
       weeklyOff: isWeeklyOff(device.phone),
     }),
     "POST /week/settings": ({ device, body }) => ({ weeklyOff: setWeeklyOff(device.phone, body.off === true) }),
+    // הודעות פרטיות באפליקציה: true = כל הזמן, false (ברירת המחדל) = רק בזמן חיפוש
+    "POST /chats/settings": ({ device, body }) => {
+      const data = store.driver(device.phone);
+      data.chatsAnytime = body.anytime === true;
+      store.changed(device.phone);
+      return { chatsAnytime: data.chatsAnytime };
+    },
     "GET /style": ({ device }) => ({ style: styleState(device.phone) }),
     "POST /style": ({ device, body }) => {
       setStyle(device.phone, {

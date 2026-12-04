@@ -633,6 +633,11 @@ window.createChats = function createChats(ctx) {
       cover.onclick = () => openVideo(chat, message);
       return cover;
     }
+    // מדבקה מהסוג החדש: רק התמונה הקטנה שלה, בלי הורדה
+    if (info.still) {
+      return h('div', { className: `media-${info.kind}` },
+        info.thumb ? h('img', { src: `data:image/png;base64,${info.thumb}`, alt: 'מדבקה' }) : h('span', null, '🙂'));
+    }
     const cached = media.get(key);
     const img = h('img', { alt: info.kind === 'sticker' ? 'מדבקה' : 'תמונה' });
     img.dataset.media = key;
@@ -677,12 +682,19 @@ window.createChats = function createChats(ctx) {
       h('div', { className: 'bubble-time' }, clock(message.at), message.me ? ticks(message.status || 0) : null));
   }
 
+  // הודעות פרטיות רק בזמן חיפוש, ואין עכשיו חיפוש: שורה שמסבירה למה לא מגיע כלום
+  function gateNote() {
+    const me = ctx.me?.();
+    if (!me || !('chatsAnytime' in me) || me.chatsAnytime || me.search?.active) return null;
+    return h('p', { className: 'chat-hint' }, 'אין חיפוש פעיל, ולכן הודעות פרטיות חדשות לא מגיעות לכאן. לשינוי: הגדרות ← התראות.');
+  }
+
   function listRows() {
     const query = s.filter.trim();
     const found = visible().filter((c) => !query || title(c).includes(query) || (c.phone && local(c.phone).includes(query)));
     if (!found.length) {
       return [h('p', { className: 'chat-empty' },
-        query ? 'לא נמצא צ\'אט' : 'עוד אין הודעות. הודעות פרטיות חדשות יופיעו כאן, ואפשר לפתוח צ\'אט מכל נסיעה.')];
+        query ? 'לא נמצא צ\'אט' : 'עוד אין הודעות. הודעות פרטיות חדשות יופיעו כאן, ואפשר לפתוח צ\'אט מכל נסיעה.'), query ? null : gateNote()].filter(Boolean);
     }
     const rows = found.map((chat) => {
       const row = button([
@@ -704,7 +716,7 @@ window.createChats = function createChats(ctx) {
       };
       return row;
     });
-    return [contactsOffer(), ...rows, h('p', { className: 'chat-hint' }, 'לחיצה ארוכה על צ\'אט, או 🗑 בתוך הצ\'אט, מוחקת אותו מהרשימה. רק באפליקציה.')].filter(Boolean);
+    return [contactsOffer(), gateNote(), ...rows, h('p', { className: 'chat-hint' }, 'לחיצה ארוכה על צ\'אט, או 🗑 בתוך הצ\'אט, מוחקת אותו מהרשימה. רק באפליקציה.')].filter(Boolean);
   }
 
   function listPage() {

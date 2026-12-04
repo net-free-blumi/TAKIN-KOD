@@ -335,12 +335,57 @@
     return Array.isArray(list) ? list.filter((s) => s && s.origin && s.mode) : DEFAULT_SAVED;
   }
 
+  // החיפוש הקבוע: כמה פעמים הופעל כל חיפוש (גם מהוואטסאפ), כדי שהמתג "פנוי" יחזיר אותו בלחיצה.
+  // נשמר בטלפון: { counts: { פקודה: { n, at } }, active: [פקודות פעילות], pinned: פקודה שהנהג קבע }
+  const USAGE_DAYS = 30;
+  function usage() {
+    const u = pref('usage', null);
+    return { counts: u?.counts && typeof u.counts === 'object' ? u.counts : {}, active: Array.isArray(u?.active) ? u.active : [], pinned: typeof u?.pinned === 'string' ? u.pinned : '' };
+  }
+
+  // נקרא בכל פעם שמגיע מצב החיפוש מהשרת. חיפוש נספר פעם אחת כשהוא מתחיל
+  function noteSearches() {
+    if (!state.me) return;
+    const u = usage();
+    const now = currentSearches().map(searchCommand);
+    const started = now.filter((c) => !u.active.includes(c));
+    if (!started.length && now.length === u.active.length) return;
+    for (const c of started) u.counts[c] = { n: (u.counts[c]?.n || 0) + 1, at: Date.now() };
+    // חיפושים ישנים יוצאים מהספירה
+    for (const [c, v] of Object.entries(u.counts)) if (Date.now() - (v.at || 0) > USAGE_DAYS * 86400000) delete u.counts[c];
+    u.active = now;
+    setPref('usage', u);
+    if (now.length) setPref('last', now[0]);
+  }
+
+  // מה המתג "פנוי" מפעיל: מה שהנהג קבע, אחרת החיפוש הנפוץ ביותר, אחרת האחרון
+  function usualSearch() {
+    const u = usage();
+    if (u.pinned) return { command: u.pinned, why: 'pinned' };
+    const top = Object.entries(u.counts).sort((a, b) => b[1].n - a[1].n || b[1].at - a[1].at)[0];
+    if (top && top[1].n >= 2) return { command: top[0], why: 'usual' };
+    const last = pref('last', '');
+    return last ? { command: last, why: 'last' } : null;
+  }
+
+  function setPinned(command) {
+    const u = usage();
+    u.pinned = command || '';
+    setPref('usage', u);
+  }
+
+  // שם יפה לפקודה: לפי קיצור או חיפוש פעיל עם אותה פקודה, אחרת הפקודה בלי "פנוי"
+  function commandLabel(command) {
+    const known = [...savedSearches(), ...currentSearches()].find((s) => searchCommand(s) === command);
+    return known ? searchLabel(known) : command.replace(/^פנוי /, '').replace(/ פנימי$/, ', פנימי');
+  }
+
   async function applySearch(command, add = false) {
     const result = await api('POST', add ? '/search/add' : '/search', { command });
     state.searchDraft = '';
     state.me.search = result.search;
+    noteSearches();
     const list = currentSearches();
-    if (list.length) setPref('last', searchCommand(list[0]));
     closeSheet();
     toast(add ? 'החיפוש נוסף' : `מחפש: ${list.map(searchLabel).join(', ')}`);
     state.tab = 'rides';
@@ -367,6 +412,7 @@
     if (list.length) setPref('last', searchCommand(list[0]));
     const result = await api('POST', '/search/stop');
     state.me.search = result.search;
+    noteSearches();
     closeSheet();
     native.stopSpeaking();
     toast('אתה תפוס. לחיצה על המתג מחזירה את החיפוש.');
@@ -386,6 +432,7 @@
     if (currentSearches().length < 2 || !state.me.features?.multiSearch) return confirmStop();
     const result = await api('POST', '/search/remove', { id: search.id });
     state.me.search = result.search;
+    noteSearches();
     render();
   }
 
@@ -834,13 +881,14 @@
     };
     const mainSwitch = toggle(free, async () => {
       if (free) return confirmStop();
-      const last = pref('last', '');
-      if (last) return applySearch(last);
+      // החיפוש הקבוע מתחיל מיד, בלי לבחור ובלי להקליד
+      const usual = usualSearch();
+      if (usual) return applySearch(usual.command);
       openSearch();
     }, 'פנוי');
-    const last = pref('last', '');
+    const usual = usualSearch();
     const summary = free ? list.map(searchLabel).join(', ')
-      : last ? `במצב שינה · המתג מחזיר: ${last.replace(/^פנוי /, '')}` : 'במצב שינה · בחר חיפוש';
+      : usual ? `במצב שינה · המתג מפעיל: ${commandLabel(usual.command)}${usual.why === 'pinned' ? ' ⭐' : ''}` : 'במצב שינה · בחר חיפוש';
     const label = h('button', { type: 'button', className: 'status-label', onclick: fold },
       h('strong', null, free ? 'פנוי' : 'תפוס'), h('span', null, summary));
 
@@ -936,6 +984,7 @@
               saved.map((s) => button(searchLabel(s), () => chooseSearch(searchCommand(s), searchLabel(s)), 'chip')))
             : h('p', { className: 'muted' }, 'שמור חיפוש והוא יופיע כאן.'),
           saved.length ? button('עריכת קיצורים', editShortcuts, 'link') : null),
+        switchSection(),
         h('section', { className: 'section' },
           h('h2', null, 'חיפוש חדש'),
           segments(MODES, b.mode, (mode) => { b.mode = mode; render(); }),
@@ -957,6 +1006,39 @@
     chats: () => chats.screen(),
     settings: () => settings.screen(),
   };
+
+  // מה המתג "פנוי" מפעיל, ואפשרות לקבוע חיפוש קבוע
+  function switchSection() {
+    const usual = usualSearch();
+    const note = !usual ? 'עוד אין חיפוש קבוע. אחרי חיפוש ראשון, המתג יפעיל אותו.'
+      : usual.why === 'pinned' ? 'קבעת את זה בעצמך.'
+        : usual.why === 'usual' ? 'החיפוש שהפעלת הכי הרבה בחודש האחרון.' : 'החיפוש האחרון שלך.';
+    return h('section', { className: 'section' },
+      h('h2', null, 'המתג "פנוי" מפעיל'),
+      h('p', null, h('strong', null, usual ? commandLabel(usual.command) : 'בחירת חיפוש')),
+      h('p', { className: 'muted' }, note),
+      button('לקבוע חיפוש אחר', pinSheet, 'wide'));
+  }
+
+  function pinSheet() {
+    const u = usage();
+    const options = [...new Set([
+      ...Object.entries(u.counts).sort((a, b) => b[1].n - a[1].n).map(([c]) => c),
+      ...savedSearches().map(searchCommand),
+    ])].slice(0, 12);
+    const pick = (command) => {
+      setPinned(command);
+      closeSheet();
+      toast(command ? `המתג יפעיל: ${commandLabel(command)}` : 'המתג יפעיל את החיפוש הנפוץ');
+      render();
+    };
+    sheet(
+      h('h2', null, 'מה המתג "פנוי" יפעיל?'),
+      button('אוטומטי: מה שאני מחפש הכי הרבה', () => pick(''), u.pinned ? 'wide' : 'primary wide'),
+      options.map((c) => button(`${c === u.pinned ? '⭐ ' : ''}${commandLabel(c)}${u.counts[c]?.n ? ` (${u.counts[c].n === 1 ? 'פעם אחת' : `${u.counts[c].n} פעמים`})` : ''}`,
+        () => pick(c), c === u.pinned ? 'primary wide' : 'wide')),
+      button('ביטול', closeSheet, 'link wide'));
+  }
 
   function editShortcuts() {
     const list = savedSearches();
@@ -1098,6 +1180,7 @@
       const [me, rides, mine] = await Promise.all([api('GET', '/me'), api('GET', '/rides'), api('GET', '/rides?view=mine')]);
       if (seq !== loadSeq) return;
       Object.assign(state, { me: settings.merge(me, state.me), rides: rides.rides, mine: mine.rides, loaded: true, offline: false });
+      noteSearches();
       chats.refresh();
       if (state.tab === 'rides' && state.view === 'mine') log.load();
       if (state.me?.features?.publish && state.tab !== 'publish') publish.load();

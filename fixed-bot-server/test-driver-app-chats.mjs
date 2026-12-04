@@ -53,7 +53,7 @@ test("מדבקה, סרטון, ומה לא מוצג", () => {
 
 // ---------- הערוץ המוצפן, כמו בטלפון ----------
 
-function pairChats({ downloadMedia }) {
+function pairChats({ downloadMedia, acceptPrivate }) {
   const dir = mkdtempSync(path.join(os.tmpdir(), "chats-test-"));
   const sock = { user: { id: `${PHONE}:3@s.whatsapp.net` }, ev: new EventEmitter() };
   const chats = createDriverChats({
@@ -65,6 +65,7 @@ function pairChats({ downloadMedia }) {
     quoteForRide: () => null,
     onError: () => {},
     downloadMedia,
+    ...(acceptPrivate ? { acceptPrivate } : {}),
   });
   const device = { id: "dev1", phone: PHONE };
   const client = crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
@@ -478,6 +479,104 @@ test("לא אישור: המספר של הסדרן עצמו, המספר של הנ
   } finally {
     env.app.shutdown();
     rmSync(env.dir, { recursive: true, force: true });
+  }
+});
+
+// ---------- חד פעמית, מדבקות מהסוג החדש, והודעות פרטיות רק בזמן חיפוש ----------
+
+test("חד פעמית: וואטסאפ שולח רק סימן, ומוצגת תווית במקום בועה ריקה", async () => {
+  const env = pairChats({ downloadMedia: async () => Buffer.from("x") });
+  try {
+    const jid = `${DISPATCHER}@s.whatsapp.net`;
+    const at = Math.floor(Date.now() / 1000);
+    // כך זה מגיע למכשיר מקושר: בלי תוכן, רק key.isViewOnce
+    env.chats.ingest(env.sock, { type: "notify", messages: [{ key: { id: "V1", remoteJid: jid, isViewOnce: true }, messageTimestamp: at }] }, PHONE);
+    // עטיפה עם התוכן (אם הגיעה): תווית ותמונה עם "חד פעמית"
+    env.chats.ingest(env.sock, { type: "notify", messages: [{ key: { id: "V2", remoteJid: jid }, message: { viewOnceMessageV2: { message: image({ viewOnce: true }) } }, messageTimestamp: at + 1 }] }, PHONE);
+    env.chats.ingest(env.sock, { type: "notify", messages: [{ key: { id: "V3", remoteJid: jid }, message: { viewOnceMessageV2Extension: { message: { audioMessage: { ptt: true, viewOnce: true } } } }, messageTimestamp: at + 2 }] }, PHONE);
+    const sync = await env.op("sync", { rev: 0, chat: jid });
+    const [v1, v2, v3] = ["V1", "V2", "V3"].map((id) => sync.body.chat.messages.find((m) => m.id === id));
+    assert.match(v1.text, /חד פעמית/);
+    assert.match(v1.text, /בטלפון/);
+    assert.match(v2.text, /תמונה חד פעמית/);
+    assert.match(v2.media.caption, /חד פעמית/);
+    assert.match(v3.text, /הקלטה חד פעמית/);
+    assert.equal(sync.body.chats[0].unread, 3);
+  } finally {
+    env.done();
+  }
+});
+
+test("מדבקה מהסוג החדש, חבילת מדבקות, הודעת וידאו וסקר: לא ריקים", async () => {
+  const png = new Uint8Array([137, 80, 78, 71, 1, 2]);
+  const lottie = describeMedia({ lottieStickerMessage: { message: { stickerMessage: { url: "u", directPath: "/d", mimetype: "application/was", isLottie: true, mediaKey: new Uint8Array([1]), pngThumbnail: png } } } });
+  assert.deepEqual(lottie.show, { kind: "sticker", mime: "image/png", still: true, thumb: Buffer.from(png).toString("base64") });
+  assert.equal(lottie.src, null);
+  const env = pairChats({ downloadMedia: async () => { throw new Error("לא אמור להוריד"); } });
+  try {
+    const jid = `${DISPATCHER}@s.whatsapp.net`;
+    const at = Math.floor(Date.now() / 1000);
+    const msgs = [
+      ["L1", { lottieStickerMessage: { message: { stickerMessage: { mimetype: "application/was", isLottie: true, mediaKey: new Uint8Array([1]), pngThumbnail: png } } } }],
+      ["L2", { lottieStickerMessage: { message: { stickerMessage: { mimetype: "application/was", isLottie: true } } } }],
+      ["P1", { stickerPackMessage: { name: "חתולים" } }],
+      ["T1", { ptvMessage: { url: "https://mmg.whatsapp.net/v", directPath: "/v", mimetype: "video/mp4", mediaKey: new Uint8Array([1]), seconds: 7 } }],
+      ["Q1", { pollCreationMessageV3: { name: "מי פנוי?", options: [{ optionName: "אני" }, { optionName: "לא" }] } }],
+    ];
+    msgs.forEach(([id, message], i) => env.chats.ingest(env.sock, { type: "notify", messages: [{ key: { id, remoteJid: jid }, message, messageTimestamp: at + i }] }, PHONE));
+    const sync = await env.op("sync", { rev: 0, chat: jid });
+    const by = (id) => sync.body.chat.messages.find((m) => m.id === id);
+    assert.equal(by("L1").media.still, true);
+    assert.match(by("L1").text, /מדבקה/);
+    assert.equal(by("L2").media, undefined);
+    assert.match(by("L2").text, /מדבקה מונפשת/);
+    assert.match(by("P1").text, /חבילת מדבקות: חתולים/);
+    assert.equal(by("T1").media.kind, "video");
+    assert.match(by("T1").text, /הודעת וידאו/);
+    assert.match(by("Q1").text, /סקר: מי פנוי\?\n• אני\n• לא/);
+    // מדבקה בלי קובץ להורדה: לא מנסים להוריד
+    assert.equal((await env.op("media", { chat: jid, id: "L1", part: 0 })).status, 404);
+  } finally {
+    env.done();
+  }
+});
+
+test("הודעות פרטיות רק בזמן חיפוש: בלי חיפוש לא נשמרות, עם חיפוש כן, וצ'אט פעיל ממשיך", async () => {
+  let searching = false;
+  const env = pairChats({ downloadMedia: async () => Buffer.from("x"), acceptPrivate: () => searching });
+  try {
+    const jid = `${DISPATCHER}@s.whatsapp.net`;
+    const other = "972533334444@s.whatsapp.net";
+    const at = Math.floor(Date.now() / 1000);
+    const say = (id, from, text) => env.chats.ingest(env.sock, { type: "notify", messages: [{ key: { id, remoteJid: from }, message: { conversation: text }, messageTimestamp: at }] }, PHONE);
+    say("A1", other, "שלום, מה נשמע?");
+    let sync = await env.op("sync", { rev: 0 });
+    assert.equal(sync.body.chats.length, 0);
+    searching = true;
+    say("A2", jid, "פנימי שמש, מי לוקח?");
+    // הנהג ענה מהוואטסאפ בזמן החיפוש
+    env.chats.ingest(env.sock, { type: "append", messages: [{ key: { id: "A3", remoteJid: jid, fromMe: true }, message: { conversation: "תן" }, messageTimestamp: at }] }, PHONE);
+    searching = false;
+    // החיפוש נעצר: הסדרן עונה עם הכתובת, ועדיין מגיע (צ'אט שהנהג כתב בו ב-3 השעות האחרונות)
+    say("A4", jid, "חפציבה 12, 0541234567");
+    say("A5", other, "עוד הודעה");
+    sync = await env.op("sync", { rev: 0, chat: jid });
+    assert.deepEqual(sync.body.chats.map((c) => c.id), [jid]);
+    assert.deepEqual(sync.body.chat.messages.map((m) => m.id), ["A2", "A3", "A4"]);
+  } finally {
+    env.done();
+  }
+});
+
+test("תקלה בבדיקת החיפוש לא מפילה הודעות", async () => {
+  const env = pairChats({ downloadMedia: async () => Buffer.from("x"), acceptPrivate: () => { throw new Error("x"); } });
+  try {
+    const jid = `${DISPATCHER}@s.whatsapp.net`;
+    env.chats.ingest(env.sock, { type: "notify", messages: [{ key: { id: "E1", remoteJid: jid }, message: { conversation: "היי" }, messageTimestamp: Math.floor(Date.now() / 1000) }] }, PHONE);
+    const sync = await env.op("sync", { rev: 0, chat: jid });
+    assert.equal(sync.body.chat.messages.length, 1);
+  } finally {
+    env.done();
   }
 });
 

@@ -2019,6 +2019,18 @@ export function startDashboard(runtime) {
 
   // טיפול שגיאות גלובלי מאובטח ללא חשיפת נתיבי שרת או Stack Traces למשתמשים
   app.use((err, req, res, _next) => {
+    // בקשה גדולה מדי: מי שלח, לאן ובאיזה גודל, כדי שבדוח יהיה ברור מה קרה (בלי תוכן ובלי טוקן)
+    if (err?.type === "entity.too.large") {
+      recordError("express_api_error", err, {
+        method: req?.method,
+        path: String(req?.originalUrl || req?.url || "").split("?")[0].slice(0, 120),
+        bytes: err.length,
+        limit: err.limit,
+        appVersion: String(req?.headers?.["x-app-version"] || "").slice(0, 20) || undefined,
+        agent: String(req?.headers?.["user-agent"] || "").slice(0, 80),
+      });
+      return res.status(413).json({ ok: false, error: "הבקשה גדולה מדי" });
+    }
     recordError("express_api_error", err, { method: req?.method, path: String(req?.path || "").slice(0, 120) });
     res.status(500).json({ ok: false, error: "שגיאת שרת פנימית (השגיאה תועדה ביומן המאובטח)" });
   });

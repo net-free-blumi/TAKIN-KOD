@@ -65,7 +65,9 @@ export function uploadContent(buffer, { mime, name, caption, voice, waveform } =
   return { document: buffer, mimetype: /^[\w.+-]+\/[\w.+-]+$/.test(type) ? type : "application/octet-stream", fileName, ...withCaption };
 }
 const MAX_THUMB = 16 * 1024;
-const MEDIA_TYPES = { imageMessage: "image", videoMessage: "video", stickerMessage: "sticker", audioMessage: "audio" };
+const MAX_STICKER_THUMB = 64 * 1024;
+// ptvMessage = הודעת וידאו עגולה
+const MEDIA_TYPES = { imageMessage: "image", videoMessage: "video", ptvMessage: "video", stickerMessage: "sticker", audioMessage: "audio" };
 // במדבקות וואטסאפ שולח לפעמים url מזויף (https://a.whatsapp.net) ו-Baileys לוקח ממנו את השרת.
 // נשמרת רק כתובת של שרתי המדיה; בלי url ההורדה הולכת לפי directPath לשרת הרגיל
 const mediaUrl = (url) => (/^https:\/\/mmg[\w.-]*\.whatsapp\.net\//.test(String(url || "")) ? String(url) : undefined);
@@ -86,17 +88,37 @@ export function privateJid(jid) {
 const accountOf = (sock) => /^(\d+)(?::\d+)?@s\.whatsapp\.net$/.exec(sock?.user?.id || "")?.[1] || null;
 const seconds = (value) => Number(typeof value?.toNumber === "function" ? value.toNumber() : value) || 0;
 
+const VIEW_ONCE = ["viewOnceMessage", "viewOnceMessageV2", "viewOnceMessageV2Extension"];
+// עטיפות שבתוכן יש הודעה רגילה. lottieStickerMessage = מדבקה מהסוג החדש (מונפשת)
+const WRAPPERS = [
+  "ephemeralMessage", ...VIEW_ONCE, "documentWithCaptionMessage", "deviceSentMessage", "editedMessage",
+  "lottieStickerMessage", "associatedChildMessage", "groupMentionedMessage", "botForwardedMessage",
+];
+
 function unwrap(message) {
   let m = message;
-  for (let i = 0; i < 6 && m; i++) {
-    const inner =
-      m.ephemeralMessage?.message || m.viewOnceMessage?.message || m.viewOnceMessageV2?.message ||
-      m.documentWithCaptionMessage?.message || m.deviceSentMessage?.message || m.editedMessage?.message;
-    if (!inner) break;
-    m = inner;
+  for (let i = 0; i < 8 && m; i++) {
+    const field = WRAPPERS.find((k) => m[k]?.message);
+    if (!field) break;
+    m = m[field].message;
   }
   return m;
 }
+
+/** הודעה חד פעמית (תמונה, סרטון או הקלטה) */
+function isViewOnce(message) {
+  let m = message;
+  for (let i = 0; i < 8 && m; i++) {
+    if (VIEW_ONCE.some((k) => m[k])) return true;
+    const field = WRAPPERS.find((k) => m[k]?.message);
+    if (!field) break;
+    m = m[field].message;
+  }
+  return Boolean(m && ["imageMessage", "videoMessage", "audioMessage"].some((k) => m[k]?.viewOnce));
+}
+
+// וואטסאפ לא שולח את התוכן של הודעה חד פעמית למכשיר מקושר (כמו הבוט): מגיע רק סימן (key.isViewOnce)
+export const VIEW_ONCE_TEXT = "👁️ הודעה חד פעמית\nנפתחת רק בוואטסאפ בטלפון";
 
 const b64 = (value) => (value && value.length ? Buffer.from(value).toString("base64") : undefined);
 const num = (value) => Number(typeof value?.toNumber === "function" ? value.toNumber() : value) || 0;
@@ -110,8 +132,12 @@ export function describeMedia(message) {
   const media = m[field];
   const kind = MEDIA_TYPES[field];
   const mime = String(media.mimetype || (kind === "video" ? "video/mp4" : kind === "sticker" ? "image/webp" : kind === "audio" ? "audio/ogg" : "image/jpeg")).split(";")[0];
-  // מדבקת Lottie (מונפשת בפורמט של וואטסאפ) לא מוצגת בדפדפן: נשארת התווית
-  if (kind === "sticker" && (media.isLottie || !/^image\//.test(mime))) return null;
+  // מדבקה מהסוג החדש (Lottie) לא מוצגת בדפדפן: מציגים את התמונה הקטנה שלה. בלעדיה נשארת התווית
+  if (kind === "sticker" && (media.isLottie || !/^image\//.test(mime))) {
+    const png = media.pngThumbnail;
+    if (!png?.length || png.length > MAX_STICKER_THUMB) return null;
+    return { show: { kind, mime: "image/png", still: true, thumb: b64(png) }, src: null };
+  }
   if (!media.directPath && !media.url) return null;
   if (!media.mediaKey?.length) return null;
   const show = { kind, mime };
@@ -128,6 +154,7 @@ export function describeMedia(message) {
   const thumb = kind !== "sticker" && media.jpegThumbnail?.length && media.jpegThumbnail.length <= MAX_THUMB ? b64(media.jpegThumbnail) : undefined;
   if (thumb) show.thumb = thumb;
   if (media.caption) show.caption = String(media.caption).slice(0, 1000);
+  if (isViewOnce(message)) show.caption = ["👁️ חד פעמית", show.caption].filter(Boolean).join("\n");
   const src = {
     field,
     url: mediaUrl(media.url),
@@ -195,11 +222,20 @@ export function describeMessage(message) {
     const quote = quoted?.conversation || quoted?.extendedTextMessage?.text;
     return { text: m.extendedTextMessage.text, ...(quote ? { quote: String(quote).slice(0, 160) } : {}) };
   }
+  if (isViewOnce(message)) {
+    const label = m.imageMessage ? "📷 תמונה חד פעמית" : m.videoMessage ? "🎥 סרטון חד פעמי" : m.audioMessage ? "🎤 הקלטה חד פעמית" : "👁️ הודעה חד פעמית";
+    return media(label, "נפתחת רק בוואטסאפ בטלפון");
+  }
   if (m.imageMessage) return media("📷 תמונה", m.imageMessage.caption);
   if (m.videoMessage) return media("🎥 סרטון", m.videoMessage.caption);
+  if (m.ptvMessage) return media("🎥 הודעת וידאו");
   if (m.audioMessage) return media(m.audioMessage.ptt ? "🎤 הודעה קולית" : "🎵 קובץ שמע");
   if (m.documentMessage) return media(`📄 ${m.documentMessage.fileName || "מסמך"}`, m.documentMessage.caption);
-  if (m.stickerMessage) return media("🙂 מדבקה");
+  if (m.stickerMessage) return media(m.stickerMessage.isLottie ? "🙂 מדבקה מונפשת" : "🙂 מדבקה");
+  if (m.stickerPackMessage) return media(`🙂 חבילת מדבקות${m.stickerPackMessage.name ? `: ${m.stickerPackMessage.name}` : ""}`, "נפתחת בוואטסאפ בטלפון");
+  const poll = m.pollCreationMessage || m.pollCreationMessageV2 || m.pollCreationMessageV3 || m.pollCreationMessageV5;
+  if (poll) return { text: [`📊 סקר: ${poll.name || ""}`.trim(), ...(poll.options || []).map((o) => `• ${o.optionName || ""}`)].join("\n") };
+  if (m.eventMessage) return media(`📅 ${m.eventMessage.name || "אירוע"}`, m.eventMessage.description);
   const interactive = m.interactiveMessage?.body?.text;
   const text =
     interactive || m.buttonsMessage?.contentText || m.listMessage?.description ||
@@ -209,7 +245,10 @@ export function describeMessage(message) {
   return text ? { text } : null;
 }
 
-export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone, getRide, quoteForRide, getPublishContact = () => null, onIncoming = () => {}, extraOps = {}, onError, now = Date.now, downloadMedia = baileysDownload }) {
+const ACTIVE_CHAT_MS = 3 * 60 * 60 * 1000;
+
+// acceptPrivate(phone): האם לשמור עכשיו הודעות פרטיות (יש חיפוש פעיל, או שהנהג ביקש תמיד)
+export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone, getRide, quoteForRide, getPublishContact = () => null, onIncoming = () => {}, acceptPrivate = () => true, extraOps = {}, onError, now = Date.now, downloadMedia = baileysDownload }) {
   const pairings = new Map(); // device id -> { phone, key, code, expiresAt }
   const drivers = new Map();
   const dirty = new Set();
@@ -341,9 +380,27 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
     for (const chat of ordered.slice(MAX_CHATS)) delete d.chats[chat.id];
   }
 
-  function record(phone, sock, m, live) {
+  // תקלה בבדיקה לא מפילה הודעה: אם לא יודעים, שומרים
+  function accepting(phone) {
+    try {
+      return acceptPrivate(phone) !== false;
+    } catch {
+      return true;
+    }
+  }
+
+  // צ'אט שהנהג פעל בו לאחרונה (שלח הודעה, פתח מנסיעה): ממשיכים לקבל ממנו גם בלי חיפוש,
+  // כדי שתשובה של סדרן אחרי שהחיפוש נעצר (כתובת, טלפון של לקוח) לא תלך לאיבוד
+  function recentlyActive(d, id) {
+    const chat = Object.hasOwn(d.chats, id) ? d.chats[id] : null;
+    if (!chat) return false;
+    const since = now() - ACTIVE_CHAT_MS;
+    return (chat.opened || 0) > since || chat.messages.some((x) => x.me && x.at > since);
+  }
+
+  function record(phone, sock, m, live, { force = false } = {}) {
     const key = m?.key;
-    if (!key?.id || !m.message || !privateJid(key.remoteJid)) return;
+    if (!key?.id || !(m.message || key.isViewOnce) || !privateJid(key.remoteJid)) return;
     const d = data(phone);
     const id = chatIdFor(d, sock, key);
     const body = unwrap(m.message);
@@ -364,9 +421,11 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
       return changed(phone);
     }
 
-    const shown = describeMessage(m.message);
+    const shown = m.message ? describeMessage(m.message) : { text: VIEW_ONCE_TEXT };
     if (!shown) return;
     if (d.chats[id]?.messages.some((x) => x.id === key.id)) return;
+    // הודעות פרטיות רק בזמן חיפוש (ההגדרה של הנהג). מה שנשלח מהאפליקציה נשמר תמיד
+    if (!force && !accepting(phone) && !recentlyActive(d, id)) return noteSkip(phone, "אין חיפוש פעיל (הודעות פרטיות רק בזמן חיפוש)");
 
     const at = seconds(m.messageTimestamp) * 1000 || now();
     const full = Object.keys(d.chats).length >= MAX_CHATS;
@@ -378,9 +437,9 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
     if (shown.quote) entry.quote = shown.quote;
     if (shown.location) entry.location = shown.location;
     const media = describeMedia(m.message);
-    if (media) {
-      entry.media = media.show;
-      entry.src = { ...media.src, key: { remoteJid: key.remoteJid, id: key.id, fromMe: me, ...(key.participant ? { participant: key.participant } : {}) } };
+    if (media) entry.media = media.show;
+    if (media?.src) {
+      entry.src ={ ...media.src, key: { remoteJid: key.remoteJid, id: key.id, fromMe: me, ...(key.participant ? { participant: key.participant } : {}) } };
     }
     if (!me) {
       entry.jid = key.remoteJid; // לסימון נקרא
@@ -460,7 +519,7 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
       }
       // "notify" הוא הודעה שהגיעה מוואטסאפ. מה שהשרת שולח בשם הנהג מגיע כ-"append" ולא יכול לאשר
       const live = upsert?.type === "notify";
-      const messages = (upsert?.messages || []).filter((m) => privateJid(m?.key?.remoteJid) && m.message);
+      const messages = (upsert?.messages || []).filter((m) => privateJid(m?.key?.remoteJid) && (m.message || m.key.isViewOnce));
       if (!messages.length) return;
       const rest = messages.filter((m) => !(live && m.key.fromMe && confirm(phone, m)));
       if (!enabled(phone)) {
@@ -601,6 +660,7 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
       const id = d.aliases[jid] || jid;
       const chat = chatOf(d, id);
       chat.at = now();
+      chat.opened = now();
       if (!chat.name && ride.dispatcher) chat.name = ride.dispatcher;
       trim(d);
       changed(device.phone);
@@ -616,6 +676,7 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
       const id = d.aliases[jid] || jid;
       const chat = chatOf(d, id);
       chat.at = now();
+      chat.opened = now();
       if (!chat.name && contact.name) chat.name = String(contact.name).slice(0, 60);
       trim(d);
       changed(device.phone);
@@ -676,7 +737,7 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
           key: { ...sent.key, remoteJid: id, fromMe: true },
           message: sent.message || { conversation: text },
           messageTimestamp: Math.floor(now() / 1000),
-        }, true);
+        }, true, { force: true });
       }
       return { sent: true };
     },
@@ -734,7 +795,7 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
           key: { ...sent.key, remoteJid: id, fromMe: true },
           message: sent.message || { conversation: content.caption || "📎 קובץ" },
           messageTimestamp: Math.floor(now() / 1000),
-        }, true);
+        }, true, { force: true });
         // מה שהנהג שלח מוצג מיד, בלי להוריד בחזרה מוואטסאפ
         if (content.image || content.video || content.audio) cacheMedia(`${device.phone}|${sent.key.id}`, content.audio || buffer);
       }
