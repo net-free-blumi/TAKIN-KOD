@@ -3286,14 +3286,18 @@ setMainSocketHook((sock) => {
       if (a.type === "retry") {
         const retry = (node.content || []).find((c) => c?.tag === "retry");
         const count = Number(retry?.attrs?.count || 1);
-        console.log(`🔁 [כפתורים] בקשת פענוח חוזר להודעה ${a.id} מ-${a.from}${a.participant ? ` (${a.participant})` : ""} - ניסיון ${count}`);
+        console.log(`🔁 [כפתורים] בקשת פענוח חוזר להודעה ${a.id} מ-${a.from}${a.participant ? ` (${a.participant})` : ""} - ניסיון ${count}${retry?.attrs?.error ? ` | קוד שגיאה ${retry.attrs.error}` : ""}`);
         entry.retryAt = Date.now();
+        // רק אישור מאותו מכשיר שביקש (הטלפון של הנהג) נחשב כ"נפתחה". אישורים ממכשירים מקושרים אחרים של הנהג
+        // (למשל המכשיר שלו בשרת שלנו, שמאשר מיד) סימנו בטעות "נמסרה", ולכן הטקסט החלופי לא נשלח אף פעם
+        entry.retryDevice = `${a.from}|${a.participant || ""}`;
         if (count >= 2) return sendInteractiveFallback(a.id, `בקשה ${count}`);
         setTimeout(() => {
           if (!entry.deliveredAfterRetry) sendInteractiveFallback(a.id, "אין אישור מסירה אחרי שליחה מחדש");
         }, 25 * 1000).unref?.();
-      } else if (entry.retryAt) {
+      } else if (entry.retryAt && `${a.from}|${a.participant || ""}` === entry.retryDevice && (!a.type || a.type === "read" || a.type === "read-self" || a.type === "played")) {
         entry.deliveredAfterRetry = true;
+        console.log(`✅ [כפתורים] הודעה ${a.id} נפתחה אצל הנהג אחרי שליחה מחדש (${Math.round((Date.now() - entry.retryAt) / 1000)} שנ')`);
       }
     } catch (e) {}
   });
