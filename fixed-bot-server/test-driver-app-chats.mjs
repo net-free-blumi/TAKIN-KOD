@@ -254,6 +254,32 @@ test("סוג הקובץ בוואטסאפ", () => {
   assert.equal(uploadContent(b, { mime: "video/mp4", caption: " " }).caption, undefined);
   assert.ok(uploadContent(b, { mime: "image/heic", name: "x.heic" }).document, "פורמט שוואטסאפ לא מציג כתמונה: כקובץ");
   assert.equal(uploadContent(b, { mime: "bad mime!" }).mimetype, "application/octet-stream");
+  // הקלטה מהאפליקציה: הודעה קולית
+  const voice = uploadContent(b, { mime: "audio/ogg", voice: true });
+  assert.equal(voice.audio, b);
+  assert.equal(voice.ptt, true);
+  assert.equal(voice.mimetype, "audio/ogg; codecs=opus");
+  assert.equal(uploadContent(b, { mime: "audio/mp4", voice: true }).mimetype, "audio/mp4");
+  assert.ok(uploadContent(b, { mime: "audio/ogg", name: "a.ogg" }).document, "קובץ שמע שנבחר מהטלפון: כקובץ");
+});
+
+test("מדבקה עם url מזויף: ההורדה הולכת לשרת המדיה האמיתי", () => {
+  const key = Buffer.alloc(32, 7);
+  const sticker = describeMedia({ stickerMessage: { url: "https://a.whatsapp.net", directPath: "/v/t62.15575-24/1_2", mediaKey: key, mimetype: "image/webp" } });
+  assert.equal(sticker.src.url, undefined);
+  assert.equal(mediaMessageOf(sticker.src).stickerMessage.url, undefined);
+  // מה שכבר נשמר בשרת עם הכתובת המזויפת מתוקן בהורדה
+  assert.equal(mediaMessageOf({ ...sticker.src, url: "https://a.whatsapp.net" }).stickerMessage.url, undefined);
+  const image = describeMedia({ imageMessage: { url: "https://mmg.whatsapp.net/v/t62.7118-24/x?a=1", directPath: "/v/x", mediaKey: key } });
+  assert.equal(image.src.url, "https://mmg.whatsapp.net/v/t62.7118-24/x?a=1");
+});
+
+test("הודעה קולית: מוצגת ואפשר להשמיע", () => {
+  const ptt = describeMedia({ audioMessage: { directPath: "/v/a", mediaKey: Buffer.alloc(32, 1), mimetype: "audio/ogg; codecs=opus", seconds: 7, ptt: true } });
+  assert.deepEqual(ptt.show, { kind: "audio", mime: "audio/ogg", seconds: 7, voice: true });
+  assert.equal(ptt.src.field, "audioMessage");
+  const song = describeMedia({ audioMessage: { directPath: "/v/a", mediaKey: Buffer.alloc(32, 1), mimetype: "audio/mpeg" } });
+  assert.equal(song.show.voice, undefined);
 });
 
 // ---------- מספר מהסדרן אחרי שביקשת = קיבלת ----------

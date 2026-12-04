@@ -31,17 +31,22 @@ const MAX_UPLOAD_PARTS = Math.ceil(MAX_UPLOAD_BYTES / MEDIA_PART);
 const UPLOAD_TTL_MS = 10 * 60 * 1000;
 
 /** מה שולחים בוואטסאפ: תמונה ותמונה, סרטון כסרטון, כל השאר כקובץ עם השם שלו */
-export function uploadContent(buffer, { mime, name, caption } = {}) {
+export function uploadContent(buffer, { mime, name, caption, voice } = {}) {
   const type = String(mime || "").toLowerCase().split(";")[0].trim();
   const fileName = String(name || "קובץ").replace(/[\\/\u0000-\u001f]/g, "_").slice(0, 120) || "קובץ";
   const text = String(caption || "").trim().slice(0, 1000);
   const withCaption = text ? { caption: text } : {};
   if (/^image\/(jpeg|png|webp)$/.test(type)) return { image: buffer, mimetype: type, ...withCaption };
   if (/^video\/(mp4|3gpp|quicktime)$/.test(type)) return { video: buffer, mimetype: type, ...withCaption };
+  // הקלטה מהאפליקציה: הודעה קולית כמו בוואטסאפ (Opus ב-Ogg, או AAC בטלפונים ישנים)
+  if (voice && /^audio\/(ogg|mp4|aac|mpeg)$/.test(type)) return { audio: buffer, mimetype: type === "audio/ogg" ? "audio/ogg; codecs=opus" : type, ptt: true };
   return { document: buffer, mimetype: /^[\w.+-]+\/[\w.+-]+$/.test(type) ? type : "application/octet-stream", fileName, ...withCaption };
 }
 const MAX_THUMB = 16 * 1024;
-const MEDIA_TYPES = { imageMessage: "image", videoMessage: "video", stickerMessage: "sticker" };
+const MEDIA_TYPES = { imageMessage: "image", videoMessage: "video", stickerMessage: "sticker", audioMessage: "audio" };
+// במדבקות וואטסאפ שולח לפעמים url מזויף (https://a.whatsapp.net) ו-Baileys לוקח ממנו את השרת.
+// נשמרת רק כתובת של שרתי המדיה; בלי url ההורדה הולכת לפי directPath לשרת הרגיל
+const mediaUrl = (url) => (/^https:\/\/mmg[\w.-]*\.whatsapp\.net\//.test(String(url || "")) ? String(url) : undefined);
 
 const PHONE_RE = /(?<![\d+])(?:\+?972[\s-]?|0)(?:5\d|7\d|[23489])(?:[\s-]?\d){7}(?!\d)/g;
 
@@ -82,7 +87,7 @@ export function describeMedia(message) {
   if (!field) return null;
   const media = m[field];
   const kind = MEDIA_TYPES[field];
-  const mime = String(media.mimetype || (kind === "video" ? "video/mp4" : kind === "sticker" ? "image/webp" : "image/jpeg")).split(";")[0];
+  const mime = String(media.mimetype || (kind === "video" ? "video/mp4" : kind === "sticker" ? "image/webp" : kind === "audio" ? "audio/ogg" : "image/jpeg")).split(";")[0];
   // מדבקת Lottie (מונפשת בפורמט של וואטסאפ) לא מוצגת בדפדפן: נשארת התווית
   if (kind === "sticker" && (media.isLottie || !/^image\//.test(mime))) return null;
   if (!media.directPath && !media.url) return null;
@@ -93,14 +98,15 @@ export function describeMedia(message) {
   if (width > 0 && height > 0) Object.assign(show, { w: width, h: height });
   const size = num(media.fileLength);
   if (size > 0) show.size = size;
-  if (kind === "video" && num(media.seconds) > 0) show.seconds = num(media.seconds);
+  if ((kind === "video" || kind === "audio") && num(media.seconds) > 0) show.seconds = num(media.seconds);
+  if (kind === "audio" && media.ptt) show.voice = true;
   if (kind === "sticker" && media.isAnimated) show.animated = true;
   const thumb = kind !== "sticker" && media.jpegThumbnail?.length && media.jpegThumbnail.length <= MAX_THUMB ? b64(media.jpegThumbnail) : undefined;
   if (thumb) show.thumb = thumb;
   if (media.caption) show.caption = String(media.caption).slice(0, 1000);
   const src = {
     field,
-    url: media.url || undefined,
+    url: mediaUrl(media.url),
     directPath: media.directPath || undefined,
     mediaKey: b64(media.mediaKey),
     fileEncSha256: b64(media.fileEncSha256),
@@ -117,7 +123,7 @@ export function mediaMessageOf(src) {
   const buf = (v) => (v ? Buffer.from(v, "base64") : undefined);
   return {
     [src.field]: {
-      url: src.url,
+      url: mediaUrl(src.url),
       directPath: src.directPath,
       mediaKey: buf(src.mediaKey),
       fileEncSha256: buf(src.fileEncSha256),
@@ -706,7 +712,7 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
           messageTimestamp: Math.floor(now() / 1000),
         }, true);
         // מה שהנהג שלח מוצג מיד, בלי להוריד בחזרה מוואטסאפ
-        if (content.image || content.video) cacheMedia(`${device.phone}|${sent.key.id}`, buffer);
+        if (content.image || content.video || content.audio) cacheMedia(`${device.phone}|${sent.key.id}`, buffer);
       }
       return { sent: true };
     },

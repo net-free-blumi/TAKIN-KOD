@@ -188,6 +188,13 @@ window.createChats = function createChats(ctx) {
   }
 
   function show(id, quote = null) {
+    // יצא מהצ'אט באמצע הקלטה או השמעה: עוצרים
+    if (recording && recording.chat !== id) {
+      clearInterval(recording.timer);
+      recording = null;
+      native.cancelRecording();
+    }
+    if (s.open !== id) stopPlaying();
     s.open = id;
     s.quote = quote;
     s.messages = [];
@@ -215,7 +222,7 @@ window.createChats = function createChats(ctx) {
     run++;
     try {
       const body = await secure('open', { rideId: ride.id });
-      show(body.chat, { rideId: ride.id, text: ride.text });
+      show(body.chat); // בלי ציטוט של הנסיעה: הנהג לא ביקש
     } catch (err) {
       if (err.status === 410) {
         s.pendingRide = ride;
@@ -414,12 +421,165 @@ window.createChats = function createChats(ctx) {
     player.play().catch(() => {});
   }
 
-  const duration = (sec) => `${Math.floor(sec / 60)}:${String(Math.round(sec % 60)).padStart(2, '0')}`;
+  const duration = (sec) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+
+  // ---------- הודעות קוליות ----------
+  // נטענת בלחיצה ומושמעת כאן, בלי הורדה. אחת בכל פעם
+  const sounds = new Map(); // chat|id -> blob URL
+  let playing = null; // { key, audio }
+
+  function stopPlaying() {
+    if (!playing) return;
+    playing.audio.pause();
+    playing.draw?.();
+    playing = null;
+  }
+
+  function audioView(message) {
+    const chat = s.open;
+    const info = message.media;
+    const key = mediaKey(chat, message);
+    const label = h('span', { className: 'voice-time' }, info.seconds ? duration(info.seconds) : '');
+    const bar = h('span', { className: 'voice-fill' });
+    const play = button(icon('play'), null, 'voice-play', 'השמע');
+    const box = h('div', { className: 'voice-msg' }, play, h('span', { className: 'voice-bar' }, bar), label,
+      h('span', { className: 'voice-kind' }, info.voice ? '🎤' : '🎵'));
+    box.dataset.voice = key;
+    const draw = () => {
+      const audio = playing?.key === key ? playing.audio : null;
+      play.replaceChildren(icon(audio && !audio.paused ? 'pause' : 'play'));
+      const total = audio?.duration && Number.isFinite(audio.duration) ? audio.duration : info.seconds || 0;
+      bar.style.width = audio && total ? `${Math.min(100, (audio.currentTime / total) * 100)}%` : '0%';
+      label.textContent = audio && audio.currentTime > 0 ? duration(audio.currentTime) : (total ? duration(total) : '');
+    };
+    play.onclick = async () => {
+      if (playing?.key === key) {
+        if (playing.audio.paused) playing.audio.play().catch(() => {});
+        else playing.audio.pause();
+        return draw();
+      }
+      stopPlaying();
+      let url = sounds.get(key);
+      if (!url) {
+        play.disabled = true;
+        label.textContent = 'טוען...';
+        try {
+          const { mime, chunks } = await fetchMedia(chat, message);
+          const bytes = chunks.map((data) => Uint8Array.from(atob(data), (c) => c.charCodeAt(0)));
+          url = URL.createObjectURL(new Blob(bytes, { type: mime }));
+          sounds.set(key, url);
+          while (sounds.size > 20) {
+            const [oldKey, oldUrl] = sounds.entries().next().value;
+            sounds.delete(oldKey);
+            URL.revokeObjectURL(oldUrl);
+          }
+        } catch (err) {
+          play.disabled = false;
+          label.textContent = 'לא נטען';
+          toast(err.message);
+          return;
+        }
+        play.disabled = false;
+      }
+      const audio = new Audio(url);
+      playing = { key, audio, draw };
+      audio.ontimeupdate = draw;
+      audio.onpause = draw;
+      audio.onplay = draw;
+      audio.onended = () => {
+        if (playing?.audio === audio) playing = null;
+        draw();
+      };
+      audio.play().catch(() => {
+        toast('אי אפשר להשמיע את ההקלטה הזו');
+        if (playing?.audio === audio) playing = null;
+        draw();
+      });
+      draw();
+    };
+    draw();
+    return box;
+  }
+
+  // ---------- הקלטה לסדרן ----------
+  let recording = null; // { chat, started, timer }
+
+  function sendOrMic() {
+    if (!parts.send || !parts.mic) return;
+    const empty = !parts.input?.value.trim();
+    const canRecord = Boolean(native.startRecording);
+    parts.send.hidden = empty && canRecord;
+    parts.mic.hidden = !(empty && canRecord);
+  }
+
+  function drawRecorder() {
+    if (!parts.recorder) return;
+    const on = Boolean(recording && recording.chat === s.open);
+    parts.recorder.hidden = !on;
+    parts.composer.hidden = on;
+    if (!on) return;
+    const sec = Math.floor((Date.now() - recording.started) / 1000);
+    if (!parts.recTime) {
+      parts.recTime = h('span', { className: 'rec-time' });
+      const cancel = button(icon('trash'), () => stopRecording(false), 'plain rec-cancel', 'מחק הקלטה');
+      const send = button(icon('send'), () => stopRecording(true), 'send', 'שלח הקלטה');
+      cancel.onmousedown = (event) => event.preventDefault();
+      send.onmousedown = (event) => event.preventDefault();
+      parts.recorder.replaceChildren(cancel, h('span', { className: 'rec-dot' }), parts.recTime, h('span', { className: 'rec-note' }, 'מקליט...'), send);
+    }
+    parts.recTime.textContent = duration(sec);
+  }
+
+  function startRecording() {
+    if (recording) return;
+    stopPlaying();
+    const result = native.startRecording();
+    if (result === 'mic') {
+      toast('צריך לאשר מיקרופון כדי להקליט');
+      native.askMic();
+      return;
+    }
+    if (result !== 'ok') return toast('ההקלטה לא התחילה. נסה שוב.');
+    recording = { chat: s.open, started: Date.now(), timer: setInterval(drawRecorder, 500) };
+    drawRecorder();
+  }
+
+  async function stopRecording(sendIt) {
+    if (!recording) return;
+    const { chat, timer } = recording;
+    clearInterval(timer);
+    recording = null;
+    drawRecorder();
+    if (!sendIt) {
+      native.cancelRecording();
+      return toast('ההקלטה נמחקה');
+    }
+    try {
+      const sent = await ctx.sendFile(chat, '', (done) => {
+        if (done < 1) toast(`שולח הקלטה... ${Math.round(done * 100)}%`);
+      }, 'voice');
+      if (!sent) return toast('ההקלטה קצרה מדי');
+      toast('ההקלטה נשלחה');
+      if (s.open !== chat) return;
+      s.rev = 0;
+      update();
+      run++;
+      loop();
+    } catch (err) {
+      toast(err.message);
+    }
+  }
+
+  // אישור מיקרופון חזר מהמערכת: מתחילים להקליט מיד
+  window.onNativeMic = (allowed) => {
+    if (allowed && s.open && parts.mic && !recording) startRecording();
+  };
 
   function mediaView(message) {
     const chat = s.open;
     const info = message.media;
     const key = mediaKey(chat, message);
+    if (info.kind === 'audio') return audioView(message);
     if (info.kind === 'video') {
       const cover = h('div', { className: 'media-video' },
         info.thumb ? h('img', { src: `data:image/jpeg;base64,${info.thumb}`, alt: '' }) : null,
@@ -461,7 +621,7 @@ window.createChats = function createChats(ctx) {
         h('div', { className: 'bubble-time' }, clock(message.at), message.me ? ticks(message.status || 0) : null));
     }
     const text = info ? info.caption || '' : message.text;
-    return h('div', { className: `${message.me ? 'bubble out' : 'bubble in'}${info ? ' has-media' : ''}` },
+    return h('div', { className: `${message.me ? 'bubble out' : 'bubble in'}${info && info.kind !== 'audio' ? ' has-media' : ''}` },
       message.quote ? h('div', { className: 'bubble-quote' }, message.quote) : null,
       info ? mediaView(message) : null,
       text ? h('div', { className: 'bubble-text' }, text) : null,
@@ -534,6 +694,7 @@ window.createChats = function createChats(ctx) {
       s.drafts.set(s.open, input.value);
       grow();
       parts.smart.hidden = Boolean(input.value.trim());
+      sendOrMic();
     };
     parts.input = input;
     parts.grow = grow;
@@ -544,6 +705,7 @@ window.createChats = function createChats(ctx) {
       if (s.open !== chat) return;
       if (fromBox && input.value.trim() === text) input.value = '';
       grow();
+      sendOrMic();
       s.quote = null;
       s.rev = 0;
       update();
@@ -557,33 +719,51 @@ window.createChats = function createChats(ctx) {
     // לחיצה על שלח לא סוגרת את המקלדת
     send.onmousedown = (event) => event.preventDefault();
 
-    // 📎 תמונה, סרטון או קובץ מהטלפון. מה שכתוב בתיבה יוצא ככיתוב
-    const attach = button(icon('clip'), async () => {
+    // 📎 צילום במצלמה, או תמונה / סרטון / קובץ מהטלפון. מה שכתוב בתיבה יוצא ככיתוב
+    async function sendFrom(source) {
+      closeSheet();
       const chat = s.open;
       const caption = input.value.trim();
       const sent = await ctx.sendFile(chat, caption, (done) => {
-        if (done < 1) toast(`שולח קובץ... ${Math.round(done * 100)}%`);
-      });
+        if (done < 1) toast(`שולח... ${Math.round(done * 100)}%`);
+      }, source);
       if (!sent) return; // בוטל
-      toast('הקובץ נשלח');
+      toast(source === 'file' ? 'הקובץ נשלח' : source === 'video' ? 'הסרטון נשלח' : 'התמונה נשלחה');
       if (caption && input.value.trim() === caption) {
         input.value = '';
         s.drafts.delete(chat);
         grow();
+        sendOrMic();
       }
       if (s.open !== chat) return;
       s.rev = 0;
       update();
       run++;
       loop();
-    }, 'attach', 'צרף תמונה, סרטון או קובץ');
+    }
+    const attach = button(icon('clip'), () => sheet(
+      h('h2', null, 'שליחה לסדרן'),
+      h('div', { className: 'attach-menu' },
+        button([h('span', { className: 'attach-icon' }, '📷'), h('span', null, 'צלם תמונה')], () => sendFrom('photo').catch((err) => toast(err.message)), 'attach-choice'),
+        button([h('span', { className: 'attach-icon' }, '🎥'), h('span', null, 'צלם סרטון')], () => sendFrom('video').catch((err) => toast(err.message)), 'attach-choice'),
+        button([h('span', { className: 'attach-icon' }, '🖼️'), h('span', null, 'תמונה, סרטון או קובץ מהטלפון')], () => sendFrom('file').catch((err) => toast(err.message)), 'attach-choice')),
+      button('ביטול', closeSheet, 'link wide')), 'attach', 'צלם או צרף קובץ');
     attach.onmousedown = (event) => event.preventDefault();
 
+    // 🎤 הודעה קולית: לחיצה מתחילה להקליט, ואז שלח או מחק
+    const mic = button(icon('mic'), () => startRecording(), 'send mic', 'הקלט הודעה קולית');
+    mic.onmousedown = (event) => event.preventDefault();
+    parts.mic = mic;
+    parts.send = send;
+    parts.composer = h('div', { className: 'composer' }, input, attach, send, mic);
+    parts.recorder = h('div', { className: 'recorder', hidden: true });
+
     // ק / ס / מ: נשלח בלחיצה אחת, מהוואטסאפ של הנהג
+    // הכפתור מראה אות ומשמעות, ונשלחת רק האות
     const quick = (letter, text, after) => {
       const el = button([h('b', null, letter), h('span', null, text)], async () => {
-        await sendText(text, false);
-        toast(`נשלח: ${text}`);
+        await sendText(letter, false);
+        toast(`נשלח: ${letter}`);
         if (after) after();
       }, 'quick-key', text);
       el.onmousedown = (event) => event.preventDefault();
@@ -614,7 +794,7 @@ window.createChats = function createChats(ctx) {
           if (chat) hideSheet(chat);
         }, 'plain', 'מחק מהרשימה')),
       parts.note, parts.customer, parts.thread, parts.smart, parts.quote, quickKeys,
-      h('div', { className: 'composer' }, input, attach, send));
+      parts.recorder, parts.composer);
   }
 
   function update() {
@@ -638,6 +818,10 @@ window.createChats = function createChats(ctx) {
     if (parts.page !== page) {
       parts = { page };
       view.replaceChildren(s.open ? threadPage() : listPage());
+      if (s.open) {
+        sendOrMic();
+        drawRecorder();
+      }
     }
 
     parts.note.textContent = s.error || (s.connected ? '' : 'הוואטסאפ שלך לא מחובר לבוט כרגע');
@@ -686,13 +870,21 @@ window.createChats = function createChats(ctx) {
     return [...new Set(list)].slice(0, 4);
   }
 
+  // מה שהנהג בנה בהגדרות, ואם הפעיל: גם הצעות לפי הנסיעה. ברירת מחדל: כלום
+  const repliesPref = () => {
+    const saved = ctx.pref('replies', null);
+    return { auto: Boolean(saved?.auto), own: Array.isArray(saved?.own) ? saved.own.filter((t) => typeof t === 'string' && t.trim()) : [] };
+  };
   function drawSmart(chat) {
     if (!parts.smart) return;
-    parts.smart.replaceChildren(...smartReplies(chat).map((text) => button(text, () => {
+    const pick = repliesPref();
+    const list = [...new Set([...pick.own, ...(pick.auto ? smartReplies(chat) : [])])].slice(0, 8);
+    parts.smart.replaceChildren(...list.map((text) => button(text, () => {
       parts.input.value = text;
       s.drafts.set(s.open, text);
       parts.grow();
       parts.smart.hidden = true;
+      sendOrMic(); // יש טקסט: כפתור השליחה במקום המיקרופון
       parts.input.focus();
     }, 'chip')));
     parts.smart.hidden = Boolean(parts.input?.value.trim());

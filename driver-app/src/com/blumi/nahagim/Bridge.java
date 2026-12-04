@@ -22,7 +22,9 @@ final class Bridge {
     private final ExecutorService network = Executors.newFixedThreadPool(5);
     private final ExecutorService chatNetwork = Executors.newFixedThreadPool(4);
     private final ChatLink chats;
-    private static final String PREFS = "saved|last|size|compact|theme|showKm|showEta|askBusy|logRange|colors|density|lines";
+    // every key the page saves must be here, or it is silently not saved (the "קיבלת" window came back on every refresh)
+    private static final String PREFS = "saved|last|size|compact|theme|showKm|showEta|askBusy|logRange|colors|density|lines"
+            + "|approvalSeen|updateSkipped|hiddenChats|contactsDismissed|replies";
 
     Bridge(MainActivity activity) {
         this.activity = activity;
@@ -94,21 +96,75 @@ final class Bridge {
      * The page gets progress through onNativeProgress, then one reply: 200, 499 = cancelled, or an error.
      */
     @JavascriptInterface
-    public void sendFile(int id, String chat, String caption) {
+    public void sendFile(int id, String chat, String caption, String source) {
         if (chat == null || chatNetwork.isShutdown()) return;
-        activity.pickFile(uri -> {
+        activity.pickFile(source == null ? "file" : source, uri -> {
             if (uri == null) {
                 activity.reply(id, "{\"status\":499,\"body\":{}}");
                 return;
             }
-            chatNetwork.execute(() -> activity.reply(id, upload(id, uri, chat, caption == null ? "" : caption).toString()));
+            chatNetwork.execute(() -> {
+                JSONObject answer = upload(id, uri, chat, caption == null ? "" : caption, null);
+                // a photo or video from the camera: only in the app's cache, deleted after sending
+                if (CaptureProvider.AUTHORITY.equals(uri.getAuthority())) activity.getContentResolver().delete(uri, null, null);
+                activity.reply(id, answer.toString());
+            });
         });
     }
 
-    private JSONObject upload(int id, android.net.Uri uri, String chat, String caption) {
+    // ---------- voice message to the dispatcher ----------
+    private final Recorder recorder = new Recorder();
+
+    @JavascriptInterface
+    public boolean micAllowed() {
+        return activity.micAllowed();
+    }
+
+    @JavascriptInterface
+    public void askMic() {
+        activity.askMic();
+    }
+
+    /** "ok", "mic" (no permission yet) or "error". */
+    @JavascriptInterface
+    public String startRecording() {
+        if (!activity.micAllowed()) return "mic";
+        Speech.get(activity).stop();
+        try {
+            recorder.start(activity);
+            return "ok";
+        } catch (Exception e) {
+            return "error";
+        }
+    }
+
+    @JavascriptInterface
+    public void cancelRecording() {
+        recorder.cancel();
+    }
+
+    /** Stops and sends as a WhatsApp voice message. One reply like sendFile; 499 = too short, nothing sent. */
+    @JavascriptInterface
+    public void sendRecording(int id, String chat) {
+        java.io.File file = recorder.stop();
+        if (file == null || chat == null || chatNetwork.isShutdown()) {
+            if (file != null) file.delete();
+            activity.reply(id, "{\"status\":499,\"body\":{}}");
+            return;
+        }
+        String mime = recorder.mime();
+        chatNetwork.execute(() -> {
+            JSONObject answer = upload(id, android.net.Uri.fromFile(file), chat, "", mime);
+            file.delete();
+            activity.reply(id, answer.toString());
+        });
+    }
+
+    /** voiceMime: a recording made in the app, sent as a voice message with this type. */
+    private JSONObject upload(int id, android.net.Uri uri, String chat, String caption, String voiceMime) {
         android.content.ContentResolver resolver = activity.getContentResolver();
         try {
-            String name = "קובץ";
+            String name = voiceMime != null ? "הקלטה" : "קובץ";
             long size = -1;
             try (android.database.Cursor c = resolver.query(uri, null, null, null, null)) {
                 if (c != null && c.moveToFirst()) {
@@ -119,7 +175,7 @@ final class Bridge {
                 }
             }
             if (size > MAX_UPLOAD) return error(413, "הקובץ גדול מדי. אפשר עד 16MB.");
-            String mime = resolver.getType(uri);
+            String mime = voiceMime != null ? voiceMime : resolver.getType(uri);
             if (mime == null) mime = "application/octet-stream";
             byte[] data;
             try (java.io.InputStream in = resolver.openInputStream(uri)) {
@@ -141,7 +197,7 @@ final class Bridge {
                 int length = Math.min(UPLOAD_PART, data.length - from);
                 JSONObject args = new JSONObject()
                         .put("chat", chat).put("upload", upload).put("part", part).put("parts", parts)
-                        .put("name", name).put("mime", mime).put("caption", caption)
+                        .put("name", name).put("mime", mime).put("caption", caption).put("voice", voiceMime != null)
                         .put("data", java.util.Base64.getEncoder().encodeToString(java.util.Arrays.copyOfRange(data, from, from + length)));
                 answer = chats.call("upload", args.toString());
                 if (answer.optInt("status") != 200) return answer;
@@ -513,6 +569,7 @@ final class Bridge {
     }
 
     void close() {
+        recorder.cancel();
         network.shutdown();
         chatNetwork.shutdown();
     }

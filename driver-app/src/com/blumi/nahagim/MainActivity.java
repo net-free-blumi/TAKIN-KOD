@@ -189,19 +189,41 @@ public final class MainActivity extends Activity {
     private static final int PICK_FILE = 7;
     private java.util.function.Consumer<Uri> filePicked;
 
-    /** The phone's own picker (gallery, files, Drive). No storage permission: only the chosen file is readable. */
-    void pickFile(java.util.function.Consumer<Uri> done) {
+    private Uri captureUri;
+
+    /**
+     * source "photo" / "video": the phone's camera app, straight into the app's cache (CaptureProvider).
+     * Anything else: the phone's own picker (gallery, files, Drive).
+     * No storage or camera permission: only the chosen or captured file is readable.
+     */
+    void pickFile(String source, java.util.function.Consumer<Uri> done) {
         runOnUiThread(() -> {
             if (filePicked != null) filePicked.accept(null);
             filePicked = done;
-            Intent pick = new Intent(Intent.ACTION_GET_CONTENT)
-                    .addCategory(Intent.CATEGORY_OPENABLE)
-                    .setType("*/*")
-                    .putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"image/*", "video/*", "application/*", "text/*", "audio/*"});
+            captureUri = null;
+            Intent pick;
+            if ("photo".equals(source) || "video".equals(source)) {
+                boolean video = "video".equals(source);
+                captureUri = CaptureProvider.newCapture(this, video);
+                pick = new Intent(video ? android.provider.MediaStore.ACTION_VIDEO_CAPTURE : android.provider.MediaStore.ACTION_IMAGE_CAPTURE)
+                        .putExtra(android.provider.MediaStore.EXTRA_OUTPUT, captureUri)
+                        .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                pick.setClipData(android.content.ClipData.newRawUri("", captureUri));
+                // WhatsApp takes up to 16MB: the camera stops the video near that size
+                if (video) pick.putExtra(android.provider.MediaStore.EXTRA_SIZE_LIMIT, 15L * 1024 * 1024);
+            } else {
+                Intent files = new Intent(Intent.ACTION_GET_CONTENT)
+                        .addCategory(Intent.CATEGORY_OPENABLE)
+                        .setType("*/*")
+                        .putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"image/*", "video/*", "application/*", "text/*", "audio/*"});
+                pick = Intent.createChooser(files, "בחר תמונה, סרטון או קובץ");
+            }
             try {
-                startActivityForResult(Intent.createChooser(pick, "בחר תמונה, סרטון או קובץ"), PICK_FILE);
-            } catch (ActivityNotFoundException e) {
+                startActivityForResult(pick, PICK_FILE);
+            } catch (ActivityNotFoundException | SecurityException e) {
                 filePicked = null;
+                captureUri = null;
+                Toast.makeText(this, "לא נמצאה מצלמה בטלפון", Toast.LENGTH_SHORT).show();
                 done.accept(null);
             }
         });
@@ -213,7 +235,42 @@ public final class MainActivity extends Activity {
         if (request != PICK_FILE) return;
         java.util.function.Consumer<Uri> done = filePicked;
         filePicked = null;
-        if (done != null) done.accept(result == RESULT_OK && data != null ? data.getData() : null);
+        Uri captured = captureUri;
+        captureUri = null;
+        if (done == null) return;
+        if (result != RESULT_OK) {
+            done.accept(null);
+            return;
+        }
+        if (captured != null) {
+            java.io.File file = new java.io.File(CaptureProvider.folder(this), String.valueOf(captured.getLastPathSegment()));
+            // some camera apps ignore EXTRA_OUTPUT and return their own file
+            if (file.length() > 0) done.accept(captured);
+            else done.accept(data != null ? data.getData() : null);
+            return;
+        }
+        done.accept(data != null ? data.getData() : null);
+    }
+
+    private static final int MIC_REQUEST = 4;
+
+    boolean micAllowed() {
+        return checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    /** First time: the system question. After a refusal Android stops asking, so the app settings open. */
+    void askMic() {
+        runOnUiThread(() -> {
+            if (new Settings(this).page("askedMic").equals("1")
+                    && !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)) {
+                Toast.makeText(this, "אשר גישה למיקרופון בהגדרות האפליקציה", Toast.LENGTH_LONG).show();
+                start(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:" + getPackageName())));
+                return;
+            }
+            new Settings(this).setPage("askedMic", "1");
+            requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, MIC_REQUEST);
+        });
     }
 
     void progress(int id, double done) {
@@ -249,6 +306,7 @@ public final class MainActivity extends Activity {
         super.onRequestPermissionsResult(request, permissions, results);
         if (request == LOCATION_REQUEST) locationChanged();
         if (request == CONTACTS_REQUEST) run("window.onNativeContacts && window.onNativeContacts()");
+        if (request == MIC_REQUEST) run("window.onNativeMic && window.onNativeMic(" + micAllowed() + ")");
     }
 
     void locationChanged() {

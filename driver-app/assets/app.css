@@ -617,3 +617,39 @@ button.attach .icon { width: 26px; height: 26px; }
 .contacts-offer span { flex: 1; min-width: 0; }
 .contacts-offer button.chip { flex: none; min-height: 40px; }
 .contacts-offer button.plain { flex: none; width: 40px; min-height: 40px; padding: 0; border: 0; background: transparent; }
+
+/* 📎 שליחה לסדרן: מצלמה או קובץ */
+.attach-menu { display: grid; gap: 8px; margin: 8px 0; }
+button.attach-choice { display: flex; align-items: center; gap: 12px; min-height: 58px; padding: 8px 14px; font-size: 1.05rem; text-align: start; }
+.attach-icon { font-size: 1.6rem; line-height: 1; }
+
+/* 🎤 הקלטה, והכפתור שמתחלף עם "שלח" */
+button.send[hidden], .composer[hidden], .recorder[hidden] { display: none; }
+.recorder { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px; min-height: 60px; background: var(--wall); }
+.recorder button.plain { flex: none; width: 48px; min-height: 48px; padding: 0; border: 0; background: transparent; color: var(--bad, #c0392b); }
+.rec-dot { flex: none; width: 12px; height: 12px; border-radius: 6px; background: #e53935; animation: rec-blink 1s infinite; }
+.rec-time { flex: none; font-variant-numeric: tabular-nums; font-weight: bold; font-size: 1.1rem; }
+.rec-note { flex: 1; color: var(--muted); }
+.recorder button.send { min-height: 48px; }
+@keyframes rec-blink { 50% { opacity: .25; } }
+
+/* הודעה קולית */
+.voice-msg { display: flex; align-items: center; gap: 8px; min-width: 210px; padding: 2px 0; }
+button.voice-play, button.voice-play:active {
+  flex: none; width: 42px; height: 42px; min-height: 42px; padding: 0; border: 0; border-radius: 21px;
+  background: #1f7a5c; color: #fff; display: flex; align-items: center; justify-content: center;
+}
+button.voice-play .icon { width: 22px; height: 22px; fill: currentColor; }
+.voice-bar { flex: 1; height: 4px; border-radius: 2px; background: var(--line, rgba(0, 0, 0, .15)); overflow: hidden; }
+.voice-fill { display: block; height: 100%; width: 0; background: #1f7a5c; }
+.voice-time { flex: none; font-size: .85rem; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 34px; }
+.voice-kind { flex: none; font-size: 1rem; }
+
+/* תשובות מוכנות בהגדרות */
+.reply-list { display: grid; gap: 6px; margin: 8px 0; }
+.reply-row { display: flex; align-items: center; gap: 4px; padding: 6px 10px; border-radius: 12px; background: var(--bg); }
+.reply-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.reply-row button.plain { flex: none; width: 40px; min-height: 40px; padding: 0; border: 0; background: transparent; }
+.reply-add { display: flex; gap: 6px; align-items: center; }
+.reply-add input { flex: 1; min-width: 0; }
+.reply-add button { flex: none; }

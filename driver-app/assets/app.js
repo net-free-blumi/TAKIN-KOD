@@ -59,6 +59,9 @@
     edit: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4',
     trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6',
     clip: 'M20 11.5l-8.2 8.2a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8',
+    mic: 'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6',
+    play: 'M8 5.5v13l10.5-6.5z',
+    pause: 'M8 5v14M16 5v14',
   };
 
   const state = {
@@ -220,13 +223,15 @@
   // בחירת תמונה, סרטון או קובץ ושליחה לצ'אט. null = הנהג ביטל
   const progressOf = new Map();
   window.onNativeProgress = (id, done) => progressOf.get(id)?.(done);
-  async function sendFile(chat, caption, onProgress) {
+  // source: 'photo' / 'video' (המצלמה), 'file' (גלריה וקבצים), או 'voice' (ההקלטה שרצה עכשיו)
+  async function sendFile(chat, caption, onProgress, source = 'file') {
     if (!native.sendFile) throw new Error('צריך לעדכן את האפליקציה כדי לשלוח קבצים');
     const id = ++nextId;
     if (onProgress) progressOf.set(id, onProgress);
     const result = await new Promise((resolve) => {
       pending.set(id, resolve);
-      native.sendFile(id, chat, caption || '');
+      if (source === 'voice') native.sendRecording(id, chat);
+      else native.sendFile(id, chat, caption || '', source);
     });
     progressOf.delete(id);
     if (result.status === 200) return result.body;
@@ -1227,7 +1232,7 @@
     pref, setPref, applySize, render, load, layout, toggleSpeech, voiceHelp, speak, rideCard,
     chatList: () => chats.list(),
     secure: (op, args) => secure(op, args),
-    sendFile: (chat, caption, onProgress) => sendFile(chat, caption, onProgress),
+    sendFile: (chat, caption, onProgress, source) => sendFile(chat, caption, onProgress, source),
     chatsPaired: () => chats.isPaired(),
     me: () => state.me,
     // הנסיעה שביקשת מהסדרן הזה בשלוש השעות האחרונות (לתשובות המהירות בצ'אט)

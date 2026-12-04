@@ -6,7 +6,7 @@ window.createSettings = function createSettings(ctx) {
   const TITLES = {
     filters: 'נסיעות וסינון', groups: 'קבוצות', claim: 'בקשת נסיעה', location: 'מיקום ומרחק',
     speech: 'הקראה קולית', alerts: 'התראות', display: 'תצוגה', help: 'מדריכים', telegram: 'טלגרם', colors: 'צבעים', chatMute: 'התראות מצ\'אטים',
-    tgGroups: 'קבוצות וערוצים בטלגרם', report: 'דיווח על תקלה',
+    tgGroups: 'קבוצות וערוצים בטלגרם', report: 'דיווח על תקלה', replies: 'תשובות מוכנות בצ\'אט',
     subscription: 'מנוי ותשלום', week: 'השבוע שלי', style: 'נוסח ההודעות', support: 'פנייה למנהל / דיווח על תקלה',
   };
   // נטען מהשרת כשנכנסים למסך
@@ -679,6 +679,40 @@ window.createSettings = function createSettings(ctx) {
           toggle(ctx.pref('compact', true), () => { ctx.setPref('compact', !ctx.pref('compact', true)); ctx.render(); }, 'תיבת פנוי מוקטנת')))];
     },
 
+    // תשובות מוכנות בצ'אט עם הסדרן: הנהג בונה לבד. לחיצה בצ'אט רק ממלאת את התיבה
+    replies() {
+      const saved = ctx.pref('replies', null);
+      const pick = { auto: Boolean(saved?.auto), own: Array.isArray(saved?.own) ? saved.own.filter((t) => typeof t === 'string') : [] };
+      const keep = (next) => { ctx.setPref('replies', next); ctx.render(); };
+      const input = h('input', { className: 'reply-new', placeholder: 'למשל: אני בדרך', maxLength: 200, autocomplete: 'off' });
+      input.setAttribute('aria-label', 'תשובה חדשה');
+      const add = () => {
+        const text = input.value.trim();
+        if (!text) return toast('כתוב את התשובה');
+        if (pick.own.includes(text)) return toast('התשובה הזו כבר ברשימה');
+        if (pick.own.length >= 12) return toast('אפשר עד 12 תשובות');
+        keep({ ...pick, own: [...pick.own, text] });
+      };
+      input.onkeydown = (event) => { if (event.key === 'Enter') add(); };
+      const row = (text, i) => h('div', { className: 'reply-row' },
+        h('span', { className: 'reply-text' }, text),
+        button(icon('edit'), () => ask('עריכת תשובה', '', text, { maxLength: 200 }, (value) => {
+          const next = value.trim();
+          if (!next) return;
+          keep({ ...pick, own: pick.own.map((t, j) => (j === i ? next : t)) });
+        }), 'plain', 'ערוך'),
+        button(icon('trash'), () => keep({ ...pick, own: pick.own.filter((_, j) => j !== i) }), 'plain', 'מחק'));
+      return [
+        section(
+          h('p', { className: 'muted' }, 'התשובות מופיעות מעל תיבת ההודעה בצ\'אט עם הסדרן. לחיצה רק ממלאת את התיבה, ושולחים בכפתור השליחה.'),
+          pick.own.length ? h('div', { className: 'reply-list' }, pick.own.map(row)) : h('p', { className: 'muted' }, 'אין תשובות. בלי תשובות, שום דבר לא מופיע בצ\'אט.'),
+          h('div', { className: 'reply-add' }, input, button('הוסף', add, 'primary'))),
+        section(
+          item('הצעות אוטומטיות לפי הנסיעה', 'למשל "אני בדרך, אגיע בעוד 9 דק\'" או "אפשר את הטלפון של הלקוח?"',
+            toggle(pick.auto, () => keep({ ...pick, auto: !pick.auto }), 'הצעות אוטומטיות לפי הנסיעה'))),
+      ];
+    },
+
     chatMute() {
       const info = ctx.device();
       const muted = new Set(info.mutedChats);
@@ -992,6 +1026,11 @@ window.createSettings = function createSettings(ctx) {
       link('location', info.location && info.locationAllowed ? 'פועל' : 'כבוי'),
       head('תצוגה'),
       link('display', 'מצב כהה, גודל טקסט, מרחק וזמן'),
+      link('replies', (() => {
+        const r = ctx.pref('replies', null);
+        const n = Array.isArray(r?.own) ? r.own.length : 0;
+        return [n ? `${n} תשובות` : 'בלי תשובות', r?.auto ? 'עם הצעות אוטומטיות' : ''].filter(Boolean).join(' · ');
+      })()),
       link('colors', 'צבע לכל כפתור ולנסיעות טלגרם'),
       me?.features?.style ? link('style', 'איך נראות ההתראות והנסיעות שאתה מפיץ') : null,
       head('חיבורים וחשבון'),

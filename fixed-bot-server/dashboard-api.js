@@ -841,7 +841,10 @@ export function startDashboard(runtime) {
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", 1);
-  app.use(express.json({ limit: "64kb" }));
+  // הצ'אט באפליקציה מעלה קבצים בחלקים של כ-1MB (מוצפנים, כ-2MB בבקשה). כל השאר: 64kb
+  const smallJson = express.json({ limit: "64kb" });
+  const chatJson = express.json({ limit: "4mb" });
+  app.use((req, res, next) => (req.path === "/api/app/chat" ? chatJson : smallJson)(req, res, next));
   // אפליקציית הנהגים: התחברות נפרדת, בלי CORS ובלי גישה לנתיבי הניהול
   if (runtime.driverApp) app.use(runtime.driverApp.handle);
 
