@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import path from "node:path";
 import { AppError } from "./driver-app-auth.js";
 import { CONFIRM_RE, agree, open, seal } from "./driver-app-secure.js";
+import { repackOpus } from "./ogg-opus.js";
 
 export const MAX_CHATS = 10;
 export const MAX_MESSAGES = 80;
@@ -31,7 +32,28 @@ const MAX_UPLOAD_PARTS = Math.ceil(MAX_UPLOAD_BYTES / MEDIA_PART);
 const UPLOAD_TTL_MS = 10 * 60 * 1000;
 
 /** מה שולחים בוואטסאפ: תמונה ותמונה, סרטון כסרטון, כל השאר כקובץ עם השם שלו */
-export function uploadContent(buffer, { mime, name, caption, voice } = {}) {
+// עוצמת ההקלטה כמו בוואטסאפ: עד 64 ערכים 0-100, מהטלפון (base64)
+function waveformOf(value) {
+  if (typeof value !== "string" || !value) return undefined;
+  const bytes = Buffer.from(value, "base64");
+  if (!bytes.length || bytes.length > 128) return undefined;
+  return Uint8Array.from(bytes, (v) => Math.min(100, v));
+}
+
+// הודעה קולית: Ogg/Opus מאנדרואיד נארז מחדש, אחרת וואטסאפ אצל המקבל לא מנגן (ogg-opus.js)
+function voiceContent(buffer, type, waveform) {
+  const wave = waveformOf(waveform);
+  const extra = wave ? { waveform: wave } : {};
+  if (type !== "audio/ogg") return { audio: buffer, mimetype: type, ptt: true, ...extra };
+  try {
+    const fixed = repackOpus(buffer);
+    return { audio: fixed.buffer, mimetype: "audio/ogg; codecs=opus", ptt: true, seconds: fixed.seconds, ...extra };
+  } catch {
+    return { audio: buffer, mimetype: "audio/ogg; codecs=opus", ptt: true, ...extra };
+  }
+}
+
+export function uploadContent(buffer, { mime, name, caption, voice, waveform } = {}) {
   const type = String(mime || "").toLowerCase().split(";")[0].trim();
   const fileName = String(name || "קובץ").replace(/[\\/\u0000-\u001f]/g, "_").slice(0, 120) || "קובץ";
   const text = String(caption || "").trim().slice(0, 1000);
@@ -39,7 +61,7 @@ export function uploadContent(buffer, { mime, name, caption, voice } = {}) {
   if (/^image\/(jpeg|png|webp)$/.test(type)) return { image: buffer, mimetype: type, ...withCaption };
   if (/^video\/(mp4|3gpp|quicktime)$/.test(type)) return { video: buffer, mimetype: type, ...withCaption };
   // הקלטה מהאפליקציה: הודעה קולית כמו בוואטסאפ (Opus ב-Ogg, או AAC בטלפונים ישנים)
-  if (voice && /^audio\/(ogg|mp4|aac|mpeg)$/.test(type)) return { audio: buffer, mimetype: type === "audio/ogg" ? "audio/ogg; codecs=opus" : type, ptt: true };
+  if (voice && /^audio\/(ogg|mp4|aac|mpeg)$/.test(type)) return voiceContent(buffer, type, waveform);
   return { document: buffer, mimetype: /^[\w.+-]+\/[\w.+-]+$/.test(type) ? type : "application/octet-stream", fileName, ...withCaption };
 }
 const MAX_THUMB = 16 * 1024;
@@ -100,6 +122,8 @@ export function describeMedia(message) {
   if (size > 0) show.size = size;
   if ((kind === "video" || kind === "audio") && num(media.seconds) > 0) show.seconds = num(media.seconds);
   if (kind === "audio" && media.ptt) show.voice = true;
+  // פסי העוצמה של הודעה קולית, כמו בוואטסאפ
+  if (kind === "audio" && media.waveform?.length && media.waveform.length <= 128) show.wave = b64(media.waveform);
   if (kind === "sticker" && media.isAnimated) show.animated = true;
   const thumb = kind !== "sticker" && media.jpegThumbnail?.length && media.jpegThumbnail.length <= MAX_THUMB ? b64(media.jpegThumbnail) : undefined;
   if (thumb) show.thumb = thumb;
@@ -712,7 +736,7 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
           messageTimestamp: Math.floor(now() / 1000),
         }, true);
         // מה שהנהג שלח מוצג מיד, בלי להוריד בחזרה מוואטסאפ
-        if (content.image || content.video || content.audio) cacheMedia(`${device.phone}|${sent.key.id}`, buffer);
+        if (content.image || content.video || content.audio) cacheMedia(`${device.phone}|${sent.key.id}`, content.audio || buffer);
       }
       return { sent: true };
     },

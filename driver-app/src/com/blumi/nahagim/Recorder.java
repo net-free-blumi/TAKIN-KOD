@@ -18,6 +18,57 @@ final class Recorder {
     private File file;
     private String mime = "";
     private long startedAt;
+    // the mic level every 100ms: live bars while recording, and WhatsApp's waveform when sending
+    private final java.util.ArrayList<Integer> levels = new java.util.ArrayList<>();
+    private java.util.concurrent.ScheduledExecutorService sampler;
+    private volatile int level;
+    private byte[] lastWaveform = new byte[0];
+
+    private void sample() {
+        int amplitude;
+        synchronized (this) { // stop() releases the recorder under the same lock
+            if (recorder == null) return;
+            try {
+                amplitude = recorder.getMaxAmplitude(); // 0-32767 since the last call
+            } catch (RuntimeException e) {
+                return;
+            }
+        }
+        // like a VU meter: quiet speech still shows, loud does not clip at once
+        int value = (int) Math.round(Math.min(100, Math.sqrt(amplitude / 32767.0) * 130));
+        level = value;
+        synchronized (levels) {
+            if (levels.size() < MAX_MS / 100) levels.add(value);
+        }
+    }
+
+    /** 0-100, the latest mic level. */
+    int level() {
+        return recorder == null ? 0 : level;
+    }
+
+    /** 64 values 0-100 for WhatsApp's voice-message bars, from the last stopped recording. */
+    byte[] waveform() {
+        return lastWaveform;
+    }
+
+    private byte[] buildWaveform() {
+        synchronized (levels) {
+            int n = levels.size();
+            if (n == 0) return new byte[0];
+            byte[] out = new byte[64];
+            int peak = 1;
+            for (int v : levels) peak = Math.max(peak, v);
+            for (int i = 0; i < 64; i++) {
+                int from = i * n / 64;
+                int to = Math.max(from + 1, (i + 1) * n / 64);
+                int max = 0;
+                for (int j = from; j < to && j < n; j++) max = Math.max(max, levels.get(j));
+                out[i] = (byte) Math.round(max * 100.0 / peak);
+            }
+            return out;
+        }
+    }
 
     synchronized boolean recording() {
         return recorder != null;
@@ -53,6 +104,12 @@ final class Recorder {
         }
         recorder = r;
         startedAt = SystemClock.elapsedRealtime();
+        synchronized (levels) {
+            levels.clear();
+        }
+        level = 0;
+        sampler = java.util.concurrent.Executors.newSingleThreadScheduledExecutor();
+        sampler.scheduleAtFixedRate(this::sample, 100, 100, java.util.concurrent.TimeUnit.MILLISECONDS);
     }
 
     /** Stops and returns the file, or null if nothing usable was recorded (too short or failed). */
@@ -60,6 +117,10 @@ final class Recorder {
         if (recorder == null) return null;
         MediaRecorder r = recorder;
         recorder = null;
+        if (sampler != null) sampler.shutdownNow();
+        sampler = null;
+        level = 0;
+        lastWaveform = buildWaveform();
         boolean ok = SystemClock.elapsedRealtime() - startedAt >= 700;
         try {
             r.stop();

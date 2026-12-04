@@ -629,7 +629,6 @@ button.send[hidden], .composer[hidden], .recorder[hidden] { display: none; }
 .recorder button.plain { flex: none; width: 48px; min-height: 48px; padding: 0; border: 0; background: transparent; color: var(--bad, #c0392b); }
 .rec-dot { flex: none; width: 12px; height: 12px; border-radius: 6px; background: #e53935; animation: rec-blink 1s infinite; }
 .rec-time { flex: none; font-variant-numeric: tabular-nums; font-weight: bold; font-size: 1.1rem; }
-.rec-note { flex: 1; color: var(--muted); }
 .recorder button.send { min-height: 48px; }
 @keyframes rec-blink { 50% { opacity: .25; } }
 
@@ -653,3 +652,10 @@ button.voice-play .icon { width: 22px; height: 22px; fill: currentColor; }
 .reply-add { display: flex; gap: 6px; align-items: center; }
 .reply-add input { flex: 1; min-width: 0; }
 .reply-add button { flex: none; }
+
+/* פסי עוצמה: בהודעה קולית ובזמן הקלטה */
+.voice-wave { flex: 1; display: flex; align-items: center; gap: 2px; height: 30px; min-width: 0; }
+.voice-wave i { flex: 1; min-width: 2px; max-width: 4px; border-radius: 2px; background: var(--muted); opacity: .55; }
+.voice-wave i.played { background: #1f7a5c; opacity: 1; }
+.rec-wave { flex: 1; display: flex; align-items: center; gap: 2px; height: 34px; min-width: 0; overflow: hidden; }
+.rec-wave i { flex: 1; min-width: 2px; max-width: 4px; border-radius: 2px; background: #1f7a5c; transition: height .1s linear; }

@@ -435,6 +435,24 @@ window.createChats = function createChats(ctx) {
     playing = null;
   }
 
+  // waveform של וואטסאפ: עד 64 ערכים 0-100 ב-base64. מכווצים ל-32 פסים
+  function waveOf(wave) {
+    if (!wave) return null;
+    let raw;
+    try {
+      raw = [...atob(wave)].map((c) => Math.min(100, c.charCodeAt(0)));
+    } catch {
+      return null;
+    }
+    if (!raw.length || !raw.some((v) => v > 0)) return null;
+    const count = Math.min(32, raw.length);
+    return Array.from({ length: count }, (_, i) => {
+      const from = Math.floor((i * raw.length) / count);
+      const to = Math.max(from + 1, Math.floor(((i + 1) * raw.length) / count));
+      return Math.max(...raw.slice(from, to));
+    });
+  }
+
   function audioView(message) {
     const chat = s.open;
     const info = message.media;
@@ -442,14 +460,24 @@ window.createChats = function createChats(ctx) {
     const label = h('span', { className: 'voice-time' }, info.seconds ? duration(info.seconds) : '');
     const bar = h('span', { className: 'voice-fill' });
     const play = button(icon('play'), null, 'voice-play', 'השמע');
-    const box = h('div', { className: 'voice-msg' }, play, h('span', { className: 'voice-bar' }, bar), label,
+    // פסי העוצמה כמו בוואטסאפ (כשההודעה הגיעה איתם), אחרת פס התקדמות רגיל
+    const levels = waveOf(info.wave);
+    const bars = levels ? levels.map((v) => {
+      const el = h('i');
+      el.style.height = `${Math.max(12, v)}%`;
+      return el;
+    }) : null;
+    const track = bars ? h('span', { className: 'voice-wave' }, bars) : h('span', { className: 'voice-bar' }, bar);
+    const box = h('div', { className: 'voice-msg' }, play, track, label,
       h('span', { className: 'voice-kind' }, info.voice ? '🎤' : '🎵'));
     box.dataset.voice = key;
     const draw = () => {
       const audio = playing?.key === key ? playing.audio : null;
       play.replaceChildren(icon(audio && !audio.paused ? 'pause' : 'play'));
       const total = audio?.duration && Number.isFinite(audio.duration) ? audio.duration : info.seconds || 0;
-      bar.style.width = audio && total ? `${Math.min(100, (audio.currentTime / total) * 100)}%` : '0%';
+      const done = audio && total ? Math.min(1, audio.currentTime / total) : 0;
+      bar.style.width = `${done * 100}%`;
+      if (bars) bars.forEach((el, i) => el.classList.toggle('played', done > 0 && i < Math.round(done * bars.length)));
       label.textContent = audio && audio.currentTime > 0 ? duration(audio.currentTime) : (total ? duration(total) : '');
     };
     play.onclick = async () => {
@@ -525,9 +553,25 @@ window.createChats = function createChats(ctx) {
       const send = button(icon('send'), () => stopRecording(true), 'send', 'שלח הקלטה');
       cancel.onmousedown = (event) => event.preventDefault();
       send.onmousedown = (event) => event.preventDefault();
-      parts.recorder.replaceChildren(cancel, h('span', { className: 'rec-dot' }), parts.recTime, h('span', { className: 'rec-note' }, 'מקליט...'), send);
+      // עוצמת הקול בזמן אמת: הפס החדש נכנס מצד אחד והישנים זזים, כמו בוואטסאפ
+      parts.recBars = Array.from({ length: 28 }, () => h('i'));
+      parts.recorder.replaceChildren(cancel, h('span', { className: 'rec-dot' }), parts.recTime,
+        h('span', { className: 'rec-wave' }, parts.recBars), send);
     }
     parts.recTime.textContent = duration(sec);
+    const levels = recording.levels;
+    parts.recBars.forEach((el, i) => {
+      const v = levels[levels.length - parts.recBars.length + i] ?? 0;
+      el.style.height = `${Math.max(8, v)}%`;
+    });
+  }
+
+  function sampleLevel() {
+    if (!recording) return;
+    const v = Number(native.recordingLevel ? native.recordingLevel() : 0) || 0;
+    recording.levels.push(v);
+    if (recording.levels.length > 60) recording.levels.shift();
+    drawRecorder();
   }
 
   function startRecording() {
@@ -540,7 +584,7 @@ window.createChats = function createChats(ctx) {
       return;
     }
     if (result !== 'ok') return toast('ההקלטה לא התחילה. נסה שוב.');
-    recording = { chat: s.open, started: Date.now(), timer: setInterval(drawRecorder, 500) };
+    recording = { chat: s.open, started: Date.now(), levels: [], timer: setInterval(sampleLevel, 120) };
     drawRecorder();
   }
 

@@ -104,7 +104,7 @@ final class Bridge {
                 return;
             }
             chatNetwork.execute(() -> {
-                JSONObject answer = upload(id, uri, chat, caption == null ? "" : caption, null);
+                JSONObject answer = upload(id, uri, chat, caption == null ? "" : caption, null, "");
                 // a photo or video from the camera: only in the app's cache, deleted after sending
                 if (CaptureProvider.AUTHORITY.equals(uri.getAuthority())) activity.getContentResolver().delete(uri, null, null);
                 activity.reply(id, answer.toString());
@@ -138,6 +138,12 @@ final class Bridge {
         }
     }
 
+    /** 0-100, the mic level now, for the bars while recording. */
+    @JavascriptInterface
+    public int recordingLevel() {
+        return recorder.level();
+    }
+
     @JavascriptInterface
     public void cancelRecording() {
         recorder.cancel();
@@ -153,15 +159,16 @@ final class Bridge {
             return;
         }
         String mime = recorder.mime();
+        String waveform = java.util.Base64.getEncoder().encodeToString(recorder.waveform());
         chatNetwork.execute(() -> {
-            JSONObject answer = upload(id, android.net.Uri.fromFile(file), chat, "", mime);
+            JSONObject answer = upload(id, android.net.Uri.fromFile(file), chat, "", mime, waveform);
             file.delete();
             activity.reply(id, answer.toString());
         });
     }
 
     /** voiceMime: a recording made in the app, sent as a voice message with this type. */
-    private JSONObject upload(int id, android.net.Uri uri, String chat, String caption, String voiceMime) {
+    private JSONObject upload(int id, android.net.Uri uri, String chat, String caption, String voiceMime, String waveform) {
         android.content.ContentResolver resolver = activity.getContentResolver();
         try {
             String name = voiceMime != null ? "הקלטה" : "קובץ";
@@ -197,7 +204,7 @@ final class Bridge {
                 int length = Math.min(UPLOAD_PART, data.length - from);
                 JSONObject args = new JSONObject()
                         .put("chat", chat).put("upload", upload).put("part", part).put("parts", parts)
-                        .put("name", name).put("mime", mime).put("caption", caption).put("voice", voiceMime != null)
+                        .put("name", name).put("mime", mime).put("caption", caption).put("voice", voiceMime != null).put("waveform", part == parts - 1 ? waveform : "")
                         .put("data", java.util.Base64.getEncoder().encodeToString(java.util.Arrays.copyOfRange(data, from, from + length)));
                 answer = chats.call("upload", args.toString());
                 if (answer.optInt("status") != 200) return answer;

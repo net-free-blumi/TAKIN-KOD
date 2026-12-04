@@ -254,13 +254,99 @@ test("סוג הקובץ בוואטסאפ", () => {
   assert.equal(uploadContent(b, { mime: "video/mp4", caption: " " }).caption, undefined);
   assert.ok(uploadContent(b, { mime: "image/heic", name: "x.heic" }).document, "פורמט שוואטסאפ לא מציג כתמונה: כקובץ");
   assert.equal(uploadContent(b, { mime: "bad mime!" }).mimetype, "application/octet-stream");
-  // הקלטה מהאפליקציה: הודעה קולית
+  // הקלטה מהאפליקציה: הודעה קולית. משהו שהוא לא Ogg נשלח כמו שהוא
   const voice = uploadContent(b, { mime: "audio/ogg", voice: true });
   assert.equal(voice.audio, b);
   assert.equal(voice.ptt, true);
   assert.equal(voice.mimetype, "audio/ogg; codecs=opus");
   assert.equal(uploadContent(b, { mime: "audio/mp4", voice: true }).mimetype, "audio/mp4");
   assert.ok(uploadContent(b, { mime: "audio/ogg", name: "a.ogg" }).document, "קובץ שמע שנבחר מהטלפון: כקובץ");
+});
+
+// Ogg/Opus כמו ש-MediaRecorder של אנדרואיד כותב: חבילה אחת בכל עמוד, וזמן ההתחלה במקום זמן הסוף
+function androidOgg(packets) {
+  const crcTable = Array.from({ length: 256 }, (_, i) => {
+    let r = i << 24;
+    for (let j = 0; j < 8; j++) r = r & 0x80000000 ? (r << 1) ^ 0x04c11db7 : r << 1;
+    return r >>> 0;
+  });
+  const crc = (buf) => { let c = 0; for (const x of buf) c = ((c << 8) ^ crcTable[((c >>> 24) ^ x) & 0xff]) >>> 0; return c; };
+  const head = Buffer.alloc(19);
+  head.write("OpusHead", 0, "latin1"); head[8] = 1; head[9] = 1; head.writeUInt16LE(312, 10); head.writeUInt32LE(48000, 12);
+  const tags = Buffer.concat([Buffer.from("OpusTags"), Buffer.from([7, 0, 0, 0]), Buffer.from("android"), Buffer.alloc(4)]);
+  const all = [head, tags, ...packets];
+  return Buffer.concat(all.map((p, i) => {
+    const lacing = [];
+    for (let left = p.length; ; left -= 255) { lacing.push(Math.min(left, 255)); if (left < 255) break; }
+    const h = Buffer.alloc(27);
+    h.write("OggS", 0, "latin1"); h[5] = i === 0 ? 2 : 0;
+    h.writeBigInt64LE(BigInt(i < 2 ? 0 : (i - 2) * 960), 6);
+    h.writeUInt32LE(0x1234, 14); h.writeUInt32LE(i, 18); h[26] = lacing.length;
+    const page = Buffer.concat([h, Buffer.from(lacing), p]);
+    page.writeUInt32LE(crc(page), 22);
+    return page;
+  }));
+}
+
+function oggPages(buf) {
+  const pages = [];
+  for (let o = 0; o < buf.length;) {
+    assert.equal(buf.toString("latin1", o, o + 4), "OggS");
+    const segs = buf[o + 26];
+    const lacing = [...buf.subarray(o + 27, o + 27 + segs)];
+    const len = lacing.reduce((a, b) => a + b, 0);
+    pages.push({ flags: buf[o + 5], granule: Number(buf.readBigInt64LE(o + 6)), seq: buf.readUInt32LE(o + 18), lacing, body: buf.subarray(o + 27 + segs, o + 27 + segs + len) });
+    o += 27 + segs + len;
+  }
+  return pages;
+}
+
+test("הודעה קולית מהאפליקציה נארזת מחדש כמו של וואטסאפ, בלי לשנות את הקול", async () => {
+  // 150 חבילות של 20ms (TOC 0x78), כולל אחת של 255 בדיוק ואחת ארוכה, לבדוק את חלוקת המקטעים
+  const packets = Array.from({ length: 150 }, (_, i) => {
+    const size = i === 7 ? 255 : i === 9 ? 600 : 40 + (i % 50);
+    const p = crypto.randomBytes(size);
+    p[0] = 0x78;
+    return p;
+  });
+  const input = androidOgg(packets);
+  assert.equal(oggPages(input).length, 152, "כמו באנדרואיד: עמוד לכל חבילה");
+
+  const content = uploadContent(input, { mime: "audio/ogg", voice: true, waveform: Buffer.from([0, 50, 100, 250]).toString("base64") });
+  assert.equal(content.ptt, true);
+  assert.equal(content.mimetype, "audio/ogg; codecs=opus");
+  assert.equal(content.seconds, 3, "150 × 20ms = 3 שניות");
+  assert.deepEqual([...content.waveform], [0, 50, 100, 100], "עוצמה עד 100");
+
+  const pages = oggPages(content.audio);
+  assert.ok(pages.length <= 6, `עמודים גדולים (${pages.length})`);
+  assert.equal(pages[0].flags, 2, "BOS");
+  assert.equal(pages.at(-1).flags, 4, "EOS בסוף");
+  assert.equal(pages.at(-1).granule, 150 * 960, "הזמן בסוף העמוד האחרון = כל הקול");
+  pages.forEach((p, i) => assert.equal(p.seq, i));
+  // אותן חבילות בדיוק, באותו סדר
+  const out = [];
+  let cur = [];
+  for (const p of pages) {
+    let at = 0;
+    for (const l of p.lacing) {
+      cur.push(p.body.subarray(at, at + l));
+      at += l;
+      if (l < 255) { out.push(Buffer.concat(cur)); cur = []; }
+    }
+  }
+  assert.equal(out.length, 152);
+  packets.forEach((p, i) => assert.ok(out[i + 2].equals(p), `חבילה ${i}`));
+  // קורא שמע אמיתי מוצא את האורך (במקור של אנדרואיד הוא לא מוצא)
+  const { parseBuffer } = await import("music-metadata");
+  const meta = await parseBuffer(content.audio, { mimeType: "audio/ogg" });
+  assert.equal(meta.format.codec, "Opus");
+  assert.ok(Math.abs(meta.format.duration - (150 * 960 - 312) / 48000) < 0.01, String(meta.format.duration));
+  assert.ok(!(await parseBuffer(input, { mimeType: "audio/ogg" })).format.duration, "המקור: בלי אורך");
+
+  // פסי עוצמה מהודעה קולית שהגיעה
+  const shown = describeMedia({ audioMessage: { directPath: "/v/a", mediaKey: Buffer.alloc(32, 1), ptt: true, waveform: Uint8Array.from([1, 2, 3]) } });
+  assert.equal(shown.show.wave, Buffer.from([1, 2, 3]).toString("base64"));
 });
 
 test("מדבקה עם url מזויף: ההורדה הולכת לשרת המדיה האמיתי", () => {
