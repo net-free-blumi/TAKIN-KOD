@@ -10,7 +10,7 @@ import makeWASocket, {
   DEFAULT_CONNECTION_CONFIG
 } from "@whiskeysockets/baileys";
 import pino from "pino";
-import NodeCache from "@cacheable/node-cache"; // חבילה ש-Baileys כבר מתקין (אותו מטמון שהוא משתמש בו)
+import { createKeyCache } from "./key-cache.js"; // לא NodeCache: חישוב הגודל שלו אכל את רוב המעבד
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -413,7 +413,7 @@ function buildSocket(version, state) {
       creds: state.creds,
       // מפתחות הפענוח נשמרים בזיכרון שעה (ברירת המחדל של Baileys: 5 דק'), כדי לא לקרוא ולפענח
       // מהדיסק שוב ושוב קבצי sender-key גדולים. נמדד: כ-30MB מפתחות בשימוש בשעה לכל הנהגים יחד
-      keys: makeCacheableSignalKeyStore(state.keys, logger, new NodeCache({ stdTTL: 60 * 60, useClones: false, deleteOnExpire: true })),
+      keys: makeCacheableSignalKeyStore(state.keys, logger, createKeyCache({ ttlMs: 60 * 60 * 1000 })),
     },
     logger,
     printQRInTerminal: false,
