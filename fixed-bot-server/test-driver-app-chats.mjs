@@ -518,11 +518,14 @@ test("כרטיס נסיעה של הבוט (כפתורים) מגיע בלי תו�
     env.chats.ingest(env.sock, { type: "notify", messages: [{ key: { id: "R1", remoteJid: bot, isViewOnce: true }, messageTimestamp: at }] }, PHONE);
     // מהבוט אבל לא ידוע (למשל אחרי עלייה מחדש): לא מוצג בכלל
     env.chats.ingest(env.sock, { type: "notify", messages: [{ key: { id: "R2", remoteJid: bot, isViewOnce: true }, messageTimestamp: at + 1 }] }, PHONE);
+    // כך כרטיס נסיעה מגיע בפועל: עם תוכן, עטוף ב-viewOnceMessage (כדי שהכפתורים יוצגו בטלפון) - זו לא חד פעמית
+    env.chats.ingest(env.sock, { type: "notify", messages: [{ key: { id: "R3", remoteJid: bot }, message: { viewOnceMessage: { message: { interactiveMessage: { body: { text: "🚕 פ שמש 70 רמה ד" } } } } }, messageTimestamp: at + 3 }] }, PHONE);
     // חד פעמית אמיתית מסדרן: עדיין תווית
     env.chats.ingest(env.sock, { type: "notify", messages: [{ key: { id: "V9", remoteJid: `${DISPATCHER}@s.whatsapp.net`, isViewOnce: true }, messageTimestamp: at + 2 }] }, PHONE);
     const botChat = (await env.op("sync", { rev: 0, chat: bot })).body.chat.messages;
     assert.equal(botChat.find((m) => m.id === "R1").text, "🚕 נסיעה: פ שמש 50");
     assert.equal(botChat.some((m) => m.id === "R2"), false);
+    assert.match(botChat.find((m) => m.id === "R3").text, /פ שמש 70/);
     assert.equal(botChat.some((m) => /חד פעמית/.test(m.text || "")), false);
     const disp = (await env.op("sync", { rev: 0, chat: `${DISPATCHER}@s.whatsapp.net` })).body.chat.messages;
     assert.match(disp.find((m) => m.id === "V9").text, /חד פעמית/);

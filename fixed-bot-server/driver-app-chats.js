@@ -222,7 +222,9 @@ export function describeMessage(message) {
     const quote = quoted?.conversation || quoted?.extendedTextMessage?.text;
     return { text: m.extendedTextMessage.text, ...(quote ? { quote: String(quote).slice(0, 160) } : {}) };
   }
-  if (isViewOnce(message)) {
+  // רק תמונה / סרטון / הקלטה חד פעמיים. הבוט עוטף כרטיסי נסיעה (כפתורים) ב-viewOnceMessage כדי שהכפתורים יוצגו בטלפון:
+  // הם לא חד פעמיים, והטקסט שלהם מוצג כרגיל (למטה)
+  if (isViewOnce(message) && (m.imageMessage || m.videoMessage || m.audioMessage)) {
     const label = m.imageMessage ? "📷 תמונה חד פעמית" : m.videoMessage ? "🎥 סרטון חד פעמי" : m.audioMessage ? "🎤 הקלטה חד פעמית" : "👁️ הודעה חד פעמית";
     return media(label, "נפתחת רק בוואטסאפ בטלפון");
   }
