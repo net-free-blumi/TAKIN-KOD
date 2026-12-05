@@ -3892,6 +3892,7 @@ const driverApp = createDriverApp({
   chatsDir: path.join(__dirname, "driver-app-chats"),
   getSession: getDriverSession,
   getBotPhone: () => cleanPhone(loadUsersData().botPhone || getMainBotStatus().phone),
+  getSentText: (id) => recentInteractive.get(id)?.text || null,
   listGroups: listDriverGroups,
   getPublisher: () => publisher,
   // הקבוצות והערוצים של הנהג בטלגרם, לסינון. רק שמות ומזהים, בלי הודעות. null = טלגרם לא מחובר

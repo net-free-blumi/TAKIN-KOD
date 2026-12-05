@@ -46,6 +46,8 @@ export function createDriverApp({
   chatsDir = `${dir}-chats`,
   getSession = () => null,
   getBotPhone = () => "",
+  // הטקסט של הודעת כפתורים שהבוט שלח, לפי המזהה שלה (מגיעה לצ'אט באפליקציה בלי תוכן)
+  getSentText = () => null,
   listGroups = async () => null,
   listTelegramGroups = async () => null,
   // (phone, text) -> true כשהדיווח נשלח
@@ -157,6 +159,7 @@ export function createDriverApp({
     isActiveDevice: (id, phone) => store.devices.get(id)?.phone === phone && isApproved(phone),
     getSession,
     getBotPhone,
+    getSentText,
     getRide: (phone, id) => store.driver(phone).rides.find((r) => r.id === id),
     // מבקש של נסיעה שהנהג הפיץ: לפתוח איתו צ'אט באפליקציה
     getPublishContact: (phone, jobId, n) => {

@@ -190,8 +190,9 @@ export async function relayNativeFlow(sock, jid, { title = "", body = "", footer
   ];
   if (!isGroup && cfg.botNode) additionalNodes.push({ tag: "bot", attrs: { biz_bot: "1" } });
 
-  await sock.relayMessage(jid, waMsg.message, { messageId: waMsg.key.id, additionalNodes });
+  // נרשם לפני השליחה: העותק שמגיע למכשיר המקושר של הנהג יכול להגיע עוד לפני ש-relayMessage חוזר
   rememberInteractive(waMsg.key.id, jid, fallbackText || body);
+  await sock.relayMessage(jid, waMsg.message, { messageId: waMsg.key.id, additionalNodes });
   console.log(`🔘 [כפתורים] נשלחה הודעה אינטראקטיבית (וריאנט ${variant}, ${nativeButtons.map((b) => b.name).join("+")}) ל-${jid} id=${waMsg.key.id}`);
   return waMsg;
 }

@@ -248,7 +248,7 @@ export function describeMessage(message) {
 const ACTIVE_CHAT_MS = 3 * 60 * 60 * 1000;
 
 // acceptPrivate(phone): האם לשמור עכשיו הודעות פרטיות (יש חיפוש פעיל, או שהנהג ביקש תמיד)
-export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone, getRide, quoteForRide, getPublishContact = () => null, onIncoming = () => {}, acceptPrivate = () => true, extraOps = {}, onError, now = Date.now, downloadMedia = baileysDownload }) {
+export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone, getRide, quoteForRide, getPublishContact = () => null, onIncoming = () => {}, acceptPrivate = () => true, getSentText = () => null, extraOps = {}, onError, now = Date.now, downloadMedia = baileysDownload }) {
   const pairings = new Map(); // device id -> { phone, key, code, expiresAt }
   const drivers = new Map();
   const dirty = new Set();
@@ -421,7 +421,16 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
       return changed(phone);
     }
 
-    const shown = m.message ? describeMessage(m.message) : { text: VIEW_ONCE_TEXT };
+    // הודעת כפתורים של הבוט (כרטיס נסיעה) מגיעה למכשיר מקושר כמו חד פעמית, בלי תוכן. הבוט יודע מה שלח באותו מזהה:
+    // מציגים את הטקסט שלו. בלי טקסט ידוע מהבוט - לא מציגים כלום (לא תווית מטעה של "חד פעמית")
+    let shown;
+    if (m.message) shown = describeMessage(m.message);
+    else {
+      const sent = getSentText(key.id);
+      const botPhone = String(getBotPhone() || "");
+      const fromBot = !key.fromMe && botPhone && [id, key.remoteJid, key.remoteJidAlt, key.senderPn].some((j) => String(j || "").startsWith(`${botPhone}@`));
+      shown = sent ? { text: String(sent) } : fromBot ? null : { text: VIEW_ONCE_TEXT };
+    }
     if (!shown) return;
     if (d.chats[id]?.messages.some((x) => x.id === key.id)) return;
     // הודעות פרטיות רק בזמן חיפוש (ההגדרה של הנהג). מה שנשלח מהאפליקציה נשמר תמיד

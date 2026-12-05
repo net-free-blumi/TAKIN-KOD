@@ -53,7 +53,7 @@ test("מדבקה, סרטון, ומה לא מוצג", () => {
 
 // ---------- הערוץ המוצפן, כמו בטלפון ----------
 
-function pairChats({ downloadMedia, acceptPrivate }) {
+function pairChats({ downloadMedia, acceptPrivate, getSentText }) {
   const dir = mkdtempSync(path.join(os.tmpdir(), "chats-test-"));
   const sock = { user: { id: `${PHONE}:3@s.whatsapp.net` }, ev: new EventEmitter() };
   const chats = createDriverChats({
@@ -66,6 +66,7 @@ function pairChats({ downloadMedia, acceptPrivate }) {
     onError: () => {},
     downloadMedia,
     ...(acceptPrivate ? { acceptPrivate } : {}),
+    ...(getSentText ? { getSentText } : {}),
   });
   const device = { id: "dev1", phone: PHONE };
   const client = crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
@@ -502,6 +503,29 @@ test("חד פעמית: וואטסאפ שולח רק סימן, ומוצגת תו�
     assert.match(v2.media.caption, /חד פעמית/);
     assert.match(v3.text, /הקלטה חד פעמית/);
     assert.equal(sync.body.chats[0].unread, 3);
+  } finally {
+    env.done();
+  }
+});
+
+test("כרטיס נסיעה של הבוט (כפתורים) מגיע בלי תוכן: מוצג הטקסט שהבוט שלח, לא \"חד פעמית\"", async () => {
+  const sent = new Map([["R1", "🚕 נסיעה: פ שמש 50"]]);
+  const env = pairChats({ downloadMedia: async () => Buffer.from("x"), getSentText: (id) => sent.get(id) || null });
+  try {
+    const bot = "972500000000@s.whatsapp.net";
+    const at = Math.floor(Date.now() / 1000);
+    // ידוע: הטקסט של הנסיעה
+    env.chats.ingest(env.sock, { type: "notify", messages: [{ key: { id: "R1", remoteJid: bot, isViewOnce: true }, messageTimestamp: at }] }, PHONE);
+    // מהבוט אבל לא ידוע (למשל אחרי עלייה מחדש): לא מוצג בכלל
+    env.chats.ingest(env.sock, { type: "notify", messages: [{ key: { id: "R2", remoteJid: bot, isViewOnce: true }, messageTimestamp: at + 1 }] }, PHONE);
+    // חד פעמית אמיתית מסדרן: עדיין תווית
+    env.chats.ingest(env.sock, { type: "notify", messages: [{ key: { id: "V9", remoteJid: `${DISPATCHER}@s.whatsapp.net`, isViewOnce: true }, messageTimestamp: at + 2 }] }, PHONE);
+    const botChat = (await env.op("sync", { rev: 0, chat: bot })).body.chat.messages;
+    assert.equal(botChat.find((m) => m.id === "R1").text, "🚕 נסיעה: פ שמש 50");
+    assert.equal(botChat.some((m) => m.id === "R2"), false);
+    assert.equal(botChat.some((m) => /חד פעמית/.test(m.text || "")), false);
+    const disp = (await env.op("sync", { rev: 0, chat: `${DISPATCHER}@s.whatsapp.net` })).body.chat.messages;
+    assert.match(disp.find((m) => m.id === "V9").text, /חד פעמית/);
   } finally {
     env.done();
   }
