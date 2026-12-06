@@ -1,6 +1,7 @@
 // הגדרות הנסיעות של כל נהג. חלות על החיפוש עצמו, כלומר גם על ההתראות בוואטסאפ.
 // ברירת המחדל לא מסננת כלום, כך שנהג שלא נגע בהגדרות מקבל בדיוק מה שקיבל קודם.
 import { extractPrice, normalizeText } from "./matcher.js";
+import { normalizeMobile } from "./driver-app-auth.js";
 
 export const DEFAULT_FILTERS = Object.freeze({
   blockedGroups: [],
@@ -14,6 +15,9 @@ export const DEFAULT_FILTERS = Object.freeze({
   hideReceipt: false,
   maxAheadMin: 0,
   blockedWords: [],
+  // סדרנים חסומים: לפי מספר (של השולח או שכתוב בנסיעה), ותחנות לפי שם (בנסיעה או בשם השולח)
+  blockedDispatchers: [],
+  blockedStations: [],
   claimText: "תן",
   // חסימת הודעה חוזרת: אותה נסיעה שוב בתוך כמה דקות לא נשלחת שוב
   dedupeMinutes: 5,
@@ -60,6 +64,18 @@ export function parseFilters(body, current) {
   if (has("blockedWords")) {
     list("blockedWords", 20, 40, (v) => Boolean(normalizeText(v)));
   }
+  if (has("blockedDispatchers")) {
+    if (!Array.isArray(body.blockedDispatchers)) throw new FilterError("ההגדרה לא תקינה");
+    const phones = body.blockedDispatchers.map(normalizeMobile);
+    if (phones.length > 300 || phones.some((p) => !p)) throw new FilterError("מספר הסדרן לא תקין");
+    next.blockedDispatchers = [...new Set(phones)];
+  }
+  if (has("blockedStations")) {
+    if (!Array.isArray(body.blockedStations)) throw new FilterError("ההגדרה לא תקינה");
+    const names = body.blockedStations.map(cleanStation);
+    if (names.length > 100 || names.some((v) => !v)) throw new FilterError("שם התחנה לא תקין");
+    next.blockedStations = [...new Set(names)];
+  }
   if (has("minPrice")) number("minPrice", 5000);
   if (has("maxAheadMin")) number("maxAheadMin", 720);
   for (const key of ["requirePrice", "hideChildSeat", "hideReceipt"]) {
@@ -80,6 +96,20 @@ export function parseFilters(body, current) {
   return next;
 }
 
+// שם תחנה לחסימה: 2–40 תווים, לפחות 2 אותיות או ספרות. null = לא תקין
+export function cleanStation(value) {
+  const name = String(value ?? "").replace(/\s+/g, " ").trim();
+  return name.length <= 40 && normalizeText(name).replace(/\s/g, "").length >= 2 ? name : null;
+}
+
+// המספרים של הסדרן: מי ששלח, כל מספר נייד שכתוב בנסיעה ("לבקש פה 050..."), וקישורי wa.me
+export function dispatcherPhones(text, senderPhone = "") {
+  const body = String(text || "");
+  const written = body.match(/(?:\+?972[-\s]?|0)5\d[-\s]?\d{3}[-\s]?\d{4}/g) || [];
+  const links = [...body.matchAll(/wa\.me\/(\d{11,13})/g)].map((m) => m[1]);
+  return [...new Set([senderPhone, ...written, ...links].map(normalizeMobile).filter(Boolean))];
+}
+
 export function cleanClaimText(value) {
   const text = String(value ?? "").trim();
   if (!text || text.length > 40 || /[\r\n]|https?:|www\./i.test(text)) throw new FilterError("נוסח הבקשה לא תקין");
@@ -98,12 +128,17 @@ export function minutesAhead(text, nowMs) {
 }
 
 /** מחזיר סיבה לדילוג על הנסיעה, או null */
-export function rejectReason(saved, { text, groupJid }, nowMs = Date.now()) {
+export function rejectReason(saved, { text, groupJid, senderPhone = "", senderName = "" }, nowMs = Date.now()) {
   const f = readFilters(saved);
   if (f.blockedGroups.includes(groupJid)) return "קבוצה שהנהג כיבה";
 
   const norm = normalizeText(text);
   const padded = ` ${norm} `;
+  if (f.blockedDispatchers.length && dispatcherPhones(text, senderPhone).some((p) => f.blockedDispatchers.includes(p))) return "סדרן שהנהג חסם";
+  if (f.blockedStations.length) {
+    const where = [padded, ` ${normalizeText(senderName)} `];
+    if (f.blockedStations.some((st) => where.some((w) => w.includes(` ${normalizeText(st)} `)))) return "תחנה שהנהג חסם";
+  }
   if (f.blockedWords.some((w) => padded.includes(` ${normalizeText(w)} `))) return "מילה שהנהג סינן";
   if (f.deliveries !== "all") {
     const delivery = DELIVERY.test(norm);

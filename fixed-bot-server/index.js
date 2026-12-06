@@ -39,6 +39,7 @@ import {
   sendRideAlertInteractive,
   CLAIM_BUTTON_PREFIX,
   CLAIM_PRIVATE_PREFIX,
+  BLOCK_DISPATCHER_PREFIX,
   getInteractiveVariant,
   setInteractiveVariant,
   INTERACTIVE_VARIANTS,
@@ -2259,6 +2260,8 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
       if (await handlePublishCommand(sock, jid, senderPhone, text, norm)) continue;
       // סדר הקבוצות, מהירות, שינויים והחזרה, חסימת קבוצה, סדרנים מועדפים
       if (await handleListTools(sock, jid, senderPhone, norm, m)) continue;
+      // חסימת סדרן / תחנה (גם מהתפריט של התראה על נסיעה)
+      if (await handleDispatcherBlock(sock, jid, senderPhone, text, norm, m)) continue;
 
       // 0. מענה על כפתור תפיסת נסיעה / תגובה "תן" / "ת" על הודעת נסיעה
       const quotedStanzaId =
@@ -2659,7 +2662,11 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
           }
   
           // לפני הכפילות: נסיעה מקבוצה כבויה לא חוסמת את אותה נסיעה מקבוצה פעילה
-          const skip = driverApp.filterRide(driverPhone, { text: cleanedText, groupJid: jid });
+          // לנהג שחסם סדרנים השולח נדרש כבר כאן: סדרן חסום מסונן לפני הכפילות, כך שאותה נסיעה מסדרן
+          // אחר עדיין מגיעה. לשאר הנהגים המספר נמצא רק אחרי הכפילות, כמו קודם (לפעמים זו שליפה מוואטסאפ)
+          let rideSenderPhone = driverApp.blocksDispatchers(driverPhone) ? await getRealSenderPhone(sock, jid, m, text) : null;
+          const rideSenderName = m.key.fromMe ? (sock.user?.name || "אני") : (m.pushName || "סדרן");
+          const skip = driverApp.filterRide(driverPhone, { text: cleanedText, groupJid: jid, senderPhone: rideSenderPhone, senderName: m.key.fromMe ? "" : m.pushName || "" });
           if (skip) {
             recordEvent("filter_reject", `נהג ${driverPhone}: ${skip}`);
             continue;
@@ -2688,10 +2695,8 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
             await preferGroupForDuplicate(sock, driverPhone, dup.ref, { jid, groupName, text, cleanedText, m }).catch((err) => recordError("prefer_group", err, { driverPhone }));
             continue;
           }
-  
-          const rideSenderPhone = await getRealSenderPhone(sock, jid, m, text);
-          const rideSenderName = m.key.fromMe ? (sock.user?.name || "אני") : (m.pushName || "סדרן");
-  
+
+          if (rideSenderPhone === null) rideSenderPhone = await getRealSenderPhone(sock, jid, m, text);
           const rideData = {
             cleanedText,
             rawText: text,
@@ -3676,6 +3681,97 @@ cron.schedule("0 9 * * 0", async () => {
 // "סדר הפצה ב" · "העבר בהפצה ב 5 ל 1" · "העבר 3 מהפצה להפצה ב" · "מהירות הפצה מהיר"
 // "שינויים בהפצה" · "החזר שינוי 2" · "חסום קבוצה 4" / "פתח קבוצה 4" · "מועדף 050..." / "מועדפים"
 // ==========================================
+// חסימת סדרן / תחנה: הנסיעות שלהם לא מגיעות, לא בוואטסאפ ולא באפליקציה.
+// "🚫 חסום את הסדרן" בתפריט של התראה · "חסום סדרן" בציטוט · "חסום סדרן 050..." · "חסום תחנה <שם>"
+// "בטל חסימה 050..." / "בטל חסימה <שם>" · "חסומים"
+// המספר של הסדרן בהתראה: המספר לבקשה שכתוב בנסיעה, ואם אין, מי ששלח (כמו "contact" באפליקציה)
+function alertDispatcher(info) {
+  const raw = info?.rawText || info?.rideData?.rawText || info?.cleanedText || "";
+  const phone = normalizeMobile(extractRequestPhone(raw)) || normalizeMobile(info?.senderPhone || info?.rideData?.senderPhone);
+  const name = String(info?.senderName || info?.rideData?.senderName || "").trim();
+  return { phone, name: name && name !== "סדרן" && !/^סדרן ב/.test(name) ? name : "" };
+}
+async function handleDispatcherBlock(sock, jid, rawPhone, text, norm, m) {
+  const phone = cleanPhone(rawPhone);
+  const reply = (body) => sendCard(sock, jid, { text: body });
+  const raw = String(text || "").trim();
+  const undoHint = (value) => `לביטול: *בטל חסימה ${value}*\nכל החסימות: *חסומים*`;
+  try {
+    let mm;
+    const tappedId = raw.startsWith(BLOCK_DISPATCHER_PREFIX) ? raw.slice(BLOCK_DISPATCHER_PREFIX.length) : null;
+    if (tappedId || norm === "חסום סדרן" || norm === "חסום את הסדרן") {
+      const quoted = m?.message?.extendedTextMessage?.contextInfo?.stanzaId;
+      const info = sentAlertsCache.get(tappedId || quoted || "");
+      if (!info) {
+        await reply(tappedId
+          ? "⌛ ההתראה הזו ישנה מדי ואני כבר לא יודע מי הסדרן. כתוב *חסום סדרן 050...* עם המספר שלו."
+          : "כדי לחסום סדרן: השב *חסום סדרן* בציטוט של התראה על נסיעה, או כתוב *חסום סדרן 050...*.\nתחנה: *חסום תחנה* ושם התחנה.");
+        return true;
+      }
+      const who = alertDispatcher(info);
+      if (who.phone) {
+        driverApp.setDispatcherBlocked(phone, "phone", who.phone, true);
+        const shown = formatIsraeliPhone(who.phone);
+        await reply(`🚫 *חסמתי את הסדרן* ${who.name ? `${who.name} · ` : ""}${shown}\nנסיעות ממנו לא יגיעו יותר, לא כאן ולא באפליקציה.\n\n${undoHint(shown.replace(/\D/g, ""))}`);
+      } else if (who.name) {
+        const saved = driverApp.setDispatcherBlocked(phone, "station", who.name, true);
+        await reply(`🚫 לסדרן הזה אין מספר, אז חסמתי לפי השם: *${saved}*\nנסיעות שנשלחות בשם הזה או שכתוב בהן לא יגיעו יותר.\n\n${undoHint(saved)}`);
+      } else {
+        await reply("לא מצאתי בנסיעה הזו מספר או שם של סדרן. כתוב *חסום סדרן 050...* או *חסום תחנה* ושם התחנה.");
+      }
+      recordEvent("command", `נהג ${phone} חסם סדרן`);
+      return true;
+    }
+    if ((mm = raw.match(/^חסום (?:את )?(?:ה)?סדרן\s+([+\d][\d\s-]{8,16})$/)) || (mm = raw.match(/^חסום\s+([+\d][\d\s-]{8,16})$/))) {
+      const saved = driverApp.setDispatcherBlocked(phone, "phone", mm[1], true);
+      const shown = formatIsraeliPhone(saved);
+      await reply(`🚫 *חסמתי את הסדרן* ${shown}\nנסיעות ממנו לא יגיעו יותר, לא כאן ולא באפליקציה.\n\n${undoHint(shown.replace(/\D/g, ""))}`);
+      return true;
+    }
+    if ((mm = raw.match(/^חסום (?:את )?(?:ה)?תחנה\s+(.+)$/s))) {
+      const saved = driverApp.setDispatcherBlocked(phone, "station", mm[1], true);
+      await reply(`🚫 *חסמתי את התחנה* ${saved}\nנסיעות שכתוב בהן "${saved}", או שנשלחות בשם הזה, לא יגיעו יותר.\n\n${undoHint(saved)}`);
+      return true;
+    }
+    if ((mm = raw.match(/^(?:בטל|הסר) (?:את )?חסימ(?:ה|ת)(?: (?:ה)?(?:סדרן|תחנה))?\s+(.+)$/s))) {
+      const value = mm[1].trim();
+      const { phones, stations } = driverApp.dispatcherBlocksOf(phone);
+      const asPhone = normalizeMobile(value);
+      if (asPhone && phones.includes(asPhone)) {
+        driverApp.setDispatcherBlocked(phone, "phone", asPhone, false);
+        await reply(`✅ ביטלתי את החסימה של ${formatIsraeliPhone(asPhone)}. הנסיעות שלו יגיעו שוב.`);
+        return true;
+      }
+      const station = stations.find((s) => normalizeText(s) === normalizeText(value));
+      if (station) {
+        driverApp.setDispatcherBlocked(phone, "station", station, false);
+        await reply(`✅ ביטלתי את החסימה של התחנה ${station}. הנסיעות שלה יגיעו שוב.`);
+        return true;
+      }
+      await reply(`לא מצאתי חסימה של "${value}".\n${blockedListText(phone)}`);
+      return true;
+    }
+    if (norm === "חסומים" || norm === "סדרנים חסומים" || norm === "תחנות חסומות" || norm === "החסומים שלי") {
+      await reply(blockedListText(phone));
+      return true;
+    }
+    return false;
+  } catch (err) {
+    if (!err?.status) recordError("dispatcher_block", err);
+    await reply(`⚠️ ${err?.message || "משהו השתבש. נסה שוב."}`);
+    return true;
+  }
+}
+function blockedListText(phone) {
+  const { phones, stations } = driverApp.dispatcherBlocksOf(phone);
+  if (!phones.length && !stations.length) {
+    return "🚫 אין לך סדרנים או תחנות חסומים.\nלחסימה: בתפריט של התראה על נסיעה > *🚫 חסום את הסדרן*, או *חסום סדרן 050...* / *חסום תחנה* ושם.";
+  }
+  return "🚫 *חסומים אצלך*\n\n" +
+    [...phones.map((p) => `📞 ${formatIsraeliPhone(p)}`), ...stations.map((s) => `🏢 ${s}`)].join("\n") +
+    "\n\nלביטול: *בטל חסימה* ואחריו המספר או השם.";
+}
+
 const LETTER = "([בגדהוזחטי])";
 async function handleListTools(sock, jid, rawPhone, norm, m) {
   const phone = cleanPhone(rawPhone);

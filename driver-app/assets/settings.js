@@ -519,6 +519,25 @@ window.createSettings = function createSettings(ctx) {
               if (!text) throw new Error('הקלד מילה');
               return save({ blockedWords: [...f.blockedWords, text] });
             }), 'chip add'))),
+        section(
+          h('h2', null, 'סדרנים ותחנות חסומים'),
+          h('p', { className: 'muted' }, 'נסיעות מהם לא יגיעו, גם לא בוואטסאפ. חוסמים גם ישר מהנסיעה: "🚫 חסום סדרן".'),
+          h('div', { className: 'chips' },
+            (f.blockedDispatchers || []).map((p) => {
+              const shown = String(p).replace(/^972/, '0');
+              return button([icon('close'), `📞 ${shown}`],
+                () => save({ blockedDispatchers: f.blockedDispatchers.filter((x) => x !== p) }), 'chip', `בטל חסימה ${shown}`);
+            }),
+            (f.blockedStations || []).map((s) => button([icon('close'), `🏢 ${s}`],
+              () => save({ blockedStations: f.blockedStations.filter((x) => x !== s) }), 'chip', `בטל חסימה ${s}`)),
+            button('+ מספר', () => ask('מספר הסדרן לחסימה', '', '', { type: 'tel', inputMode: 'tel', maxLength: 16, placeholder: '050-1234567' }, (text) => {
+              if (!/^\+?[\d\s-]{9,16}$/.test(text)) throw new Error('הקלד מספר נייד');
+              return save({ blockedDispatchers: [...(f.blockedDispatchers || []), text] });
+            }), 'chip add'),
+            button('+ תחנה', () => ask('שם התחנה לחסימה', 'כל נסיעה שכתוב בה השם הזה, או שנשלחת בשם הזה, לא תגיע.', '', { maxLength: 40, placeholder: 'למשל: תחנת 8080' }, (text) => {
+              if (text.length < 2) throw new Error('הקלד את שם התחנה');
+              return save({ blockedStations: [...(f.blockedStations || []), text] });
+            }), 'chip add'))),
       ];
     },
 
@@ -806,7 +825,12 @@ window.createSettings = function createSettings(ctx) {
           guide('סדרנים מועדפים',
             'בנסיעה, לחיצה על "☆ סדרן מועדף" (בכלים של הנסיעה) מסמנת את הסדרן.',
             'מעכשיו נסיעות ממנו מגיעות עם ⭐, גם באפליקציה וגם בבוט.',
-            'בבוט: "מועדף 050..." או "מועדף" בציטוט של התראה, ו"מועדפים" לרשימה.')),
+            'בבוט: "מועדף 050..." או "מועדף" בציטוט של התראה, ו"מועדפים" לרשימה.'),
+          guide('חסימת סדרן או תחנה',
+            'בנסיעה, "🚫 חסום סדרן" (בכלים של הנסיעה): חוסם את המספר של הסדרן, או תחנה לפי שם.',
+            'מעכשיו הנסיעות שלהם לא מגיעות, לא באפליקציה ולא בוואטסאפ. אותה נסיעה מסדרן אחר כן תגיע.',
+            'הרשימה וביטול: "נסיעות וסינון" > "סדרנים ותחנות חסומים".',
+            'בבוט: בתפריט שמתחת להתראה "🚫 חסום את הסדרן", או "חסום סדרן 050...", "חסום תחנה <שם>", "חסומים" ו"בטל חסימה".')),
         group('התראות וקול',
           guide('הקראה קולית',
             'צפצוף ואז רק הכתובת, השכונה ולאן, למשל "ריש לקיש, רמה ד, לרמה ב".',

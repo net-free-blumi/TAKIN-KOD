@@ -3,7 +3,7 @@
 // התראות: long-poll. השרת מחזיק את הבקשה ועונה ברגע שמגיעה נסיעה, בלי צורך ב-Firebase.
 import crypto from "node:crypto";
 import { createDriverChats, findPhones } from "./driver-app-chats.js";
-import { FilterError, cleanClaimText, parseFilters, readFilters, rejectReason } from "./driver-app-filters.js";
+import { FilterError, cleanClaimText, cleanStation, parseFilters, readFilters, rejectReason } from "./driver-app-filters.js";
 import { createDriverAppStore } from "./driver-app-store.js";
 import { AppError, createDriverAuth, normalizeMobile } from "./driver-app-auth.js";
 import { createDriverLog, israelDate, summarize } from "./driver-app-log.js";
@@ -686,6 +686,32 @@ export function createDriverApp({
     return data.filters.blockedGroups.includes(id);
   }
 
+  // ---------- סדרנים ותחנות חסומים: הנסיעות שלהם לא מגיעות (גם לא בוואטסאפ) ----------
+  function dispatcherBlocksOf(rawPhone) {
+    const phone = normalizeMobile(rawPhone);
+    const f = readFilters(phone ? store.driver(phone).filters : null);
+    return { phones: [...f.blockedDispatchers], stations: [...f.blockedStations] };
+  }
+  function blocksDispatchers(rawPhone) {
+    const { phones, stations } = dispatcherBlocksOf(rawPhone);
+    return phones.length > 0 || stations.length > 0;
+  }
+  // kind: "phone" (מספר) או "station" (שם תחנה). מחזיר את הערך כפי שנשמר
+  function setDispatcherBlocked(rawPhone, kind, value, blocked = true) {
+    const phone = normalizeMobile(rawPhone);
+    if (!phone) throw new AppError(400, "נהג לא תקין");
+    const key = kind === "station" ? "blockedStations" : "blockedDispatchers";
+    const clean = kind === "station" ? cleanStation(value) : normalizeMobile(value);
+    if (!clean) throw new AppError(400, kind === "station" ? "שם התחנה לא תקין" : "מספר הסדרן לא תקין");
+    const data = store.driver(phone);
+    const same = (v) => (kind === "station" ? cleanStation(v) === clean : v === clean);
+    const current = readFilters(data.filters)[key].filter((v) => !same(v));
+    data.filters = checked(() => parseFilters({ [key]: blocked ? [...current, clean] : current }, data.filters));
+    store.changed(phone);
+    store.flush();
+    return clean;
+  }
+
   // ---------- קבוצות מועדפות: אותה נסיעה מכמה קבוצות מגיעה מהמועדפת ----------
   function preferredGroupsOf(rawPhone) {
     const phone = normalizeMobile(rawPhone);
@@ -885,6 +911,14 @@ export function createDriverApp({
     "GET /rides": ({ device, query }) => {
       let rides = store.driver(device.phone).rides;
       if (query.get("view") === "mine") rides = rides.filter((r) => r.status !== "new" && !r.removed);
+      else {
+        // נסיעות חדשות מסדרן או תחנה שנחסמו אחרי שהגיעו יורדות מהרשימה
+        const { blockedDispatchers, blockedStations } = readFilters(store.driver(device.phone).filters);
+        if (blockedDispatchers.length || blockedStations.length) {
+          const only = { blockedDispatchers, blockedStations };
+          rides = rides.filter((r) => r.status !== "new" || !rejectReason(only, { text: r.text || "", senderPhone: r.contact || "", senderName: r.dispatcher || "" }));
+        }
+      }
       return { rides: rides.slice(-100).reverse().map(publicRide) };
     },
     "GET /events": events,
@@ -1087,5 +1121,5 @@ export function createDriverApp({
     for (const waiter of [...waiters.values()]) if (waiter.phone === phone) waiter.finish();
   }
 
-  return { handle, addRide, linkAlert, moveRideGroup, supportChanged, markRequested, setOutcomeByAlert, filterRide, dedupeMinutesOf, recentRides, ingestChats, groupMessage, publishEvent, publishChanged, shutdown, weekStats, isWeeklyOff, setWeeklyOff, getStyle, setStyle, styleState, favoritesOf, setFavorite, isFavorite, setGroupBlocked, preferredGroupsOf, setGroupPreferred, blockedGroupsOf: (p) => { const phone = normalizeMobile(p); return phone ? readFilters(store.driver(phone).filters).blockedGroups : []; } };
+  return { handle, addRide, linkAlert, moveRideGroup, supportChanged, markRequested, setOutcomeByAlert, filterRide, dedupeMinutesOf, recentRides, ingestChats, groupMessage, publishEvent, publishChanged, shutdown, weekStats, isWeeklyOff, setWeeklyOff, getStyle, setStyle, styleState, favoritesOf, setFavorite, isFavorite, setGroupBlocked, dispatcherBlocksOf, blocksDispatchers, setDispatcherBlocked, preferredGroupsOf, setGroupPreferred, blockedGroupsOf: (p) => { const phone = normalizeMobile(p); return phone ? readFilters(store.driver(phone).filters).blockedGroups : []; } };
 }

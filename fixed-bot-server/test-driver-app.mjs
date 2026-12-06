@@ -431,6 +431,56 @@ test("נוסח משלך באפליקציה: התראה ופרסום, תצוגה 
   }
 });
 
+test("חסימת סדרן ותחנה: מהאפליקציה ומהבוט, לפי השולח, המספר בנסיעה או השם, וביטול", async () => {
+  const env = makeApp();
+  const me = "972501234567";
+  const ride = (text, extra = {}) => env.app.filterRide(me, { text, groupJid: "1@g.us", ...extra });
+  try {
+    const token = await login(env);
+    // ברירת המחדל: לא חוסם כלום, וגם ב-/me מגיעות רשימות ריקות
+    let r = await call(env.app, "GET", "/api/app/me", null, token);
+    assert.deepEqual([r.body.filters.blockedDispatchers, r.body.filters.blockedStations], [[], []]);
+    assert.equal(env.app.blocksDispatchers(me), false);
+    assert.equal(ride("18:00\nשמש ים 180ש\nבאישי", { senderPhone: "972533124778" }), null);
+    // מהאפליקציה: מספר בכל כתיב נשמר אחיד
+    r = await call(env.app, "POST", "/api/app/filters", { blockedDispatchers: ["053-312-4778"], blockedStations: ["תחנת 8080"] }, token);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual(r.body.filters.blockedDispatchers, ["972533124778"]);
+    assert.equal(env.app.blocksDispatchers(me), true);
+    // הנסיעה מהדוגמה: הסדרן שלח בקבוצה, בלי מספר בטקסט
+    assert.equal(ride("18:00\nשמש ים 180ש\nנחל מיכה\nבאישי", { senderPhone: "972533124778" }), "סדרן שהנהג חסם");
+    // אותה נסיעה מסדרן אחר כן מגיעה
+    assert.equal(ride("18:00\nשמש ים 180ש\nנחל מיכה\nבאישי", { senderPhone: "972521111111" }), null);
+    // המספר כתוב בנסיעה, או בקישור wa.me
+    assert.equal(ride("שמש ים 180ש\nלבקש פה 053-3124778", { senderPhone: "972521111111" }), "סדרן שהנהג חסם");
+    assert.equal(ride("ים 120 ☚ wa.me/972533124778?text=x"), "סדרן שהנהג חסם");
+    // תחנה: בטקסט (גם עם ניקוד ואימוג'י) או בשם השולח
+    assert.equal(ride("עפולה רכסים 180ש\n> 🎩תַּחֲנַת 8080*🎩"), "תחנה שהנהג חסם");
+    assert.equal(ride("פ שמש 50", { senderName: "תחנת 8080 הסעות" }), "תחנה שהנהג חסם");
+    assert.equal(ride("עפולה רכסים 180ש 80800"), null);
+    // נסיעה שכבר ברשימה יורדת ממנה אחרי החסימה
+    env.app.addRide(me, { cleanedText: "שמש ים 90\nלבקש 0533124778", groupName: "ק" });
+    env.app.addRide(me, { cleanedText: "שמש ים 100\nלבקש 0521111111", groupName: "ק" });
+    r = await call(env.app, "GET", "/api/app/rides", null, token);
+    assert.deepEqual(r.body.rides.map((x) => x.text), ["שמש ים 100\nלבקש 0521111111"]);
+    // מהבוט: חסימה וביטול
+    env.app.setDispatcherBlocked(me, "station", "  מאוחדים  ", true);
+    assert.deepEqual(env.app.dispatcherBlocksOf(me).stations, ["תחנת 8080", "מאוחדים"]);
+    env.app.setDispatcherBlocked(me, "phone", "0533124778", false);
+    env.app.setDispatcherBlocked(me, "station", "תחנת 8080", false);
+    assert.deepEqual(env.app.dispatcherBlocksOf(me), { phones: [], stations: ["מאוחדים"] });
+    assert.equal(ride("שמש ים 180ש", { senderPhone: "972533124778" }), null);
+    // קלט לא תקין לא נשמר
+    r = await call(env.app, "POST", "/api/app/filters", { blockedDispatchers: ["12"] }, token);
+    assert.equal(r.status, 400);
+    r = await call(env.app, "POST", "/api/app/filters", { blockedStations: ["*"] }, token);
+    assert.equal(r.status, 400);
+    assert.throws(() => env.app.setDispatcherBlocked(me, "phone", "abc", true), /מספר הסדרן/);
+  } finally {
+    cleanup(env);
+  }
+});
+
 test("רשימות באפליקציה: סדר, הוספה, העברה, החזרה, מהירות, חסימה ומועדף ⭐", async () => {
   const pub = createRidePublisher({ getSock: () => null });
   const env = makeApp({ options: { getPublisher: () => pub } });

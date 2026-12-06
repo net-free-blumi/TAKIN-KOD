@@ -289,6 +289,7 @@ export async function sendInteractiveTest(sock, jid) {
  */
 export const CLAIM_BUTTON_PREFIX = "claim:";
 export const CLAIM_PRIVATE_PREFIX = "claimp:"; // אותה נסיעה, בלי הודעה בקבוצה
+export const BLOCK_DISPATCHER_PREFIX = "blockd:"; // לא לקבל יותר נסיעות מהסדרן של ההתראה
 
 export async function sendRideAlertInteractive(sock, jid, { body, quoted = null, variant, fallbackText }) {
   const v = variant || getInteractiveVariant();
@@ -302,7 +303,10 @@ export async function sendRideAlertInteractive(sock, jid, { body, quoted = null,
     toSingleSelect(menu.label, [
       {
         title: "הנסיעה הזו",
-        rows: [{ id: `${CLAIM_PRIVATE_PREFIX}${messageId}`, title: "🔒 ת לפרטי בלבד", description: "שולח רק בפרטי, לא בקבוצה" }],
+        rows: [
+          { id: `${CLAIM_PRIVATE_PREFIX}${messageId}`, title: "🔒 ת לפרטי בלבד", description: "שולח רק בפרטי, לא בקבוצה" },
+          { id: `${BLOCK_DISPATCHER_PREFIX}${messageId}`, title: "🚫 חסום את הסדרן", description: "נסיעות ממנו לא יגיעו יותר" },
+        ],
       },
       ...menu.sections,
     ]),

@@ -603,7 +603,8 @@ async function handleIncomingTelegramMessage(client, driverPhone, message, sourc
     }
 
     // הגדרות הנסיעות של הנהג, לפני הכפילות כמו בוואטסאפ
-    const skip = systemCallbacks.filterRide(driverPhone, { text: cleanedText, groupJid: telegramGroupKey(rawChatId) });
+    // שם השולח בטלגרם: לחסימת תחנה לפי שם. מספר הסדרן נמצא מתוך הטקסט
+    const skip = systemCallbacks.filterRide(driverPhone, { text: cleanedText, groupJid: telegramGroupKey(rawChatId), senderName });
     if (skip) {
       systemCallbacks.recordEvent?.("filter_reject", `נהג ${driverPhone}: ${skip}`);
       return bumpTgStat(driverPhone, "filtered");

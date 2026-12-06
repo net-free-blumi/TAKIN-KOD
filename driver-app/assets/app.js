@@ -702,7 +702,57 @@
         // דיווח על הנסיעה: מגיע לקבוצת התיקונים יחד עם הנסיעה
         ride.manual || !state.me?.features?.report ? null : tool('flag', 'דיווח', () => reportRideSheet(ride)),
         // סדרן מועדף: הנסיעות שלו יגיעו מסומנות ⭐ (גם בוואטסאפ)
-        ride.contact && !ride.manual ? button(ride.favorite ? '⭐ הסר ממועדפים' : '☆ סדרן מועדף', () => toggleFavorite(ride)) : null);
+        ride.contact && !ride.manual ? button(ride.favorite ? '⭐ הסר ממועדפים' : '☆ סדרן מועדף', () => toggleFavorite(ride)) : null,
+        // חסימת סדרן או תחנה: הנסיעות שלהם לא יגיעו יותר (גם לא בוואטסאפ)
+        ride.manual ? null : button('🚫 חסום סדרן', () => blockSheet(ride)));
+  }
+
+  // "תחנת 8080" / "תחנה מוניות הדר" שכתוב בנסיעה, כהצעה לשם התחנה
+  function stationIn(ride) {
+    const found = /תח[נ]?[הת]\s+([^\s*_~\n]{2,20}(?:\s+[^\s*_~\n]{2,20})?)/.exec(String(ride.text || '').replace(/[֑-ׇ]/g, ''));
+    return found ? `תחנת ${found[1]}`.trim() : '';
+  }
+
+  async function saveBlocks(patch) {
+    const body = await api('POST', '/filters', patch);
+    state.me.filters = body.filters;
+    return body.filters;
+  }
+
+  function blockSheet(ride) {
+    native.stopSpeaking();
+    const f = state.me?.filters || {};
+    const name = dispatcherName(ride);
+    const suggested = stationIn(ride) || name;
+    const input = h('input', { id: 'block-station', value: suggested, maxLength: 40, placeholder: 'למשל: תחנת 8080' });
+    input.setAttribute('aria-label', 'שם התחנה');
+    const done = (text, keep) => {
+      // הנסיעות שכבר ברשימה מהסדרן הזה יורדות מיד
+      state.rides = state.rides.filter((r) => r === ride ? false : !keep(r));
+      closeSheet();
+      toast(text);
+      render();
+    };
+    sheet(
+      h('h2', null, '🚫 חסימת סדרן'),
+      h('p', { className: 'muted' }, 'נסיעות מהסדרן או מהתחנה לא יגיעו יותר, לא באפליקציה ולא בוואטסאפ. מבטלים ב"הגדרות" > "נסיעות וסינון".'),
+      ride.contact
+        ? button(`חסום את ${name ? `${name} · ` : ''}${ride.contact.replace(/^972/, '0')}`, async () => {
+          await saveBlocks({ blockedDispatchers: [...(f.blockedDispatchers || []), ride.contact] });
+          done('🚫 הסדרן נחסם', (r) => r.contact === ride.contact);
+        }, 'primary wide')
+        : h('p', { className: 'notice' }, 'אין לסדרן הזה מספר. אפשר לחסום לפי שם התחנה.'),
+      h('h3', null, 'או לחסום תחנה לפי שם'),
+      h('p', { className: 'muted' }, 'כל נסיעה שכתוב בה השם הזה, או שנשלחת בשם הזה, לא תגיע.'),
+      input,
+      button('חסום תחנה', async () => {
+        const station = input.value.trim();
+        if (station.length < 2) throw new Error('הקלד את שם התחנה');
+        await saveBlocks({ blockedStations: [...(f.blockedStations || []), station] });
+        const words = station.replace(/\s+/g, ' ');
+        done(`🚫 התחנה "${station}" נחסמה`, (r) => String(r.text || '').replace(/\s+/g, ' ').includes(words) || r.dispatcher === station);
+      }, 'wide'),
+      button('ביטול', closeSheet, 'link wide'));
   }
 
   // הקראה מהכפתור: רק מאיפה לאן והמחיר, כמו בהתראה. לא כל ההודעה
