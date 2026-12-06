@@ -10,6 +10,7 @@ import makeWASocket, {
   DEFAULT_CONNECTION_CONFIG
 } from "@whiskeysockets/baileys";
 import pino from "pino";
+import { installSignalSessionFix } from "./signal-session-fix.js";
 import { createKeyCache } from "./key-cache.js"; // לא NodeCache: חישוב הגודל שלו אכל את רוב המעבד
 import fs from "node:fs";
 import path from "node:path";
@@ -150,6 +151,8 @@ function detachSock(sock) {
   try { sock.ws?.close?.(); } catch (e) {}
   try { sock.end?.(undefined); } catch (e) {}
 }
+
+installSignalSessionFix(); // עונים לנהג בסשן ההצפנה שהטלפון שלו באמת משתמש בו
 
 // מאגר הודעות יוצאות - נדרש ל-getMessage כדי ש-Baileys יוכל לשלוח מחדש הודעה שהנמען לא הצליח לפענח
 const SENT_STORE_LIMIT = 5000;
