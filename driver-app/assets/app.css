@@ -573,6 +573,19 @@ html.dark .wa-meta { color: #8696a0; }
 .media-sticker img { width: 100%; height: 100%; object-fit: contain; background: transparent; }
 .media-sticker.loading img:not([src]) { visibility: hidden; }
 .media-sticker.loading { border-radius: 12px; background: rgba(0, 0, 0, .05); }
+/* emoji reactions under a message, like WhatsApp */
+.bubble.has-reactions, .sticker-msg.has-reactions { position: relative; margin-bottom: 20px; }
+.bubble-reactions {
+  position: absolute; bottom: -16px; inset-inline-end: 8px; display: flex; align-items: center; gap: 3px;
+  min-height: 0; padding: 1px 7px; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--bubble-in); box-shadow: 0 1px 1px rgba(0, 0, 0, .12); font-size: .95rem; line-height: 1.4;
+}
+.bubble-reactions span { color: var(--muted); font-size: .75rem; }
+.react-pick { display: flex; justify-content: space-between; gap: 6px; margin: 10px 0; }
+.react-pick .react-emoji { flex: 1; min-height: 52px; padding: 0; border-radius: 26px; background: transparent; font-size: 1.8rem; }
+.react-pick .react-emoji.selected { background: var(--line); }
+.react-custom { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; }
+.react-custom .react-other { flex: 1; margin: 0; font-size: 1.3rem; }
 .sticker-msg .bubble-time { width: fit-content; margin-top: 2px; padding: 1px 6px; border-radius: 8px; background: var(--bubble-in); }
 
 /* full screen viewer */
