@@ -2,7 +2,7 @@
 window.createChats = function createChats(ctx) {
   'use strict';
 
-  const { h, icon, button, toast, closeSheet, sheet, native, secure, local, clock } = ctx;
+  const { h, icon, button, toast, closeSheet, sheet, native, secure, local, clock, savedMark } = ctx;
   const WAIT_SEC = 18;
   const RETRY_MS = 3000;
 
@@ -173,6 +173,8 @@ window.createChats = function createChats(ctx) {
       button(icon('close'), () => { ctx.setPref('contactsDismissed', true); update(); }, 'plain', 'לא תודה'))
     : null);
   const title = (chat) => (chat?.phone && saved.get(chat.phone)) || chat?.name || (chat?.phone ? local(chat.phone) : 'מספר מוסתר');
+  // שמור אצל הנהג באנשי הקשר (ואז השם בכותרת הוא השם ששמר)
+  const isSaved = (chat) => Boolean(chat?.phone && saved.get(chat.phone));
 
   async function markRead() {
     const chat = current();
@@ -701,7 +703,7 @@ window.createChats = function createChats(ctx) {
       h('div', { className: 'avatar' }, title(chat).replace(/[^א-תA-Za-z]/g, '').slice(0, 1) || icon('person')),
       h('div', { className: 'chat-body' },
         h('div', { className: 'chat-line' },
-          h('strong', null, title(chat)),
+          h('span', { className: 'chat-name' }, h('strong', null, title(chat)), isSaved(chat) ? savedMark() : null),
           h('span', { className: chat.unread ? 'chat-time unread' : 'chat-time' }, clock(chat.at))),
         h('div', { className: 'chat-line' },
           h('span', { className: 'chat-preview' },
@@ -733,6 +735,7 @@ window.createChats = function createChats(ctx) {
 
   function threadPage() {
     parts.name = h('strong');
+    parts.saved = h('span', { className: 'saved-slot' });
     parts.number = h('span');
     parts.note = h('div', { className: 'chat-note' });
     parts.customer = h('div', { className: 'customer-bar' });
@@ -839,7 +842,7 @@ window.createChats = function createChats(ctx) {
       h('div', { className: 'thread-head' },
         button(icon('back'), back, 'plain', 'חזרה'),
         h('div', { className: 'avatar small' }, icon('person')),
-        h('div', { className: 'thread-title' }, parts.name, parts.number),
+        h('div', { className: 'thread-title' }, h('div', { className: 'thread-name' }, parts.name, parts.saved), parts.number),
         button(icon('external'), () => {
           const phone = current()?.phone;
           if (phone) native.whatsapp(phone);
@@ -888,6 +891,7 @@ window.createChats = function createChats(ctx) {
 
     const chat = current();
     parts.name.textContent = title(chat);
+    parts.saved.replaceChildren(...(isSaved(chat) ? [savedMark()] : []));
     parts.number.textContent = chat?.phone ? local(chat.phone) : '';
     parts.customer.replaceChildren(...(chat?.customer ? [callButton(chat.customer.phone)] : []));
     parts.quote.replaceChildren(...(s.quote
