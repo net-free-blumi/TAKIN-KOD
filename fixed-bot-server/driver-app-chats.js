@@ -249,6 +249,23 @@ export function describeMessage(message) {
 
 const ACTIVE_CHAT_MS = 3 * 60 * 60 * 1000;
 
+/** אימוג'י של תגובה: עד 16 תווים בלי אותיות ומספרים. "" = הסרה, null = לא תקין */
+export function cleanEmoji(value) {
+  const text = String(value ?? "").trim();
+  if (!text) return "";
+  if (text.length > 16 || /[\p{L}\p{N}\s<>]/u.test(text)) return null;
+  return text;
+}
+
+// בצ'אט פרטי יש רק שני צדדים: me (הנהג) ו-them (השני). כל צד שם תגובה אחת
+function setReaction(message, who, emoji) {
+  const next = { ...(message.reactions || {}) };
+  if (emoji) next[who] = emoji;
+  else delete next[who];
+  if (Object.keys(next).length) message.reactions = next;
+  else delete message.reactions;
+}
+
 // acceptPrivate(phone): האם לשמור עכשיו הודעות פרטיות (יש חיפוש פעיל, או שהנהג ביקש תמיד)
 export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone, getRide, quoteForRide, getPublishContact = () => null, onIncoming = () => {}, acceptPrivate = () => true, getSentText = () => null, extraOps = {}, onError, now = Date.now, downloadMedia = baileysDownload }) {
   const pairings = new Map(); // device id -> { phone, key, code, expiresAt }
@@ -413,13 +430,25 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
       if (!target) return;
       if (protocol.type === 0 || protocol.type === "REVOKE") {
         target.text = "ההודעה נמחקה";
-        for (const extra of ["phones", "location", "quote", "media", "src"]) delete target[extra];
+        for (const extra of ["phones", "location", "quote", "media", "src", "reactions"]) delete target[extra];
       } else if (protocol.editedMessage) {
         const edited = describeMessage(protocol.editedMessage);
         if (!edited) return;
         target.text = String(edited.text).slice(0, MAX_TEXT);
         if (!target.me) target.phones = findPhones(target.text);
       } else return;
+      return changed(phone);
+    }
+
+    // תגובת אימוג'י (לייק וכו') על הודעה שכבר בצ'אט. טקסט ריק = התגובה הוסרה
+    const reaction = body?.reactionMessage;
+    if (reaction?.key?.id) {
+      const target = d.chats[id]?.messages.find((x) => x.id === reaction.key.id);
+      if (!target) return;
+      const who = key.fromMe ? "me" : "them";
+      const emoji = cleanEmoji(reaction.text);
+      if (emoji === null || (target.reactions?.[who] || "") === emoji) return;
+      setReaction(target, who, emoji);
       return changed(phone);
     }
 
@@ -810,6 +839,34 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
         // מה שהנהג שלח מוצג מיד, בלי להוריד בחזרה מוואטסאפ
         if (content.image || content.video || content.audio) cacheMedia(`${device.phone}|${sent.key.id}`, content.audio || buffer);
       }
+      return { sent: true };
+    },
+
+    // תגובת אימוג'י מהאפליקציה על הודעה בצ'אט. emoji ריק = הסרת התגובה של הנהג
+    async react({ device, args }) {
+      const emoji = cleanEmoji(args.emoji);
+      if (emoji === null) throw new AppError(400, "התגובה לא תקינה");
+      const d = data(device.phone);
+      let id = String(args.chat || "");
+      id = d.aliases[id] || id;
+      if (!privateJid(id) || !Object.hasOwn(d.chats, id)) throw new AppError(404, "הצ'אט לא נמצא");
+      const message = d.chats[id].messages.find((x) => x.id === String(args.id || ""));
+      if (!message || message.text === "ההודעה נמחקה") throw new AppError(404, "ההודעה לא נמצאה");
+      const sock = ownSock(device.phone);
+      if (!sock) throw new AppError(409, "הוואטסאפ שלך לא מחובר כרגע");
+
+      const recent = (sendTimes.get(device.phone) || []).filter((t) => now() - t < 60000);
+      if (recent.length >= SENDS_PER_MINUTE) throw new AppError(429, "יותר מדי הודעות בדקה. נסה עוד רגע.");
+      sendTimes.set(device.phone, [...recent, now()]);
+
+      const target = { remoteJid: message.jid || id, id: message.id, fromMe: Boolean(message.me) };
+      try {
+        await sock.sendMessage(id, { react: { text: emoji, key: target } }, { privateChat: true });
+      } catch {
+        throw new AppError(502, "התגובה לא נשלחה. נסה שוב.");
+      }
+      setReaction(message, "me", emoji);
+      changed(device.phone);
       return { sent: true };
     },
 

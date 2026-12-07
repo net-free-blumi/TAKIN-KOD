@@ -663,7 +663,74 @@ window.createChats = function createChats(ctx) {
     return holder;
   }
 
+  // תגובות אימוג'י, כמו בוואטסאפ: לחיצה ארוכה על הודעה פותחת בחירה
+  const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
+
+  async function react(message, emoji) {
+    const chat = s.open;
+    closeSheet();
+    await secure('react', { chat, id: message.id, emoji });
+    if (s.open !== chat) return;
+    const target = s.messages.find((m) => m.id === message.id);
+    if (target) {
+      const next = { ...(target.reactions || {}) };
+      if (emoji) next.me = emoji;
+      else delete next.me;
+      target.reactions = Object.keys(next).length ? next : undefined;
+      update();
+    }
+  }
+
+  function reactSheet(message) {
+    if (message.text === 'ההודעה נמחקה') return;
+    const mine = message.reactions?.me || '';
+    const other = h('input', { className: 'react-other', placeholder: 'אימוג\'י אחר', maxLength: 16, autocomplete: 'off' });
+    other.setAttribute('aria-label', 'אימוג\'י אחר');
+    const run = (emoji) => react(message, emoji).catch((err) => toast(err.message));
+    sheet(
+      h('h2', null, 'תגובה להודעה'),
+      h('div', { className: 'react-pick' }, REACTIONS.map((emoji) =>
+        button(emoji, () => run(emoji === mine ? '' : emoji), emoji === mine ? 'react-emoji selected' : 'react-emoji', emoji === mine ? 'הסר תגובה' : `תגובה ${emoji}`))),
+      h('div', { className: 'react-custom' }, other,
+        button('שלח', () => (other.value.trim() ? run(other.value.trim()) : null), 'chip')),
+      mine ? button(`הסר את התגובה שלי ${mine}`, () => run(''), 'link wide') : null,
+      // לחיצה ארוכה פותחת את התגובות, אז העתקה מכאן
+      message.text && native.copy ? button('📋 העתק את ההודעה', () => {
+        native.copy(message.media ? message.media.caption || '' : message.text);
+        closeSheet();
+        toast('הועתק');
+      }, 'link wide') : null,
+      button('ביטול', closeSheet, 'link wide'));
+  }
+
+  function reactionsOf(message) {
+    const r = message.reactions;
+    if (!r || (!r.me && !r.them)) return null;
+    const list = [...new Set([r.them, r.me].filter(Boolean))];
+    // שניהם שמו אותו אימוג'י: פעם אחת עם 2, כמו בוואטסאפ
+    const chip = h('button', { type: 'button', className: 'bubble-reactions' }, list.join(''), r.me && r.me === r.them ? h('span', null, '2') : null);
+    chip.setAttribute('aria-label', `תגובות: ${list.join(' ')}`);
+    chip.onclick = () => reactSheet(message);
+    return chip;
+  }
+
+  function withReactions(el, message) {
+    el.oncontextmenu = (event) => {
+      event.preventDefault();
+      reactSheet(message);
+    };
+    const chip = reactionsOf(message);
+    if (!chip) return el;
+    el.classList.add('has-reactions');
+    el.append(chip);
+    return el;
+  }
+
   function bubble(message) {
+    return withReactions(bubbleBody(message), message);
+  }
+
+  function bubbleBody(message) {
     const info = message.media;
     // מדבקה: בלי בועה, כמו בוואטסאפ
     if (info?.kind === 'sticker') {
