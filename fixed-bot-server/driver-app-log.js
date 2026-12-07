@@ -2,6 +2,7 @@
 // הכול נשמר בשרת לכל נהג, ולכן עדכון של האפליקציה או של הבוט לא מוחק אותו.
 import crypto from "node:crypto";
 import { AppError } from "./driver-app-auth.js";
+import { addRideMoney, cleanFee, finishMoney } from "./ride-fee.js";
 
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
@@ -47,6 +48,23 @@ function cleanPrice(value) {
   return Math.round(price * 100) / 100;
 }
 
+/** עמלת הסדרן מהאפליקציה: undefined = בלי שינוי, null = מחיקה */
+export function feeFromBody(value) {
+  if (value === undefined) return undefined;
+  try {
+    return cleanFee(value);
+  } catch (err) {
+    throw new AppError(400, err.message);
+  }
+}
+
+export function applyFee(ride, value) {
+  const fee = feeFromBody(value);
+  if (fee === undefined) return;
+  if (fee === null) delete ride.fee;
+  else ride.fee = fee;
+}
+
 function cleanDate(value, name) {
   if (value === undefined || value === null || value === "") return "";
   if (!DATE_RE.test(String(value)) || israelTime(value) === null) throw new AppError(400, `${name} לא תקין`);
@@ -65,7 +83,7 @@ function whenFrom(body, fallbackMs, nowMs) {
   return ms;
 }
 
-/** סיכום הכנסות: היום, החודש, ומתאריך ההתחלה שהנהג בחר */
+/** סיכום הכנסות: היום, החודש, ומתאריך ההתחלה שהנהג בחר. income = ברוטו, fee = עמלות לסדרנים, net = מה שנשאר */
 export function summarize(rides, nowMs, since = "") {
   const today = israelDate(nowMs);
   const month = today.slice(0, 7);
@@ -78,12 +96,9 @@ export function summarize(rides, nowMs, since = "") {
     if (day === today) buckets.push(result.today);
     if (day.startsWith(month)) buckets.push(result.month);
     if (since && day >= since && day <= today) buckets.push(result.period);
-    for (const bucket of buckets) {
-      bucket.count += 1;
-      bucket.income += Number(ride.price) || 0;
-    }
+    for (const bucket of buckets) addRideMoney(bucket, ride);
   }
-  for (const bucket of Object.values(result)) bucket.income = Math.round(bucket.income * 100) / 100;
+  for (const bucket of Object.values(result)) finishMoney(bucket);
   return result;
 }
 
@@ -108,12 +123,8 @@ export function createDriverLog({ store, publicRide, now }) {
         })
         .sort((a, b) => rideTime(b) - rideTime(a));
       const total = { count: 0, income: 0 };
-      for (const r of rides) {
-        if (r.status !== "done") continue;
-        total.count += 1;
-        total.income += Number(r.price) || 0;
-      }
-      total.income = Math.round(total.income * 100) / 100;
+      for (const r of rides) if (r.status === "done") addRideMoney(total, r);
+      finishMoney(total);
       return { rides: rides.slice(0, MAX_LOG).map(publicRide), total, since: data.statsSince || "" };
     },
 
@@ -129,13 +140,16 @@ export function createDriverLog({ store, publicRide, now }) {
         text: [from && to ? `${from} ← ${to}` : from || to, note].filter(Boolean).join("\n"),
         checked: true, from, to, price: cleanPrice(body.price), note,
         group: "נרשמה ידנית", dispatcher: "", contact: null, alertId: null,
+        ...(feeFromBody(body.fee) ? { fee: feeFromBody(body.fee) } : {}),
       });
       return { ride: publicRide(ride) };
     },
 
     edit({ device, body }) {
       const ride = own(device.phone, body.id);
+      feeFromBody(body.fee); // בודק לפני ששום שדה משתנה
       if (body.price !== undefined) ride.price = cleanPrice(body.price);
+      applyFee(ride, body.fee);
       if (body.note !== undefined) ride.note = cleanText(body.note, MAX_NOTE, "ההערה");
       if (body.from !== undefined || body.to !== undefined) {
         ride.from = body.from !== undefined ? cleanText(body.from, MAX_PLACE, "המוצא") : ride.from || "";

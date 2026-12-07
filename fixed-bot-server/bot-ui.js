@@ -305,8 +305,74 @@ export function dispatcherApprovedCard({ route = "", dispatcher = "", contact = 
   };
 }
 
-export function rideGotCard() {
-  return { text: "✅ *מעולה, סימנתי שקיבלת.* נסיעה טובה! 🚕" };
+export function rideGotCard(fee = null) {
+  return withFeeQuestion({ text: "✅ *מעולה, סימנתי שקיבלת.* נסיעה טובה! 🚕" }, fee);
+}
+
+// עמלת הסדרן ("תותים") אחרי שקיבלת נסיעה: ברירת המחדל באחוזים, סכום או אחוז אחר, או בלי
+export const FEE = { pct: "feep:", other: "feeo:", none: "feen:" };
+// מילים להקלדה. רק "תותים": "עמלה 6" / "עמלה 10%" הן הגדרות ההפצה
+export const FEE_WORDS = { other: ["תותים אחר", "תותים אחרים"], none: ["בלי תותים", "אין תותים", "בלי עמלה לסדרן"] };
+
+/** fee = feeInfoByAlert מהאפליקציה: { alertId, price, defaultPct, label }. בלי fee הכרטיס לא משתנה */
+export function withFeeQuestion(card, fee) {
+  if (!fee?.alertId) return card;
+  const pct = fee.defaultPct || 12;
+  const cut = fee.price ? Math.round(fee.price * pct) / 100 : 0;
+  const lines = [
+    card.text,
+    "",
+    "✂️ *כמה תותים להוריד לסדרן?*",
+    fee.price ? `מחיר הנסיעה: ${fee.price} ₪` : "",
+    fee.label ? `כרגע: ${fee.label}` : "",
+  ];
+  return {
+    ...card,
+    text: lines.filter((l, i) => l || i === 1).join("\n"),
+    buttons: [
+      { id: `${FEE.pct}${pct}:${fee.alertId}`, text: cut ? `✂️ ${pct}% (${cut} ₪)` : `✂️ ${pct}%`, say: `תותים ${pct}%` },
+      { id: `${FEE.other}${fee.alertId}`, text: "✏️ סכום או אחוז אחר", say: "תותים אחר" },
+      { id: `${FEE.none}${fee.alertId}`, text: "⏭️ בלי תותים", say: "בלי תותים" },
+    ],
+  };
+}
+
+export function rideFeeOtherCard() {
+  return { text: "✏️ *כמה להוריד לסדרן?*\n\nכתוב סכום בשקלים (למשל *20*) או אחוז (למשל *15%*).\nבלי עמלה: *בלי*" };
+}
+
+/** fee = המצב אחרי השמירה (feeInfoByAlert) */
+export function rideFeeSavedCard(fee = { label: "12%", price: 0, amount: 0 }) {
+  const none = fee.fee?.none;
+  const lines = [none ? "⏭️ *בלי תותים לנסיעה הזו.*" : `✂️ *נשמר: ${fee.label} לסדרן*`];
+  if (!none && fee.price) lines.push(`💵 נשאר לך: ${Math.round((fee.price - fee.amount) * 100) / 100} ₪`);
+  else if (!none && fee.fee?.pct) lines.push("האחוז יחושב לפי המחיר שתכתוב ב\"סיימתי\" באפליקציה.");
+  lines.push("", "לשינוי: לחץ שוב על הכפתורים, או כתוב *תותים 15%* / *תותים 20* / *בלי תותים*.", "לשנות את ברירת המחדל לכל הנסיעות: *תותים קבוע 10%*", "לכל החודש: *החודש*");
+  return { text: lines.join("\n") };
+}
+
+export function feeDefaultSetCard(pct = 12) {
+  return { text: `✅ *מעכשיו ברירת המחדל: ${pct}%.*\nאחרי כל נסיעה שקיבלת אשאל עם ${pct}%, ואפשר לשנות בכל נסיעה.` };
+}
+
+/** stats = summarize (היום / החודש) */
+export function monthMoneyCard(stats) {
+  const row = (title, b) => {
+    if (!b?.count) return `${title}: אין עדיין נסיעות שסיימת`;
+    const head = `${title}: ${b.count === 1 ? "נסיעה אחת" : `${b.count} נסיעות`} · 💰 ${b.income} ₪`;
+    return b.fee ? `${head}\n   ✂️ עמלות ${b.fee} ₪ · 💵 *נשאר ${b.net} ₪*` : head;
+  };
+  return {
+    text: [
+      "📊 *ההכנסות שלך*",
+      "━━━━━━━━━━━━━━",
+      row("📅 היום", stats?.today),
+      row("🗓️ החודש", stats?.month),
+      stats?.period ? row(`📌 מ-${stats.period.since.split("-").reverse().join("/")}`, stats.period) : "",
+      "━━━━━━━━━━━━━━",
+      "נספרות נסיעות שסימנת \"סיימתי\" עם מחיר. עריכה ב\"הנסיעות שלי\" באפליקציה.",
+    ].filter(Boolean).join("\n"),
+  };
 }
 
 export function rideMissedAskCard(alertId) {
@@ -472,7 +538,8 @@ export function howClaimCard() {
       `לחיצה על הציטוט קופצת להודעה בקבוצה.\n` +
       `קיבלת נסיעה לא קשורה? סמן עליה 👎 וזה יעבור לתיקון.\n\n` +
       `לבדיקת מרחק: השב על הנסיעה *מרחק*.\n\n` +
-      `אחרי הבקשה לוחצים *✅ קיבלתי* או *❌ לא קיבלתי*. כשלא קיבלת, הבוט שואל אם למחוק אותה מהרשימה.\n\n` +
+      `אחרי הבקשה לוחצים *✅ קיבלתי* או *❌ לא קיבלתי*. כשלא קיבלת, הבוט שואל אם למחוק אותה מהרשימה.\n` +
+      `✂️ כשקיבלת, הבוט שואל כמה תותים להוריד לסדרן (12% או מה שתקבע, סכום אחר או בלי). זה נספר בהכנסות. *החודש* מראה כמה נשאר לך.\n\n` +
       `⭐ *קבוצה מועדפת:* כשאותה נסיעה מגיעה מכמה קבוצות, היא מגיעה אליך פעם אחת, ו*ת* נשלח בקבוצה המועדפת. מוסיפים ב*הקבוצות שלי* ואז *קבוצה מועדפת 4*, או באפליקציה.\n\n` +
       `🚫 *חסימת סדרן:* בתפריט שמתחת לנסיעה בחר *🚫 חסום את הסדרן*, או כתוב *חסום סדרן 050...*. תחנה: *חסום תחנה* ושם התחנה. הרשימה: *חסומים*, ביטול: *בטל חסימה* ואחריו המספר או השם.`,
     buttons: [BTN.menu],

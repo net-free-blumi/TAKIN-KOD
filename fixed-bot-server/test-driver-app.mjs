@@ -265,6 +265,61 @@ test("מחיקה מ\"הנסיעות שלי\": נסיעה שהתבקשה נעלמ
   }
 });
 
+test("עמלת סדרן (תותים): 12% ברירת מחדל, סכום, בלי, שינוי מהבוט ומהאפליקציה, וסיכומים", async () => {
+  const env = makeApp();
+  try {
+    const token = await login(env);
+    const phone = "972501234567";
+    const handle = env.app.addRide(phone, { cleanedText: "שמש ים 150", groupName: "קבוצה" });
+    env.app.linkAlert(handle, "alert-f");
+    env.app.markRequested(phone, "alert-f");
+    env.app.setOutcomeByAlert(phone, "alert-f", "got");
+
+    // מהבוט: ברירת המחדל 12%, ואז סכום ידני ובלי עמלה
+    assert.equal(env.app.feeInfoByAlert(phone, "alert-f").defaultPct, 12);
+    assert.equal(env.app.setFeeByAlert(phone, "alert-f", { pct: 12 }).fee.pct, 12);
+    assert.equal(env.app.setFeeByAlert(phone, "nope", { pct: 12 }), null);
+    assert.throws(() => env.app.setFeeByAlert(phone, "alert-f", { pct: 150 }));
+
+    // סיימתי עם מחיר: 12% מ-150 = 18, נשאר 132
+    const done = await call(env.app, "POST", "/api/app/rides/outcome", { id: handle.id, status: "done", price: 150 }, token);
+    assert.equal(done.status, 200);
+    assert.equal(done.body.ride.feeAmount, 18);
+    let me = await call(env.app, "GET", "/api/app/me", null, token);
+    assert.deepEqual(me.body.stats.today, { count: 1, income: 150, fee: 18, net: 132 });
+    assert.equal(me.body.feePct, 12);
+
+    // שינוי מהאפליקציה: סכום ידני, ואז בלי עמלה, ואז אחוז חדש כברירת מחדל
+    const amount = await call(env.app, "POST", "/api/app/rides/fee", { id: handle.id, fee: { amount: 25 } }, token);
+    assert.equal(amount.body.ride.feeAmount, 25);
+    assert.equal(amount.body.stats.month.net, 125);
+    const none = await call(env.app, "POST", "/api/app/rides/fee", { id: handle.id, fee: { none: true } }, token);
+    assert.equal(none.body.stats.month.fee, 0);
+    const pct = await call(env.app, "POST", "/api/app/rides/fee", { id: handle.id, fee: { pct: 10 }, makeDefault: true }, token);
+    assert.equal(pct.body.ride.feeAmount, 15);
+    assert.equal(pct.body.feePct, 10);
+    const bad = await call(env.app, "POST", "/api/app/rides/fee", { id: handle.id, fee: { pct: 0 } }, token);
+    assert.equal(bad.status, 400);
+
+    // עריכה מהיומן: שינוי מחיר מחשב מחדש את האחוז
+    const edit = await call(env.app, "POST", "/api/app/log/edit", { id: handle.id, price: 200 }, token);
+    assert.equal(edit.body.ride.feeAmount, 20);
+    const log = await call(env.app, "GET", "/api/app/log", null, token);
+    assert.deepEqual(log.body.total, { count: 1, income: 200, fee: 20, net: 180 });
+    const week = await call(env.app, "GET", "/api/app/week", null, token);
+    assert.equal(week.body.week.rides.fee, 20);
+    assert.equal(env.app.monthStats(phone).month.net, 180);
+
+    // נסיעה ידנית עם עמלה
+    const manual = await call(env.app, "POST", "/api/app/log/add", { from: "א", to: "ב", price: 100, fee: { amount: 12 } }, token);
+    assert.equal(manual.body.ride.feeAmount, 12);
+    me = await call(env.app, "GET", "/api/app/me", null, token);
+    assert.deepEqual(me.body.stats.month, { count: 2, income: 300, fee: 32, net: 268 });
+  } finally {
+    cleanup(env);
+  }
+});
+
 test("הפצה באפליקציה: רשימה, הפצה, מבקש כהתראה, תן לו ושגיאות ברורות", async () => {
   const groupsSent = [];
   const pub = createRidePublisher({
@@ -383,7 +438,7 @@ test("השבוע באפליקציה: התקבלו, ביקשת, ביצעת, הכ�
     assert.equal(done.status, 200);
     const week = await call(env.app, "GET", "/api/app/week", null, token);
     assert.equal(week.status, 200, JSON.stringify(week.body));
-    assert.deepEqual(week.body.week.rides, { received: 4, requested: 1, done: 1, income: 250 });
+    assert.deepEqual(week.body.week.rides, { received: 4, requested: 1, done: 1, income: 250, fee: 0, net: 250 });
     assert.equal(week.body.weeklyOff, false);
     assert.ok(week.body.lastWeek.days.length === 7);
     const text = buildWeeklySummaryText(week.body.week);

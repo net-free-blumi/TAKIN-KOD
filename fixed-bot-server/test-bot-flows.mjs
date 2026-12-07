@@ -421,6 +421,19 @@ try {
   // "קיבלתי" / "לא קיבלתי" בהקלדה: על הבקשה האחרונה של הנהג (ביקש נסיעה קודם בבדיקה)
   r = await type(DRIVER, "קיבלתי");
   check("\"קיבלתי\" בהקלדה: סימון בלי שאלות", /סימנתי שקיבלת/.test(textOf(r)) && !(r.buttons || []).length, textOf(r).slice(0, 80));
+  // תותים לסדרן: הקלדה על הבקשה האחרונה, "סכום אחר" ואז מספר, וסיכום החודש
+  r = await type(DRIVER, "תותים 15%");
+  check("\"תותים 15%\": נקלט כעמלה לסדרן (לא הגדרת הפצה)", /לא מצאתי את הנסיעה|נשמר: 15%/.test(textOf(r)), textOf(r).slice(0, 80));
+  r = await type(DRIVER, "feeo:NOPE123");
+  check("תותים: סכום או אחוז אחר מבקש מספר", /כמה להוריד לסדרן/.test(textOf(r)), textOf(r).slice(0, 80));
+  r = await type(DRIVER, "20");
+  check("תותים: המספר שאחרי נקלט לנסיעה מהכפתור", /לא מצאתי את הנסיעה/.test(textOf(r)), textOf(r).slice(0, 80));
+  r = await type(DRIVER, "feep:12:NOPE123");
+  check("תותים: כפתור 12% על נסיעה שלא קיימת", /לא מצאתי את הנסיעה/.test(textOf(r)), textOf(r).slice(0, 80));
+  r = await type(DRIVER, "תותים קבוע 10%");
+  check("תותים קבוע 10%: ברירת מחדל חדשה", /ברירת המחדל: 10%/.test(textOf(r)), textOf(r).slice(0, 80));
+  r = await type(DRIVER, "החודש");
+  check("\"החודש\": הכנסות היום והחודש", /ההכנסות שלך/.test(textOf(r)), textOf(r).slice(0, 80));
   r = await type(DRIVER, "לא קיבלתי");
   check("\"לא קיבלתי\" בהקלדה: שאלה אם למחוק", /למחוק את הנסיעה/.test(textOf(r)), textOf(r).slice(0, 80));
   r = await type(DRIVER, "השאר ברשימה");
