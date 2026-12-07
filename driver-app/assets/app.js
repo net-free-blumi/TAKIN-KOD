@@ -707,10 +707,32 @@
         ride.manual ? null : button('🚫 חסום סדרן', () => blockSheet(ride)));
   }
 
-  // "תחנת 8080" / "תחנה מוניות הדר" שכתוב בנסיעה, כהצעה לשם התחנה
+  // כמו בשרת: טקסט מנורמל ומרופד, ו"תחנה" / "התחנה" / "תחנת" הם אותה מילה
+  function stationKey(value) {
+    const norm = String(value || '').toLowerCase().replace(/[֑-ׇ]/g, '').replace(/["'`´׳״“”‘’]/g, '')
+      .replace(/[^א-ת0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+    return ` ${norm} `.split(' ').map((w) => (/^[והבלמש]?ה?תחנ[הת]$/.test(w) ? 'תחנת' : w)).join(' ');
+  }
+
+  // שם שנראה כמו תחנה (מספר, "תחנה", "מוניות"...), ולא שם פרטי כמו "דוד"
+  function looksLikeStation(name) {
+    const key = stationKey(name);
+    return /\d/.test(key) || /(?:^| )[והבלמש]?ה?(?:תחנ[הת]|מוניות|מונית|הסעות|הסעים|טקסי|מוקד|סדרנות|קווים)(?= )/.test(key);
+  }
+
+  // "תחנת 8080" / "תחנה מוניות הדר" שכתוב בנסיעה, כהצעה לשם התחנה.
+  // לא "מהתחנה המרכזית", "תחנת רכבת" או "מתחת", שהם מקום ולא תחנת מוניות
+  const STATION_NOT = /^ה?(?:מרכזית|רכבת|אוטובוס|אוטובוסים|דלק|רכבל|קלה|הסעה)$/;
+  const STATION_GENERIC = /^ה?(?:מוניות|מונית|הסעות|טקסי)$/;
   function stationIn(ride) {
-    const found = /תח[נ]?[הת]\s+([^\s*_~\n]{2,20}(?:\s+[^\s*_~\n]{2,20})?)/.exec(String(ride.text || '').replace(/[֑-ׇ]/g, ''));
-    return found ? `תחנת ${found[1]}`.trim() : '';
+    const words = stationKey(ride.text).trim().split(' ');
+    for (let i = 0; i < words.length - 1; i++) {
+      if (words[i] !== 'תחנת' || STATION_NOT.test(words[i + 1])) continue;
+      const first = words[i + 1];
+      const second = STATION_GENERIC.test(first) && words[i + 2] && !STATION_NOT.test(words[i + 2]) ? ` ${words[i + 2]}` : '';
+      if (first.length >= 2) return `תחנת ${first}${second}`;
+    }
+    return '';
   }
 
   async function saveBlocks(patch) {
@@ -723,7 +745,7 @@
     native.stopSpeaking();
     const f = state.me?.filters || {};
     const name = dispatcherName(ride);
-    const suggested = stationIn(ride) || name;
+    const suggested = stationIn(ride) || (looksLikeStation(name) ? name : '');
     const input = h('input', { id: 'block-station', value: suggested, maxLength: 40, placeholder: 'למשל: תחנת 8080' });
     input.setAttribute('aria-label', 'שם התחנה');
     const done = (text, keep) => {
@@ -749,8 +771,8 @@
         const station = input.value.trim();
         if (station.length < 2) throw new Error('הקלד את שם התחנה');
         await saveBlocks({ blockedStations: [...(f.blockedStations || []), station] });
-        const words = station.replace(/\s+/g, ' ');
-        done(`🚫 התחנה "${station}" נחסמה`, (r) => String(r.text || '').replace(/\s+/g, ' ').includes(words) || r.dispatcher === station);
+        const key = stationKey(station);
+        done(`🚫 התחנה "${station}" נחסמה`, (r) => stationKey(r.text).includes(key) || stationKey(r.dispatcher).includes(key));
       }, 'wide'),
       button('ביטול', closeSheet, 'link wide'));
   }

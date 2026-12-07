@@ -135,6 +135,7 @@ import { describeRoute } from "./driver-app-route.js";
 import { CONFIRM_RE } from "./driver-app-secure.js";
 import { createDriverApp } from "./driver-app.js";
 import { normalizeMobile } from "./driver-app-auth.js";
+import { looksLikeStation, sameStation } from "./driver-app-filters.js";
 import { SPEEDS as PUBLISH_SPEEDS } from "./ride-publisher.js";
 import { createRidePublisher, PublishError, splitCustomerPhone, quotedIdOf, listNoForLetter, LIMITS as PUBLISH_LIMITS } from "./ride-publisher.js";
 import { createBilling, BillingError, normalizePhone as billingPhone, localPhone as billingLocal, METHODS as PAY_METHOD_LABELS } from "./billing.js";
@@ -3713,9 +3714,13 @@ async function handleDispatcherBlock(sock, jid, rawPhone, text, norm, m) {
         driverApp.setDispatcherBlocked(phone, "phone", who.phone, true);
         const shown = formatIsraeliPhone(who.phone);
         await reply(`🚫 *חסמתי את הסדרן* ${who.name ? `${who.name} · ` : ""}${shown}\nנסיעות ממנו לא יגיעו יותר, לא כאן ולא באפליקציה.\n\n${undoHint(shown.replace(/\D/g, ""))}`);
-      } else if (who.name) {
+      } else if (who.name && looksLikeStation(who.name)) {
         const saved = driverApp.setDispatcherBlocked(phone, "station", who.name, true);
         await reply(`🚫 לסדרן הזה אין מספר, אז חסמתי לפי השם: *${saved}*\nנסיעות שנשלחות בשם הזה או שכתוב בהן לא יגיעו יותר.\n\n${undoHint(saved)}`);
+      } else if (who.name) {
+        // שם פרטי ("דוד") לא נחסם אוטומטית: הוא היה חוסם גם נסיעות שהמילה כתובה בהן, כמו "דוד המלך"
+        await reply(`לסדרן הזה אין מספר, והשם שלו (*${who.name}*) נראה כמו שם פרטי, אז לא חסמתי כדי לא לחסום נסיעות אחרות בטעות.\nאם זה שם של תחנה, כתוב *חסום תחנה ${who.name}*. אם יש לך את המספר שלו: *חסום סדרן 050...*`);
+        return true;
       } else {
         await reply("לא מצאתי בנסיעה הזו מספר או שם של סדרן. כתוב *חסום סדרן 050...* או *חסום תחנה* ושם התחנה.");
       }
@@ -3742,7 +3747,7 @@ async function handleDispatcherBlock(sock, jid, rawPhone, text, norm, m) {
         await reply(`✅ ביטלתי את החסימה של ${formatIsraeliPhone(asPhone)}. הנסיעות שלו יגיעו שוב.`);
         return true;
       }
-      const station = stations.find((s) => normalizeText(s) === normalizeText(value));
+      const station = stations.find((s) => sameStation(s, value));
       if (station) {
         driverApp.setDispatcherBlocked(phone, "station", station, false);
         await reply(`✅ ביטלתי את החסימה של התחנה ${station}. הנסיעות שלה יגיעו שוב.`);

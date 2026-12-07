@@ -8,7 +8,7 @@ import path from "node:path";
 import { describeRoute } from "./driver-app-route.js";
 import { createDriverApp } from "./driver-app.js";
 import { buildReport, cleanDeviceInfo } from "./driver-app-report.js";
-import { readFilters } from "./driver-app-filters.js";
+import { looksLikeStation, readFilters } from "./driver-app-filters.js";
 import { BEIT_SHEMESH_ZONES, calculateDistanceKm } from "./geo-helper.js";
 import { plainApprovalJid } from "./users-manager.js";
 import { approvedPlainText } from "./bot-ui.js";
@@ -458,6 +458,13 @@ test("חסימת סדרן ותחנה: מהאפליקציה ומהבוט, לפי 
     assert.equal(ride("עפולה רכסים 180ש\n> 🎩תַּחֲנַת 8080*🎩"), "תחנה שהנהג חסם");
     assert.equal(ride("פ שמש 50", { senderName: "תחנת 8080 הסעות" }), "תחנה שהנהג חסם");
     assert.equal(ride("עפולה רכסים 180ש 80800"), null);
+    // "תחנה" / "לתחנת" / "תחנת": אותה תחנה, ושם שנשמר עם אימוג'י נשמר בלעדיו
+    assert.equal(ride("תחנה 8080\nשמש ים 50"), "תחנה שהנהג חסם");
+    assert.equal(ride("שמש ים לתחנת 8080 50"), "תחנה שהנהג חסם");
+    r = await call(env.app, "POST", "/api/app/filters", { blockedStations: ["תחנת 8080", "תחנה מוניות הדר 🎩"] }, token);
+    assert.deepEqual(r.body.filters.blockedStations, ["תחנת 8080", "תחנה מוניות הדר"]);
+    assert.equal(ride("תחנת מוניות הדר\nשמש ים 50"), "תחנה שהנהג חסם");
+    r = await call(env.app, "POST", "/api/app/filters", { blockedStations: ["תחנת 8080"] }, token);
     // נסיעה שכבר ברשימה יורדת ממנה אחרי החסימה
     env.app.addRide(me, { cleanedText: "שמש ים 90\nלבקש 0533124778", groupName: "ק" });
     env.app.addRide(me, { cleanedText: "שמש ים 100\nלבקש 0521111111", groupName: "ק" });
@@ -470,6 +477,15 @@ test("חסימת סדרן ותחנה: מהאפליקציה ומהבוט, לפי 
     env.app.setDispatcherBlocked(me, "station", "תחנת 8080", false);
     assert.deepEqual(env.app.dispatcherBlocksOf(me), { phones: [], stations: ["מאוחדים"] });
     assert.equal(ride("שמש ים 180ש", { senderPhone: "972533124778" }), null);
+    // ביטול חסימה בכתיב אחר של "תחנה"
+    env.app.setDispatcherBlocked(me, "station", "תחנה מוניות הדר", true);
+    env.app.setDispatcherBlocked(me, "station", "תחנת מוניות הדר", false);
+    assert.deepEqual(env.app.dispatcherBlocksOf(me).stations, ["מאוחדים"]);
+    // שם פרטי לא נראה כמו תחנה (הבוט לא חוסם לפיו אוטומטית), תחנה כן
+    assert.equal(looksLikeStation("דוד"), false);
+    assert.equal(looksLikeStation("יוסי כהן"), false);
+    assert.equal(looksLikeStation("מוניות הדר"), true);
+    assert.equal(looksLikeStation("תחנת 8080"), true);
     // קלט לא תקין לא נשמר
     r = await call(env.app, "POST", "/api/app/filters", { blockedDispatchers: ["12"] }, token);
     assert.equal(r.status, 400);
