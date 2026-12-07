@@ -96,10 +96,25 @@ export function parseFilters(body, current) {
   return next;
 }
 
-// שם תחנה לחסימה: 2–40 תווים, לפחות 2 אותיות או ספרות. null = לא תקין
+// שם תחנה לחסימה: 2–40 תווים, לפחות 2 אותיות או ספרות, בלי אימוג'י וסימנים. null = לא תקין
 export function cleanStation(value) {
-  const name = String(value ?? "").replace(/\s+/g, " ").trim();
+  const name = String(value ?? "").replace(/[^\p{L}\p{N}\s"'׳״.&-]/gu, " ").replace(/\s+/g, " ").trim();
   return name.length <= 40 && normalizeText(name).replace(/\s/g, "").length >= 2 ? name : null;
+}
+
+// להשוואת תחנות: "תחנה 8080", "התחנה 8080" ו"תחנת 8080" הם אותה תחנה. מוחזר מרופד ברווחים
+export function stationKey(value) {
+  return ` ${normalizeText(value)} `.split(" ").map((w) => (/^[והבלמש]?ה?תחנ[הת]$/.test(w) ? "תחנת" : w)).join(" ");
+}
+export function sameStation(a, b) {
+  return stationKey(a) === stationKey(b);
+}
+
+// שם של סדרן שנראה כמו תחנה (מספר, "תחנה", "מוניות", "הסעות"...), ולא שם פרטי כמו "דוד",
+// שחסימה לפיו הייתה חוסמת גם נסיעות לרחוב "דוד המלך"
+export function looksLikeStation(name) {
+  const norm = normalizeText(name);
+  return /\d/.test(norm) || /(?:^| )[והבלמש]?ה?(?:תחנ[הת]|מוניות|מונית|הסעות|הסעים|טקסי|מוקד|סדרנות|קווים)(?: |$)/.test(norm);
 }
 
 // המספרים של הסדרן: מי ששלח, כל מספר נייד שכתוב בנסיעה ("לבקש פה 050..."), וקישורי wa.me
@@ -136,8 +151,8 @@ export function rejectReason(saved, { text, groupJid, senderPhone = "", senderNa
   const padded = ` ${norm} `;
   if (f.blockedDispatchers.length && dispatcherPhones(text, senderPhone).some((p) => f.blockedDispatchers.includes(p))) return "סדרן שהנהג חסם";
   if (f.blockedStations.length) {
-    const where = [padded, ` ${normalizeText(senderName)} `];
-    if (f.blockedStations.some((st) => where.some((w) => w.includes(` ${normalizeText(st)} `)))) return "תחנה שהנהג חסם";
+    const where = [stationKey(text), stationKey(senderName)];
+    if (f.blockedStations.some((st) => where.some((w) => w.includes(stationKey(st))))) return "תחנה שהנהג חסם";
   }
   if (f.blockedWords.some((w) => padded.includes(` ${normalizeText(w)} `))) return "מילה שהנהג סינן";
   if (f.deliveries !== "all") {

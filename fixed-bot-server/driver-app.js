@@ -3,7 +3,7 @@
 // התראות: long-poll. השרת מחזיק את הבקשה ועונה ברגע שמגיעה נסיעה, בלי צורך ב-Firebase.
 import crypto from "node:crypto";
 import { createDriverChats, findPhones } from "./driver-app-chats.js";
-import { FilterError, cleanClaimText, cleanStation, parseFilters, readFilters, rejectReason } from "./driver-app-filters.js";
+import { FilterError, cleanClaimText, cleanStation, parseFilters, readFilters, rejectReason, sameStation } from "./driver-app-filters.js";
 import { createDriverAppStore } from "./driver-app-store.js";
 import { AppError, createDriverAuth, normalizeMobile } from "./driver-app-auth.js";
 import { applyFee, createDriverLog, feeFromBody, israelDate, summarize } from "./driver-app-log.js";
@@ -749,7 +749,7 @@ export function createDriverApp({
     const clean = kind === "station" ? cleanStation(value) : normalizeMobile(value);
     if (!clean) throw new AppError(400, kind === "station" ? "שם התחנה לא תקין" : "מספר הסדרן לא תקין");
     const data = store.driver(phone);
-    const same = (v) => (kind === "station" ? cleanStation(v) === clean : v === clean);
+    const same = (v) => (kind === "station" ? sameStation(v, clean) : v === clean);
     const current = readFilters(data.filters)[key].filter((v) => !same(v));
     data.filters = checked(() => parseFilters({ [key]: blocked ? [...current, clean] : current }, data.filters));
     store.changed(phone);
