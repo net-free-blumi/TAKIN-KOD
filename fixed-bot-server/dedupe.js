@@ -94,6 +94,18 @@ const ASK_LINE_RE = /לבקש|לבקשת|ללחוץ|הקישור|ווצאפ|וו
 // מילים שלא משנות את הנסיעה עצמה: קיצור פנימי, זמן/זמנים, מיידי, מספר נוסעים (א1), ש/שח
 const NOISE_WORDS = new Set(["פ", "פנימי", "פנים", "זמן", "זמנים", "מיידי", "מיידית", "דחוף", "ש", "שח", "שקל", "נסיעה", "קצר", "תחנה"]);
 
+// חתימה בסוף שורה שמשתנה בין פרסומים של אותה נסיעה: "◂ שם הסדרן" בערוצי טלגרם, "👨‍💻 שם" במאוחדים
+const SIGNATURE_RE = /◂|👨‍💻/u;
+// שורה עד החתימה או עד "לבקש/ללא פון..." (בנסיעה בשורה אחת זה בסוף אותה שורה, ולכן לא זורקים את כל השורה)
+function rideHead(line) {
+  let head = String(line);
+  for (const re of [SIGNATURE_RE, ASK_LINE_RE]) {
+    const m = head.match(re);
+    if (m) head = head.slice(0, m.index);
+  }
+  return head;
+}
+
 // טביעת אצבע של נסיעה: מחיר + המילים המשמעותיות לפי הסדר, בלי שעה, טלפונים, קישורים ושורות "לבקש"
 // "8:20 פ שמש 80 / רמה ד להר טוב" = "פנימי שמש 80 א1 / רמה ד להר טוב זמןן". מחיר שונה = נסיעה אחרת (העלאת מחיר)
 export function rideFingerprint(text) {
@@ -102,7 +114,7 @@ export function rideFingerprint(text) {
   const words = String(text || "")
     .replace(URL_RE, " ")
     .split("\n")
-    .filter((line) => !ASK_LINE_RE.test(line))
+    .map(rideHead)
     .join(" ")
     .replace(PHONE_RE, " ")
     .replace(/\b\d{9,}\b/g, " ")
@@ -145,35 +157,38 @@ export function createDeduper(findPlaces, { windowMs = 5 * 60 * 1000, windowFor 
   function keysFor(text, driverScope = "") {
     const keys = [];
     const prefix = driverScope ? `${driverScope}:` : "";
+    // אותה נסיעה מוואטסאפ ומטלגרם לאותו נהג: המפתחות החזקים (מספר נסיעה, קישור, טקסט זהה, טביעת אצבע)
+    // משותפים לשני המקורות. "רחוב + מחיר" נשאר נפרד לכל מקור, כדי לא לחסום נסיעה אחרת
+    const shared = driverScope ? `${String(driverScope).replace(/^tg_/, "")}:` : "";
 
     // 1. מזהה כרטיס נסיעה ייחודי מקישורי בוטים (מזהה זהה בין קבוצות שונות!)
     const ticket = extractRideTicket(text);
     if (ticket) {
-      keys.push({ key: `${prefix}ticket:${ticket}`, label: `אותו מספר נסיעה (${ticket}) מקבוצות שונות` });
+      keys.push({ key: `${shared}ticket:${ticket}`, label: `אותו מספר נסיעה (${ticket}) מקבוצות שונות` });
     }
 
     // 2. קישור נסיעה ייחודי ישיר
     for (const link of extractLinks(text)) {
       if (isUniqueRideLink(link)) {
-        keys.push({ key: `${prefix}link:${link}`, label: "אותו קישור הזמנה ייחודי" });
+        keys.push({ key: `${shared}link:${link}`, label: "אותו קישור הזמנה ייחודי" });
       }
     }
 
     // 3. טקסט ליבה נקי (זהה גם כשהסיומת של הקישור או האימוג'ים שונים בין קבוצות)
     const coreText = extractCoreRideText(text);
     if (coreText.length >= 12) {
-      keys.push({ key: `${prefix}core:${coreText}`, label: "אותם פרטי נסיעה בדיוק (בלי קישורים משתנים)" });
+      keys.push({ key: `${shared}core:${coreText}`, label: "אותם פרטי נסיעה בדיוק (בלי קישורים משתנים)" });
     }
 
     // 4. טקסט גולמי מנורמל
     const norm = normalizeText(text);
     if (norm.length >= MIN_EXACT_TEXT_LENGTH) {
-      keys.push({ key: `${prefix}text:${norm}`, label: "אותה הודעה בדיוק" });
+      keys.push({ key: `${shared}text:${norm}`, label: "אותה הודעה בדיוק" });
     }
 
     // 5. אותה נסיעה בניסוח קצת שונה (שעה בהתחלה, "פ"/"פנימי", טלפון הסדרן, "לבקש פה", זמןן)
     const fp = rideFingerprint(text);
-    if (fp) keys.push({ key: `${prefix}fp:${fp}`, label: "אותה נסיעה בניסוח קצת שונה (אותו מחיר ואותם מקומות)" });
+    if (fp) keys.push({ key: `${shared}fp:${fp}`, label: "אותה נסיעה בניסוח קצת שונה (אותו מחיר ואותם מקומות)" });
 
     // 6. רחובות + מחיר
     const price = extractPrice(text);

@@ -610,7 +610,7 @@ async function handleIncomingTelegramMessage(client, driverPhone, message, sourc
       return bumpTgStat(driverPhone, "filtered");
     }
 
-    // בדיקת כפילות ייעודית לטלגרם (וואטסאפ לא חוסם טלגרם)
+    // בדיקת כפילות: מספר נסיעה, טקסט זהה וטביעת אצבע משותפים עם וואטסאפ של אותו נהג. רחוב+מחיר נפרד
     const dup = systemCallbacks.deduper.check(cleanedText, `tg_${driverPhone}`);
     if (dup.duplicate) {
       console.log(`ℹ️ [טלגרם נהג ${driverPhone}] נסיעה כפולה (נשלחה כבר לאחרונה) מקבוצה "${groupName}"`);
