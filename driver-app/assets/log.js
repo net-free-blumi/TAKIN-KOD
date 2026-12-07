@@ -18,6 +18,111 @@ window.createLog = function createLog(ctx) {
   const shown = (day) => (day ? day.split('-').reverse().join('/') : '');
   const when = (ride) => ride.doneAt || ride.requestedAt || ride.at;
   const money = (n) => `₪${Math.round((Number(n) || 0) * 100) / 100}`;
+  const round = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
+  // ---------- עמלת הסדרן ("תותים") ----------
+  // fee: { pct } אחוז מהמחיר, { amount } בשקלים, { none: true } בלי. בלי fee = עוד לא נקבע
+  const defaultPct = () => Number(ctx.me()?.feePct) || 12;
+  const FEE_MODES = [['pct', 'אחוזים'], ['amount', 'סכום ₪'], ['none', 'בלי']];
+  const QUICK_PCT = [10, 12, 15, 20];
+
+  function feeText(ride) {
+    const fee = ride?.fee;
+    if (!fee) return '';
+    if (fee.none) return 'בלי עמלה';
+    if (fee.amount) return `${money(fee.amount)} לסדרן`;
+    return ride.feeAmount ? `${fee.pct}% לסדרן (${money(ride.feeAmount)})` : `${fee.pct}% לסדרן`;
+  }
+
+  // בורר העמלה, לשאלה אחרי "קיבלתי", ל"סיימתי" ולעריכה. price() = המחיר הנוכחי בטופס
+  function feePicker(ride, price = () => ride?.price) {
+    const fee = ride?.fee;
+    let mode = fee?.none ? 'none' : fee?.amount ? 'amount' : 'pct';
+    let pct = fee?.pct || defaultPct();
+    let amount = fee?.amount ?? '';
+    let makeDefault = false;
+    const box = h('div', { className: 'form-row fee-picker' });
+    const preview = h('p', { className: 'muted fee-preview' });
+
+    function refresh() {
+      const p = Number(price()) || 0;
+      let cut = 0;
+      if (mode === 'pct') cut = round((p * (Number(pct) || 0)) / 100);
+      if (mode === 'amount') cut = round(amount);
+      if (mode === 'none') preview.textContent = p ? `נשאר לך ${money(p)}` : '';
+      else if (!p) preview.textContent = mode === 'pct' ? 'האחוז יחושב לפי המחיר בסיום הנסיעה' : '';
+      else preview.textContent = `יורד ${money(cut)} · נשאר לך ${money(p - cut)}`;
+    }
+
+    function draw() {
+      const rows = [h('label', null, '✂️ תותים לסדרן'), segments(FEE_MODES, mode, (value) => { mode = value; draw(); })];
+      if (mode === 'pct') {
+        const field = h('input', { className: 'number', type: 'number', inputMode: 'decimal', value: pct, min: 0, max: 100 });
+        field.setAttribute('aria-label', 'אחוז העמלה');
+        field.oninput = () => { pct = field.value; refresh(); };
+        field.onchange = draw; // מציג את "לקבוע לכל הנסיעות הבאות" כשהאחוז השתנה
+        rows.push(
+          h('div', { className: 'fee-quick' }, segments(QUICK_PCT.map((n) => [n, `${n}%`]), Number(pct), (n) => { pct = n; draw(); })),
+          h('div', { className: 'fee-field' }, field, h('span', null, '%')));
+        if (Number(pct) !== defaultPct()) {
+          const check = h('input', { type: 'checkbox', checked: makeDefault });
+          check.onchange = () => { makeDefault = check.checked; };
+          rows.push(h('label', { className: 'fee-default' }, check, ` לקבוע ${pct}% לכל הנסיעות הבאות`));
+        }
+      }
+      if (mode === 'amount') {
+        const field = h('input', { className: 'number', type: 'number', inputMode: 'decimal', value: amount, placeholder: '0' });
+        field.setAttribute('aria-label', 'סכום העמלה');
+        field.oninput = () => { amount = field.value; refresh(); };
+        rows.push(h('div', { className: 'fee-field' }, field, h('span', null, '₪')));
+      }
+      rows.push(preview);
+      box.replaceChildren(...rows);
+      refresh();
+    }
+    draw();
+
+    return {
+      el: box,
+      refresh,
+      makeDefault: () => makeDefault,
+      value() {
+        if (mode === 'none') return { none: true };
+        if (mode === 'pct') {
+          const n = Number(pct);
+          if (!(n > 0 && n <= 100)) throw new Error('אחוז העמלה צריך להיות בין 0 ל-100');
+          return { pct: n };
+        }
+        const n = Number(amount);
+        if (amount === '' || !(n >= 0)) throw new Error('הקלד כמה להוריד לסדרן');
+        return n === 0 ? { none: true } : { amount: n };
+      },
+    };
+  }
+
+  async function saveFee(ride, fee, makeDefault = false) {
+    const body = await api('POST', '/rides/fee', { id: ride.id, fee, makeDefault });
+    const me = ctx.me();
+    if (me) {
+      me.stats = body.stats;
+      me.feePct = body.feePct;
+    }
+    closeSheet();
+    toast(fee.none ? 'בלי עמלה לנסיעה הזו' : `נשמר: ${feeText(body.ride)}`);
+    await Promise.all([load(), ctx.load()]);
+  }
+
+  // אחרי "קיבלתי", או מהנסיעה בכל זמן
+  function feeSheet(ride) {
+    const picker = feePicker(ride);
+    sheet(
+      h('h2', null, '✂️ כמה תותים להוריד לסדרן?'),
+      ride.price ? h('p', { className: 'muted' }, `מחיר הנסיעה: ${money(ride.price)}`) : null,
+      picker.el,
+      button('שמור', () => saveFee(ride, picker.value(), picker.makeDefault()), 'primary wide'),
+      button('בלי עמלה', () => saveFee(ride, { none: true }), 'wide'),
+      button('אחר כך', closeSheet, 'link wide'));
+  }
 
   function range() {
     const kind = ctx.pref('logRange', 'month');
@@ -125,6 +230,8 @@ window.createLog = function createLog(ctx) {
     const date = input('ride-date', 'תאריך', { type: 'date', value: dayOf(at), max: dayOf(new Date()) });
     const time = input('ride-time', 'שעה', { type: 'time', value: timeOf(at) });
     const note = input('ride-note', 'הערה', { value: ride?.note || '', maxLength: 200, placeholder: 'לא חובה' });
+    const fee = feePicker(ride, () => price.el.value);
+    price.el.addEventListener('input', fee.refresh);
     let status = ride?.status === 'requested' ? 'got' : ride?.status || 'done';
     const statusRow = ride ? h('div', { className: 'form-row' }) : null;
     const drawStatus = () => statusRow?.replaceChildren(h('label', null, 'מצב'),
@@ -136,6 +243,7 @@ window.createLog = function createLog(ctx) {
       ride && !ride.manual ? h('p', { className: 'muted' }, ride.text.split('\n')[0].slice(0, 90)) : null,
       h('div', { className: 'form-pair' }, from.row, to.row),
       price.row,
+      fee.el,
       h('div', { className: 'form-pair' }, date.row, time.row),
       note.row,
       statusRow,
@@ -144,10 +252,11 @@ window.createLog = function createLog(ctx) {
         if (!date.el.value || !time.el.value) throw new Error('בחר תאריך ושעה');
         const body = {
           from: from.el.value.trim(), to: to.el.value.trim(), price: price.el.value, note: note.el.value.trim(),
-          date: date.el.value, time: time.el.value,
+          date: date.el.value, time: time.el.value, fee: fee.value(),
         };
         if (ride) await api('POST', '/log/edit', { id: ride.id, status, ...body });
         else await api('POST', '/log/add', body);
+        if (fee.makeDefault() && body.fee.pct) await api('POST', '/fee/default', { pct: body.fee.pct });
         closeSheet();
         toast(ride ? 'הנסיעה עודכנה' : 'הנסיעה נוספה');
         await Promise.all([load(), ctx.load()]);
@@ -182,9 +291,11 @@ window.createLog = function createLog(ctx) {
   function screen() {
     const stats = ctx.me()?.stats;
     const r = range();
+    // כשירדו תותים: הגדול = מה שנשאר לך, ומתחת ברוטו ועמלות
     const box = (title, value) => h('div', null,
-      title, h('strong', null, money(value.income)),
-      h('span', { className: 'muted' }, value.count === 1 ? 'נסיעה אחת' : `${value.count} נסיעות`));
+      title, h('strong', null, money(value.fee ? value.net : value.income)),
+      h('span', { className: 'muted' }, value.count === 1 ? 'נסיעה אחת' : `${value.count} נסיעות`),
+      value.fee ? h('span', { className: 'muted fee-line' }, `${money(value.income)} פחות ✂️ ${money(value.fee)}`) : null);
 
     let title = RANGES.find(([k]) => k === r.kind)?.[1] || '';
     if (r.kind === 'since' && r.from) title = `מ-${shown(r.from)}`;
@@ -202,8 +313,10 @@ window.createLog = function createLog(ctx) {
       error ? h('div', { className: 'banner' }, h('p', null, error), button('נסה שוב', load, 'primary wide')) : null,
       data ? h('div', { className: 'log-total' },
         h('span', { className: 'muted' }, title), ' ',
-        h('strong', null, money(data.total.income)), ' ',
-        h('span', { className: 'muted' }, `${data.total.count} נסיעות שבוצעו`)) : null,
+        h('strong', null, money(data.total.fee ? data.total.net : data.total.income)), ' ',
+        h('span', { className: 'muted' }, `${data.total.count} נסיעות שבוצעו`),
+        data.total.fee ? h('div', { className: 'muted fee-line' },
+          `ברוטו ${money(data.total.income)} · ✂️ תותים לסדרנים ${money(data.total.fee)} · נשאר לך ${money(data.total.net)}`) : null) : null,
       !data && !error ? h('p', { className: 'muted' }, 'טוען...') : null,
       data && !list.length ? h('p', { className: 'notice' }, 'אין נסיעות בטווח הזה. אפשר להוסיף נסיעה ידנית.') : null,
       list.map((ride) => ctx.rideCard(ride)),
@@ -215,6 +328,9 @@ window.createLog = function createLog(ctx) {
     load,
     editSheet,
     removeSheet,
+    feeSheet,
+    feePicker,
+    feeText,
     reset() {
       data = null;
       error = '';

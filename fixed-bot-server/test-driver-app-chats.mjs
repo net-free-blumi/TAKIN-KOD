@@ -607,6 +607,57 @@ test("תקלה בבדיקת החיפוש לא מפילה הודעות", async ()
   }
 });
 
+test("תגובות אימוג'י: לייק של הסדרן מוצג, והנהג שם ומסיר תגובה מהאפליקציה", async () => {
+  const env = pairChats({ downloadMedia: async () => Buffer.from("x") });
+  const sent = [];
+  env.sock.sendMessage = async (jid, content) => {
+    sent.push({ jid, content });
+    return { key: { id: `R${sent.length}`, remoteJid: jid, fromMe: true }, message: { reactionMessage: { key: content.react.key, text: content.react.text } } };
+  };
+  try {
+    const jid = `${DISPATCHER}@s.whatsapp.net`;
+    const at = Math.floor(Date.now() / 1000);
+    const ingest = (m) => env.chats.ingest(env.sock, { type: "notify", messages: [{ messageTimestamp: at, ...m }] }, PHONE);
+    ingest({ key: { id: "MINE", remoteJid: jid, fromMe: true }, message: { conversation: "לוקח" } });
+    ingest({ key: { id: "HIS", remoteJid: jid }, message: { conversation: "רחוב הרצל 5" } });
+    // הסדרן עשה לייק להודעה של הנהג
+    ingest({ key: { id: "X1", remoteJid: jid }, message: { reactionMessage: { key: { id: "MINE", remoteJid: jid, fromMe: false }, text: "👍" } } });
+    let sync = await env.op("sync", { rev: 0, chat: jid });
+    assert.deepEqual(sync.body.chat.messages.find((m) => m.id === "MINE").reactions, { them: "👍" });
+    assert.equal(sync.body.chat.messages.length, 2, "התגובה היא לא בועה חדשה");
+    assert.equal(sync.body.chats[0].unread, 1);
+
+    // הנהג שם ❤️ על ההודעה של הסדרן
+    const r = await env.op("react", { chat: jid, id: "HIS", emoji: "❤️" });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(sent[0].jid, jid);
+    assert.deepEqual(sent[0].content.react, { text: "❤️", key: { remoteJid: jid, id: "HIS", fromMe: false } });
+    // ההעתק שחוזר מוואטסאפ לא משנה כלום
+    env.chats.ingest(env.sock, { type: "append", messages: [{ key: { id: "R1", remoteJid: jid, fromMe: true }, message: { reactionMessage: { key: { id: "HIS", remoteJid: jid }, text: "❤️" } }, messageTimestamp: at }] }, PHONE);
+    sync = await env.op("sync", { rev: 0, chat: jid });
+    assert.deepEqual(sync.body.chat.messages.find((m) => m.id === "HIS").reactions, { me: "❤️" });
+
+    // הסרה מהאפליקציה, והסדרן מוריד את הלייק מהטלפון שלו
+    assert.equal((await env.op("react", { chat: jid, id: "HIS", emoji: "" })).status, 200);
+    assert.equal(sent[1].content.react.text, "");
+    ingest({ key: { id: "X2", remoteJid: jid }, message: { reactionMessage: { key: { id: "MINE", remoteJid: jid }, text: "" } } });
+    sync = await env.op("sync", { rev: 0, chat: jid });
+    assert.ok(sync.body.chat.messages.every((m) => !m.reactions));
+
+    // לא תקין: טקסט, הודעה לא קיימת, צ'אט זר
+    assert.equal((await env.op("react", { chat: jid, id: "HIS", emoji: "שלום" })).status, 400);
+    assert.equal((await env.op("react", { chat: jid, id: "NOPE", emoji: "👍" })).status, 404);
+    assert.equal((await env.op("react", { chat: "972529999999@s.whatsapp.net", id: "HIS", emoji: "👍" })).status, 404);
+    assert.equal(sent.length, 2);
+    // תגובה על הודעה שלא בצ'אט: מתעלמים
+    ingest({ key: { id: "X3", remoteJid: jid }, message: { reactionMessage: { key: { id: "OLD" }, text: "😂" } } });
+    sync = await env.op("sync", { rev: 0, chat: jid });
+    assert.equal(sync.body.chat.messages.length, 2);
+  } finally {
+    env.done();
+  }
+});
+
 for (const [name, fn] of tests) {
   try {
     await fn();

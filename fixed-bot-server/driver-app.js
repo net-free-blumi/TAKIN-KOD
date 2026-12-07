@@ -3,10 +3,11 @@
 // התראות: long-poll. השרת מחזיק את הבקשה ועונה ברגע שמגיעה נסיעה, בלי צורך ב-Firebase.
 import crypto from "node:crypto";
 import { createDriverChats, findPhones } from "./driver-app-chats.js";
-import { FilterError, cleanClaimText, cleanStation, parseFilters, readFilters, rejectReason } from "./driver-app-filters.js";
+import { FilterError, cleanClaimText, cleanStation, parseFilters, readFilters, rejectReason, sameStation } from "./driver-app-filters.js";
 import { createDriverAppStore } from "./driver-app-store.js";
 import { AppError, createDriverAuth, normalizeMobile } from "./driver-app-auth.js";
-import { createDriverLog, israelDate, summarize } from "./driver-app-log.js";
+import { applyFee, createDriverLog, feeFromBody, israelDate, summarize } from "./driver-app-log.js";
+import { cleanFee, defaultPct, feeLabel, feeOf } from "./ride-fee.js";
 import { rangeText, rideWeekStats, weekDays } from "./weekly-summary.js";
 import { SPEEDS } from "./ride-publisher.js";
 import { ALERT_FIELDS, DEFAULT_ALERT_TEMPLATE, DEFAULT_POST_TEMPLATE, POST_FIELDS, alertValues, buildPostText, buildRideAlertText, cleanTemplate, postValues } from "./ride-alert-text.js";
@@ -292,6 +293,7 @@ export function createDriverApp({
   function publicRide(ride) {
     const { alertId, chatJid, contactIsSender, pickupCity, pickupPhrase, dropCity, dropPhrase, matchSearch, matchReason, ...rest } = ride;
     rest.canChat = Boolean(ride.contact || chatJid);
+    rest.feeAmount = feeOf(ride);
     return { ...rest, canClaim: ride.status === "new" && now() - ride.at < CLAIM_WINDOW_MS };
   }
 
@@ -474,7 +476,7 @@ export function createDriverApp({
         for (const waiter of [...waiters.values()]) if (waiter.phone === phone) waiter.finish();
         // תקלה בשליחה לוואטסאפ לא מבטלת את האישור באפליקציה
         Promise.resolve()
-          .then(() => onApproved(phone, { from: ride.from || "", to: ride.to || "", spoken: ride.spoken || "", dispatcher: ride.dispatcher || "", contact: ride.contact || "", by: ride.approvedBy }))
+          .then(() => onApproved(phone, { from: ride.from || "", to: ride.to || "", spoken: ride.spoken || "", dispatcher: ride.dispatcher || "", contact: ride.contact || "", by: ride.approvedBy, alertId: ride.alertId || null }))
           .catch((err) => onError(err));
       }
     } catch (err) {
@@ -606,6 +608,49 @@ export function createDriverApp({
   // התקדמות השליחה: המסך הפתוח מתעדכן בעצמו (GET /publish)
   function publishChanged() {}
 
+  // ---------- עמלת הסדרן מהבוט ("תותים") ----------
+  // הנסיעה לפי ההתראה בוואטסאפ: מחיר (רק אם נבדק או שהנהג הקליד), העמלה שנקבעה ואחוז ברירת המחדל
+  function feeInfoByAlert(rawPhone, alertId) {
+    const phone = normalizeMobile(rawPhone);
+    if (!phone || !alertId) return null;
+    const data = store.driver(phone);
+    const ride = data.rides.find((r) => r.alertId === alertId);
+    if (!ride) return null;
+    const price = ride.checked || ride.status === "done" ? Number(ride.price) || 0 : 0;
+    const route = ride.from && ride.to && ride.from !== ride.to ? `${ride.from} ← ${ride.to}` : ride.from || ride.to || "";
+    return { alertId, price, route, fee: ride.fee || null, amount: feeOf({ ...ride, price }), label: feeLabel({ ...ride, price }), defaultPct: defaultPct(data.feePct) };
+  }
+
+  /** fee כמו באפליקציה ({ pct } / { amount } / { none }). מחזיר את המצב החדש, או null כשהנסיעה לא נמצאה */
+  function setFeeByAlert(rawPhone, alertId, fee) {
+    const phone = normalizeMobile(rawPhone);
+    if (!phone || !alertId) return null;
+    const ride = store.driver(phone).rides.find((r) => r.alertId === alertId);
+    if (!ride) return null;
+    ride.fee = cleanFee(fee);
+    if (!ride.fee) delete ride.fee;
+    store.changed(phone);
+    for (const waiter of [...waiters.values()]) if (waiter.phone === phone) waiter.finish();
+    return feeInfoByAlert(phone, alertId);
+  }
+
+  function setDefaultFee(rawPhone, pct) {
+    const phone = normalizeMobile(rawPhone);
+    if (!phone) return null;
+    const fee = cleanFee({ pct });
+    store.driver(phone).feePct = fee.pct;
+    store.changed(phone);
+    return fee.pct;
+  }
+  const defaultFeeOf = (rawPhone) => {
+    const phone = normalizeMobile(rawPhone);
+    return defaultPct(phone ? store.driver(phone).feePct : null);
+  };
+  const monthStats = (rawPhone) => {
+    const phone = normalizeMobile(rawPhone);
+    return phone ? statsFor(phone) : null;
+  };
+
   // ---------- סיכום שבועי ----------
   function weekStats(rawPhone, { previous = false } = {}) {
     const phone = normalizeMobile(rawPhone);
@@ -704,7 +749,7 @@ export function createDriverApp({
     const clean = kind === "station" ? cleanStation(value) : normalizeMobile(value);
     if (!clean) throw new AppError(400, kind === "station" ? "שם התחנה לא תקין" : "מספר הסדרן לא תקין");
     const data = store.driver(phone);
-    const same = (v) => (kind === "station" ? cleanStation(v) === clean : v === clean);
+    const same = (v) => (kind === "station" ? sameStation(v, clean) : v === clean);
     const current = readFilters(data.filters)[key].filter((v) => !same(v));
     data.filters = checked(() => parseFilters({ [key]: blocked ? [...current, clean] : current }, data.filters));
     store.changed(phone);
@@ -849,6 +894,7 @@ export function createDriverApp({
       chatsReady: chats.isReady(device.id),
       chatsAnytime: store.driver(device.phone).chatsAnytime === true,
       stats: statsFor(device.phone),
+      feePct: defaultPct(store.driver(device.phone).feePct),
       telegram: telegramState(device.phone),
       billing: billingState(device.phone),
       weeklyOff: isWeeklyOff(device.phone),
@@ -1017,10 +1063,12 @@ export function createDriverApp({
     "POST /rides/outcome": ({ device, body }) => {
       const ride = findRide(device.phone, body.id);
       if (!OUTCOMES.has(body.status)) throw new AppError(400, "סטטוס לא תקין");
+      feeFromBody(body.fee); // בודק לפני ששום שדה משתנה
       const hasPrice = body.price !== undefined && body.price !== null && body.price !== "";
       const price = Number(body.price);
       if (hasPrice && !(price >= 0 && price <= 10000)) throw new AppError(400, "המחיר לא תקין");
       if (hasPrice) ride.price = price;
+      applyFee(ride, body.fee);
       if (body.status === "done" && ride.status !== "done") ride.doneAt = now();
       ride.status = body.status;
       // "לא קיבלתי" ומחיקה מהרשימה. נשאר לסטטיסטיקה של מה שנשלח
@@ -1028,6 +1076,25 @@ export function createDriverApp({
       if (body.status === "got") ride.removed = false;
       store.changed(device.phone);
       return { ride: publicRide(ride) };
+    },
+    // עמלת הסדרן ("תותים"): אחרי קיבלתי, וגם אחר כך מהנסיעה. makeDefault = האחוז החדש לכל הנסיעות הבאות
+    "POST /rides/fee": ({ device, body }) => {
+      const ride = findRide(device.phone, body.id);
+      if (ride.status === "new") throw new AppError(409, "עוד לא ביקשת את הנסיעה הזו");
+      applyFee(ride, body.fee);
+      const data = store.driver(device.phone);
+      if (body.makeDefault === true && ride.fee?.pct) data.feePct = ride.fee.pct;
+      store.changed(device.phone);
+      store.flush();
+      return { ride: publicRide(ride), feePct: defaultPct(data.feePct), stats: statsFor(device.phone) };
+    },
+    "POST /fee/default": ({ device, body }) => {
+      const fee = feeFromBody({ pct: body.pct });
+      const data = store.driver(device.phone);
+      data.feePct = fee.pct;
+      store.changed(device.phone);
+      store.flush();
+      return { feePct: data.feePct };
     },
     "POST /search": async ({ device, body }) => {
       requireActive(device.phone);
@@ -1121,5 +1188,5 @@ export function createDriverApp({
     for (const waiter of [...waiters.values()]) if (waiter.phone === phone) waiter.finish();
   }
 
-  return { handle, addRide, linkAlert, moveRideGroup, supportChanged, markRequested, setOutcomeByAlert, filterRide, dedupeMinutesOf, recentRides, ingestChats, groupMessage, publishEvent, publishChanged, shutdown, weekStats, isWeeklyOff, setWeeklyOff, getStyle, setStyle, styleState, favoritesOf, setFavorite, isFavorite, setGroupBlocked, dispatcherBlocksOf, blocksDispatchers, setDispatcherBlocked, preferredGroupsOf, setGroupPreferred, blockedGroupsOf: (p) => { const phone = normalizeMobile(p); return phone ? readFilters(store.driver(phone).filters).blockedGroups : []; } };
+  return { handle, addRide, linkAlert, moveRideGroup, supportChanged, markRequested, setOutcomeByAlert, feeInfoByAlert, setFeeByAlert, setDefaultFee, defaultFeeOf, monthStats, filterRide, dedupeMinutesOf, recentRides, ingestChats, groupMessage, publishEvent, publishChanged, shutdown, weekStats, isWeeklyOff, setWeeklyOff, getStyle, setStyle, styleState, favoritesOf, setFavorite, isFavorite, setGroupBlocked, dispatcherBlocksOf, blocksDispatchers, setDispatcherBlocked, preferredGroupsOf, setGroupPreferred, blockedGroupsOf: (p) => { const phone = normalizeMobile(p); return phone ? readFilters(store.driver(phone).filters).blockedGroups : []; } };
 }

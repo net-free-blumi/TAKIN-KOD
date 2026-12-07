@@ -2,7 +2,7 @@
 window.createChats = function createChats(ctx) {
   'use strict';
 
-  const { h, icon, button, toast, closeSheet, sheet, native, secure, local, clock } = ctx;
+  const { h, icon, button, toast, closeSheet, sheet, native, secure, local, clock, savedMark } = ctx;
   const WAIT_SEC = 18;
   const RETRY_MS = 3000;
 
@@ -173,6 +173,8 @@ window.createChats = function createChats(ctx) {
       button(icon('close'), () => { ctx.setPref('contactsDismissed', true); update(); }, 'plain', 'לא תודה'))
     : null);
   const title = (chat) => (chat?.phone && saved.get(chat.phone)) || chat?.name || (chat?.phone ? local(chat.phone) : 'מספר מוסתר');
+  // שמור אצל הנהג באנשי הקשר (ואז השם בכותרת הוא השם ששמר)
+  const isSaved = (chat) => Boolean(chat?.phone && saved.get(chat.phone));
 
   async function markRead() {
     const chat = current();
@@ -661,7 +663,74 @@ window.createChats = function createChats(ctx) {
     return holder;
   }
 
+  // תגובות אימוג'י, כמו בוואטסאפ: לחיצה ארוכה על הודעה פותחת בחירה
+  const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
+
+  async function react(message, emoji) {
+    const chat = s.open;
+    closeSheet();
+    await secure('react', { chat, id: message.id, emoji });
+    if (s.open !== chat) return;
+    const target = s.messages.find((m) => m.id === message.id);
+    if (target) {
+      const next = { ...(target.reactions || {}) };
+      if (emoji) next.me = emoji;
+      else delete next.me;
+      target.reactions = Object.keys(next).length ? next : undefined;
+      update();
+    }
+  }
+
+  function reactSheet(message) {
+    if (message.text === 'ההודעה נמחקה') return;
+    const mine = message.reactions?.me || '';
+    const other = h('input', { className: 'react-other', placeholder: 'אימוג\'י אחר', maxLength: 16, autocomplete: 'off' });
+    other.setAttribute('aria-label', 'אימוג\'י אחר');
+    const run = (emoji) => react(message, emoji).catch((err) => toast(err.message));
+    sheet(
+      h('h2', null, 'תגובה להודעה'),
+      h('div', { className: 'react-pick' }, REACTIONS.map((emoji) =>
+        button(emoji, () => run(emoji === mine ? '' : emoji), emoji === mine ? 'react-emoji selected' : 'react-emoji', emoji === mine ? 'הסר תגובה' : `תגובה ${emoji}`))),
+      h('div', { className: 'react-custom' }, other,
+        button('שלח', () => (other.value.trim() ? run(other.value.trim()) : null), 'chip')),
+      mine ? button(`הסר את התגובה שלי ${mine}`, () => run(''), 'link wide') : null,
+      // לחיצה ארוכה פותחת את התגובות, אז העתקה מכאן
+      message.text && native.copy ? button('📋 העתק את ההודעה', () => {
+        native.copy(message.media ? message.media.caption || '' : message.text);
+        closeSheet();
+        toast('הועתק');
+      }, 'link wide') : null,
+      button('ביטול', closeSheet, 'link wide'));
+  }
+
+  function reactionsOf(message) {
+    const r = message.reactions;
+    if (!r || (!r.me && !r.them)) return null;
+    const list = [...new Set([r.them, r.me].filter(Boolean))];
+    // שניהם שמו אותו אימוג'י: פעם אחת עם 2, כמו בוואטסאפ
+    const chip = h('button', { type: 'button', className: 'bubble-reactions' }, list.join(''), r.me && r.me === r.them ? h('span', null, '2') : null);
+    chip.setAttribute('aria-label', `תגובות: ${list.join(' ')}`);
+    chip.onclick = () => reactSheet(message);
+    return chip;
+  }
+
+  function withReactions(el, message) {
+    el.oncontextmenu = (event) => {
+      event.preventDefault();
+      reactSheet(message);
+    };
+    const chip = reactionsOf(message);
+    if (!chip) return el;
+    el.classList.add('has-reactions');
+    el.append(chip);
+    return el;
+  }
+
   function bubble(message) {
+    return withReactions(bubbleBody(message), message);
+  }
+
+  function bubbleBody(message) {
     const info = message.media;
     // מדבקה: בלי בועה, כמו בוואטסאפ
     if (info?.kind === 'sticker') {
@@ -701,7 +770,7 @@ window.createChats = function createChats(ctx) {
       h('div', { className: 'avatar' }, title(chat).replace(/[^א-תA-Za-z]/g, '').slice(0, 1) || icon('person')),
       h('div', { className: 'chat-body' },
         h('div', { className: 'chat-line' },
-          h('strong', null, title(chat)),
+          h('span', { className: 'chat-name' }, h('strong', null, title(chat)), isSaved(chat) ? savedMark() : null),
           h('span', { className: chat.unread ? 'chat-time unread' : 'chat-time' }, clock(chat.at))),
         h('div', { className: 'chat-line' },
           h('span', { className: 'chat-preview' },
@@ -733,6 +802,7 @@ window.createChats = function createChats(ctx) {
 
   function threadPage() {
     parts.name = h('strong');
+    parts.saved = h('span', { className: 'saved-slot' });
     parts.number = h('span');
     parts.note = h('div', { className: 'chat-note' });
     parts.customer = h('div', { className: 'customer-bar' });
@@ -839,7 +909,7 @@ window.createChats = function createChats(ctx) {
       h('div', { className: 'thread-head' },
         button(icon('back'), back, 'plain', 'חזרה'),
         h('div', { className: 'avatar small' }, icon('person')),
-        h('div', { className: 'thread-title' }, parts.name, parts.number),
+        h('div', { className: 'thread-title' }, h('div', { className: 'thread-name' }, parts.name, parts.saved), parts.number),
         button(icon('external'), () => {
           const phone = current()?.phone;
           if (phone) native.whatsapp(phone);
@@ -888,6 +958,7 @@ window.createChats = function createChats(ctx) {
 
     const chat = current();
     parts.name.textContent = title(chat);
+    parts.saved.replaceChildren(...(isSaved(chat) ? [savedMark()] : []));
     parts.number.textContent = chat?.phone ? local(chat.phone) : '';
     parts.customer.replaceChildren(...(chat?.customer ? [callButton(chat.customer.phone)] : []));
     parts.quote.replaceChildren(...(s.quote

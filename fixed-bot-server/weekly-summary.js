@@ -1,6 +1,7 @@
 // weekly-summary.js - הסיכום השבועי לנהג: נסיעות שהגיעו, שביקש, שביצע, הכנסה, והפצות.
 // פונקציות טהורות בלבד. index.js שולח, driver-app.js מציג "השבוע" באפליקציה.
 import { israelDate, rideTime } from "./driver-app-log.js";
+import { feeOf } from "./ride-fee.js";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -28,6 +29,7 @@ export function rideWeekStats(rides = [], daily = {}, days = []) {
   let requested = 0;
   let done = 0;
   let income = 0;
+  let fee = 0;
   for (const ride of rides) {
     if (ride.removed) continue;
     if (!ride.manual && set.has(israelDate(ride.at))) counted++;
@@ -35,10 +37,19 @@ export function rideWeekStats(rides = [], daily = {}, days = []) {
     if (ride.status === "done" && set.has(israelDate(rideTime(ride)))) {
       done++;
       income += Number(ride.price) || 0;
+      fee += feeOf(ride);
     }
   }
   const fromDaily = days.reduce((sum, d) => sum + (Number(daily?.[d]?.received) || 0), 0);
-  return { received: Math.max(counted, fromDaily), requested, done, income: Math.round(income * 100) / 100 };
+  const round = (n) => Math.round(n * 100) / 100;
+  return { received: Math.max(counted, fromDaily), requested, done, income: round(income), fee: round(fee), net: round(income - fee) };
+}
+
+/** הכנסה, ואם ירדו עמלות לסדרנים: כמה ירד וכמה נשאר */
+export function moneyLines(r) {
+  if (!r.income && !r.fee) return [];
+  if (!r.fee) return [`💰 הכנסה: ${r.income} ₪`];
+  return [`💰 הכנסה: ${r.income} ₪`, `✂️ עמלות לסדרנים: ${r.fee} ₪`, `💵 *נשאר לך: ${r.net ?? Math.round((r.income - r.fee) * 100) / 100} ₪*`];
 }
 
 /** טקסט קצר לוואטסאפ. null כשלא היה כלום השבוע (לא שולחים) */
@@ -52,7 +63,7 @@ export function buildWeeklySummaryText({ days, rides = {}, publish = {} }) {
     "━━━━━━━━━━━━━━",
     `🗓️ ${rangeText(days)}`,
     join([`🚖 הגיעו ${r.received}`, r.requested ? `✋ ביקשת ${r.requested}` : "", r.done ? `✅ ביצעת ${r.done}` : ""]),
-    r.income ? `💰 הכנסה: ${r.income} ₪` : "",
+    ...moneyLines(r),
     p.published ? join([`📣 הפצת ${p.published}`, `🙋 מבקשים ${p.requesters}`, p.given ? `🤝 נתת ${p.given}` : ""]) : "",
     "━━━━━━━━━━━━━━",
     "להפסקת הסיכום: *בלי סיכום*",

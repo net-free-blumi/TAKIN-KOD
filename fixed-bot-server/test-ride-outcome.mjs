@@ -1,6 +1,8 @@
 // בדיקות: "קיבלתי / לא קיבלתי" אחרי בקשה, חלון כפילויות לכל נהג, וסטטוס מהאתר
 import assert from "node:assert/strict";
 import * as ui from "./bot-ui.js";
+import { cleanFee, feeLabel, feeOf, parseFeeInput } from "./ride-fee.js";
+import { buildWeeklySummaryText } from "./weekly-summary.js";
 import { cardToText } from "./interactive.js";
 import { createDeduper } from "./dedupe.js";
 import { parseFilters, readFilters } from "./driver-app-filters.js";
@@ -100,6 +102,52 @@ await test("סטטוס: נשלח ל-status@broadcast ורק לנהגים שנב�
   await runStatus({ sock, targets, message: "טקסט", color: STATUS_COLORS[2] });
   assert.equal(sent[0].content.text, "טקסט");
   assert.equal(sent[0].options.backgroundColor, STATUS_COLORS[2]);
+});
+
+await test("עמלת סדרן: הקלדה של אחוז, שקלים ובלי", () => {
+  assert.deepEqual(parseFeeInput("15%"), { pct: 15 });
+  assert.deepEqual(parseFeeInput("15 אחוז"), { pct: 15 });
+  assert.deepEqual(parseFeeInput("20"), { amount: 20 });
+  assert.deepEqual(parseFeeInput("20 ₪"), { amount: 20 });
+  assert.deepEqual(parseFeeInput("12.5 שקל"), { amount: 12.5 });
+  assert.deepEqual(parseFeeInput("בלי"), { none: true });
+  assert.deepEqual(parseFeeInput("0"), { none: true });
+  assert.equal(parseFeeInput("שמש ים 180"), null);
+  assert.equal(parseFeeInput("150%"), null);
+  assert.throws(() => cleanFee({ pct: -1 }));
+  assert.equal(feeOf({ price: 150, fee: { pct: 12 } }), 18);
+  assert.equal(feeOf({ price: null, fee: { pct: 12 } }), 0);
+  assert.equal(feeOf({ price: 150, fee: { amount: 20 } }), 20);
+  assert.equal(feeOf({ price: 150, fee: { none: true } }), 0);
+  assert.equal(feeOf({ price: 150 }), 0);
+  assert.equal(feeLabel({ price: 150, fee: { pct: 12 } }), "12% (18 ₪)");
+});
+
+await test("קיבלתי: שואל כמה תותים, עם 12% ברירת מחדל, אחר ובלי", () => {
+  const card = ui.rideGotCard({ alertId: "A1", price: 150, defaultPct: 12 });
+  assert.deepEqual(card.buttons.map((b) => b.id), ["feep:12:A1", "feeo:A1", "feen:A1"]);
+  assert.equal(card.buttons[0].text, "✂️ 12% (18 ₪)");
+  assert.ok(card.buttons.every((b) => b.text.length <= 24));
+  const text = cardToText(card);
+  assert.ok(text.includes("*תותים 12%*") && text.includes("*תותים אחר*") && text.includes("*בלי תותים*"));
+  // בלי מחיר: רק האחוז
+  assert.equal(ui.rideGotCard({ alertId: "A1", price: 0, defaultPct: 10 }).buttons[0].text, "✂️ 10%");
+  // בלי נסיעה מוכרת: כמו פעם
+  assert.deepEqual(ui.rideGotCard(null), { text: "✅ *מעולה, סימנתי שקיבלת.* נסיעה טובה! 🚕" });
+  // הסדרן אישר: אותה שאלה מתחת להודעה
+  const approved = ui.withFeeQuestion(ui.dispatcherApprovedCard({ route: "א ← ב" }), { alertId: "A2", price: 50, defaultPct: 12 });
+  assert.ok(approved.text.startsWith("✅ *קיבלת את הנסיעה!*") && approved.buttons.length === 3);
+  const saved = ui.rideFeeSavedCard({ label: "12% (18 ₪)", price: 150, amount: 18, fee: { pct: 12 } });
+  assert.ok(saved.text.includes("נשאר לך: 132 ₪"));
+});
+
+await test("סיכומים: הכנסה, עמלות ונטו", () => {
+  const text = buildWeeklySummaryText({ days: ["2026-12-06"], rides: { received: 3, done: 2, income: 300, fee: 36, net: 264 } });
+  assert.ok(text.includes("✂️ עמלות לסדרנים: 36 ₪") && text.includes("נשאר לך: 264 ₪"));
+  const plain = buildWeeklySummaryText({ days: ["2026-12-06"], rides: { received: 3, done: 2, income: 300 } });
+  assert.ok(plain.includes("💰 הכנסה: 300 ₪") && !plain.includes("עמלות"));
+  const month = ui.monthMoneyCard({ today: { count: 0 }, month: { count: 2, income: 300, fee: 36, net: 264 } });
+  assert.ok(month.text.includes("נשאר 264 ₪"));
 });
 
 console.log(`\n✅ ${passed} בדיקות עברו`);

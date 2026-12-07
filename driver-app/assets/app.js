@@ -37,6 +37,7 @@
     car: 'M5 11l2-5h10l2 5M4 11h16v6H4zM7 17v2M17 17v2M7.5 14h1M15.5 14h1',
     search: 'M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14M16.2 16.2L21 21',
     person: 'M12 4a4 4 0 1 0 0 8a4 4 0 1 0 0-8M4 21a8 8 0 0 1 16 0',
+    contact: 'M10 4a4 4 0 1 0 0 8a4 4 0 1 0 0-8M3 21a7 7 0 0 1 11.5-5.4M15.5 19l2 2 4-4',
     back: 'M4 12h16M14 6l6 6-6 6',
     forward: 'M15 6l-6 6 6 6',
     down: 'M6 9l6 6 6-6',
@@ -459,19 +460,25 @@
   // שם הסדרן כמו באנשי הקשר בטלפון (נשאר בטלפון), ואם אין: השם מהקבוצה
   const contactName = new Map();
   window.addEventListener('focus', () => contactName.clear());
-  function dispatcherName(ride) {
+  function savedName(ride) {
     const phone = String(ride.contact || '');
-    if (phone && native.contactNames && native.contactsAllowed && native.contactsAllowed()) {
-      if (!contactName.has(phone)) {
-        try {
-          contactName.set(phone, JSON.parse(native.contactNames(JSON.stringify([phone])))[phone] || '');
-        } catch {
-          contactName.set(phone, '');
-        }
+    if (!phone || !native.contactNames || !native.contactsAllowed || !native.contactsAllowed()) return '';
+    if (!contactName.has(phone)) {
+      try {
+        contactName.set(phone, JSON.parse(native.contactNames(JSON.stringify([phone])))[phone] || '');
+      } catch {
+        contactName.set(phone, '');
       }
-      if (contactName.get(phone)) return contactName.get(phone);
     }
-    return ride.dispatcher || '';
+    return contactName.get(phone);
+  }
+  const dispatcherName = (ride) => savedName(ride) || ride.dispatcher || '';
+  // סימן קטן ליד שם ששמור אצל הנהג באנשי הקשר
+  function savedMark() {
+    const mark = h('span', { className: 'saved-mark', title: 'שמור אצלך באנשי הקשר' }, icon('contact'));
+    mark.setAttribute('role', 'img');
+    mark.setAttribute('aria-label', 'שמור באנשי הקשר');
+    return mark;
   }
 
   // הקראה
@@ -622,7 +629,7 @@
     }
     if (ride.status === 'requested') {
       actions.push(
-        button('קיבלתי', () => outcome(ride, 'got'), 'primary main'),
+        button('קיבלתי', () => gotRide(ride), 'primary main'),
         button('לא קיבלתי', () => missedDialog(ride)));
     }
     if (ride.status === 'got') {
@@ -631,7 +638,11 @@
         button('התבטלה', () => missedDialog(ride, true)));
     }
     if (ride.status === 'done') actions.push(button([icon('edit'), ' עריכה'], () => log.editSheet(ride)));
-    if (ride.status === 'missed') actions.push(button('בכל זאת קיבלתי', () => outcome(ride, 'got')));
+    if (ride.status === 'missed') actions.push(button('בכל זאת קיבלתי', () => gotRide(ride)));
+    // תותים לסדרן: אפשר לקבוע ולשנות בכל זמן אחרי שקיבלת
+    if (ride.status === 'got' || ride.status === 'done') {
+      actions.push(button(ride.fee ? '✂️ תותים' : '✂️ תותים?', () => log.feeSheet(ride), ride.fee ? 'fee-btn' : 'fee-btn unset'));
+    }
 
     const tool = (name, label, action) => button([icon(name), label], action);
     // רק שדות שהשרת סימן כבדוקים. בשרת ישן המסלול, המחיר והניווט עלולים להיות שגויים
@@ -651,7 +662,7 @@
     const card = h('article', { className: `ride${opts.full ? ' full' : ''}${telegram ? ' tg' : ''}` },
       telegram ? h('div', { className: 'source-tag' }, '✈️ טלגרם') : null,
       h('div', { className: 'top' },
-        button(`${ride.favorite ? '⭐ ' : ''}${dispatcherName(ride) ? `${ride.group} · ${dispatcherName(ride)}` : ride.group}`, () => groupSheet(ride), 'group group-link', `הקבוצה ${ride.group}`),
+        button([`${ride.favorite ? '⭐ ' : ''}${dispatcherName(ride) ? `${ride.group} · ${dispatcherName(ride)}` : ride.group}`, savedName(ride) ? savedMark() : null], () => groupSheet(ride), 'group group-link', `הקבוצה ${ride.group}`),
         h('span', { className: ride.status === 'new' && Date.now() - ride.at < 120000 ? 'age fresh' : 'age' }, at)),
       route || price
         ? h('div', { className: 'headline' },
@@ -667,6 +678,7 @@
       real && !real.exact ? h('p', { className: 'distance-note' }, 'עד מרכז השכונה. הכתובת המדויקת לא נמצאה') : null,
       ride.manual ? null : opts.full ? h('p', { className: 'ride-text' }, ride.text) : rideText(ride.text),
       ride.note ? h('p', { className: 'note' }, ride.note) : null,
+      ride.fee && (ride.status === 'got' || ride.status === 'done') ? h('p', { className: 'note fee-note' }, `✂️ ${log.feeText(ride)}`) : null,
       STATUS[ride.status] ? h('div', { className: `state ${ride.status}` }, ride.approvedAt && ride.status === 'got' ? '✅ הסדרן אישר לך' : STATUS[ride.status]) : null,
       customer ? button([icon('phone'), h('span', null, `חייג ללקוח ${customer}`)], () => native.dial(customer), 'call') : null,
       ride.status === 'new' && !ride.canClaim ? h('p', { className: 'muted' }, 'עבר הזמן לבקש את הנסיעה') : null,
@@ -707,10 +719,32 @@
         ride.manual ? null : button('🚫 חסום סדרן', () => blockSheet(ride)));
   }
 
-  // "תחנת 8080" / "תחנה מוניות הדר" שכתוב בנסיעה, כהצעה לשם התחנה
+  // כמו בשרת: טקסט מנורמל ומרופד, ו"תחנה" / "התחנה" / "תחנת" הם אותה מילה
+  function stationKey(value) {
+    const norm = String(value || '').toLowerCase().replace(/[֑-ׇ]/g, '').replace(/["'`´׳״“”‘’]/g, '')
+      .replace(/[^א-ת0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+    return ` ${norm} `.split(' ').map((w) => (/^[והבלמש]?ה?תחנ[הת]$/.test(w) ? 'תחנת' : w)).join(' ');
+  }
+
+  // שם שנראה כמו תחנה (מספר, "תחנה", "מוניות"...), ולא שם פרטי כמו "דוד"
+  function looksLikeStation(name) {
+    const key = stationKey(name);
+    return /\d/.test(key) || /(?:^| )[והבלמש]?ה?(?:תחנ[הת]|מוניות|מונית|הסעות|הסעים|טקסי|מוקד|סדרנות|קווים)(?= )/.test(key);
+  }
+
+  // "תחנת 8080" / "תחנה מוניות הדר" שכתוב בנסיעה, כהצעה לשם התחנה.
+  // לא "מהתחנה המרכזית", "תחנת רכבת" או "מתחת", שהם מקום ולא תחנת מוניות
+  const STATION_NOT = /^ה?(?:מרכזית|רכבת|אוטובוס|אוטובוסים|דלק|רכבל|קלה|הסעה)$/;
+  const STATION_GENERIC = /^ה?(?:מוניות|מונית|הסעות|טקסי)$/;
   function stationIn(ride) {
-    const found = /תח[נ]?[הת]\s+([^\s*_~\n]{2,20}(?:\s+[^\s*_~\n]{2,20})?)/.exec(String(ride.text || '').replace(/[֑-ׇ]/g, ''));
-    return found ? `תחנת ${found[1]}`.trim() : '';
+    const words = stationKey(ride.text).trim().split(' ');
+    for (let i = 0; i < words.length - 1; i++) {
+      if (words[i] !== 'תחנת' || STATION_NOT.test(words[i + 1])) continue;
+      const first = words[i + 1];
+      const second = STATION_GENERIC.test(first) && words[i + 2] && !STATION_NOT.test(words[i + 2]) ? ` ${words[i + 2]}` : '';
+      if (first.length >= 2) return `תחנת ${first}${second}`;
+    }
+    return '';
   }
 
   async function saveBlocks(patch) {
@@ -723,7 +757,7 @@
     native.stopSpeaking();
     const f = state.me?.filters || {};
     const name = dispatcherName(ride);
-    const suggested = stationIn(ride) || name;
+    const suggested = stationIn(ride) || (looksLikeStation(name) ? name : '');
     const input = h('input', { id: 'block-station', value: suggested, maxLength: 40, placeholder: 'למשל: תחנת 8080' });
     input.setAttribute('aria-label', 'שם התחנה');
     const done = (text, keep) => {
@@ -749,8 +783,8 @@
         const station = input.value.trim();
         if (station.length < 2) throw new Error('הקלד את שם התחנה');
         await saveBlocks({ blockedStations: [...(f.blockedStations || []), station] });
-        const words = station.replace(/\s+/g, ' ');
-        done(`🚫 התחנה "${station}" נחסמה`, (r) => String(r.text || '').replace(/\s+/g, ' ').includes(words) || r.dispatcher === station);
+        const key = stationKey(station);
+        done(`🚫 התחנה "${station}" נחסמה`, (r) => stationKey(r.text).includes(key) || stationKey(r.dispatcher).includes(key));
       }, 'wide'),
       button('ביטול', closeSheet, 'link wide'));
   }
@@ -832,9 +866,16 @@
   }
 
   async function outcome(ride, status, price, extra = {}) {
-    await api('POST', '/rides/outcome', { id: ride.id, status, price, ...extra });
+    const body = await api('POST', '/rides/outcome', { id: ride.id, status, price, ...extra });
     closeSheet();
     await load();
+    return body;
+  }
+
+  // קיבלתי: ומיד השאלה כמה תותים להוריד לסדרן (אפשר "אחר כך")
+  async function gotRide(ride) {
+    const body = await outcome(ride, 'got');
+    if (body?.ride && !body.ride.fee) log.feeSheet(body.ride);
   }
 
   // לא קיבלתי: שאלה אחת בלבד, אם למחוק את הנסיעה מהרשימה
@@ -853,12 +894,17 @@
   function finishDialog(ride) {
     const price = h('input', { id: 'price', className: 'number', type: 'number', inputMode: 'decimal', value: (ride.checked || ride.status === 'done' ? ride.price : null) ?? '' });
     price.setAttribute('aria-label', 'מחיר');
+    const fee = log.feePicker(ride, () => price.value);
+    price.addEventListener('input', fee.refresh);
     sheet(
       h('h2', null, 'כמה קיבלת על הנסיעה?'),
       price,
-      button('שמור', () => {
+      fee.el,
+      button('שמור', async () => {
         if (price.value === '') throw new Error('הקלד כמה קיבלת');
-        return outcome(ride, 'done', price.value);
+        const value = fee.value();
+        await outcome(ride, 'done', price.value, { fee: value });
+        if (fee.makeDefault() && value.pct) await api('POST', '/fee/default', { pct: value.pct });
       }, 'primary wide'),
       button('ביטול', closeSheet, 'link wide'));
   }
@@ -1361,7 +1407,7 @@
   }
 
   const shared = {
-    h, icon, button, toggle, segments, toast, sheet, closeSheet, native, api, secure, local, clock, device,
+    h, icon, button, toggle, segments, toast, sheet, closeSheet, native, api, secure, local, clock, device, savedMark,
     pref, setPref, applySize, render, load, layout, toggleSpeech, voiceHelp, speak, rideCard,
     chatList: () => chats.list(),
     secure: (op, args) => secure(op, args),

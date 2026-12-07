@@ -135,10 +135,12 @@ import { describeRoute } from "./driver-app-route.js";
 import { CONFIRM_RE } from "./driver-app-secure.js";
 import { createDriverApp } from "./driver-app.js";
 import { normalizeMobile } from "./driver-app-auth.js";
+import { looksLikeStation, sameStation } from "./driver-app-filters.js";
 import { SPEEDS as PUBLISH_SPEEDS } from "./ride-publisher.js";
 import { createRidePublisher, PublishError, splitCustomerPhone, quotedIdOf, listNoForLetter, LIMITS as PUBLISH_LIMITS } from "./ride-publisher.js";
 import { createBilling, BillingError, normalizePhone as billingPhone, localPhone as billingLocal, METHODS as PAY_METHOD_LABELS } from "./billing.js";
 import { buildWeeklySummaryText } from "./weekly-summary.js";
+import { parseFeeInput } from "./ride-fee.js";
 import { createSupport, SupportError } from "./support-tickets.js";
 import { createUsageLog } from "./usage-log.js";
 import { createHealthMonitor } from "./health-monitor.js";
@@ -2074,6 +2076,9 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
         continue;
       }
 
+      // עמלת הסדרן ("תותים"): הכפתורים אחרי "קיבלתי", "תותים 15%", "בלי תותים", "תותים קבוע 10%", "החודש"
+      if (await handleFeeCommand(sock, jid, senderPhone, text)) continue;
+
       // 4.0 ניווט בתפריטים (זמין לכל נהג מאושר, גם לפני חיבור הוואטסאפ)
       const screen = ui.screenForCommand(norm);
       if (screen) {
@@ -2295,7 +2300,8 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
           }
           if (kind === "got") {
             driverApp.setOutcomeByAlert(senderPhone, alertId, "got");
-            await sendCard(sock, jid, ui.rideGotCard());
+            // ואז מיד: כמה תותים להוריד לסדרן
+            await sendCard(sock, jid, ui.rideGotCard(driverApp.feeInfoByAlert(senderPhone, alertId)));
           } else if (kind === "missed") {
             driverApp.setOutcomeByAlert(senderPhone, alertId, "missed");
             await sendCard(sock, jid, ui.rideMissedAskCard(alertId));
@@ -3520,6 +3526,87 @@ async function handleBillingDriverCommand(sock, jid, phone, norm, pushName) {
 }
 
 // "נוסח התראה" = איך נראות ההתראות שהנהג מקבל. "נוסח פרסום" = איך נראית נסיעה שהוא מפיץ לקבוצות
+// עמלת הסדרן ("תותים") על נסיעה שלקחת. נשמר על אותה נסיעה כמו באפליקציה, ונספר בסיכומים
+const feeWaiting = new Map(); // נהג -> { alertId, until }: אחרי "סכום או אחוז אחר" ההודעה הבאה היא הסכום
+const FEE_WAIT_MS = 15 * 60 * 1000;
+// רק "תותים": "עמלה 6" / "עמלה 10%" תפוסות להגדרות ההפצה (העמלה שהנהג מקבל כשהוא נותן נסיעה)
+const FEE_DEFAULT_RE = /^תותים\s+(?:קבוע|קבועים|ברירת מחדל)\s*:?\s*(\d{1,3}(?:[.,]\d{1,2})?)\s*(?:%|אחוז(?:ים)?)?$/;
+const FEE_TYPED_RE = /^תותים\s*:?\s*(.+)$/;
+const MONTH_WORDS = new Set(["החודש", "סיכום חודשי", "סיכום החודש", "הכנסות", "ההכנסות שלי", "כמה עשיתי", "כמה עשיתי החודש"]);
+
+async function handleFeeCommand(sock, jid, phone, text) {
+  const raw = String(text || "").trim();
+  if (!raw) return false;
+  const norm = normalizeText(raw);
+  const waiting = feeWaiting.get(phone);
+  feeWaiting.delete(phone); // רק ההודעה הבאה. כל הודעה אחרת מבטלת את ההמתנה
+
+  const save = async (alertId, fee) => {
+    if (!alertId) {
+      await sendCard(sock, jid, ui.rideOutcomeMissingCard());
+      return true;
+    }
+    let info = null;
+    try {
+      info = driverApp.setFeeByAlert(phone, alertId, fee);
+    } catch (err) {
+      await sendCard(sock, jid, { text: `⚠️ ${err.message}` });
+      return true;
+    }
+    if (!info) {
+      await sendCard(sock, jid, { text: "⌛ לא מצאתי את הנסיעה הזו. אפשר לעדכן עמלה ב\"הנסיעות שלי\" באפליקציה." });
+      return true;
+    }
+    await sendCard(sock, jid, ui.rideFeeSavedCard(info));
+    recordEvent("command", `נהג ${phone} עדכן עמלה לסדרן: ${info.label}`);
+    return true;
+  };
+  const askOther = async (alertId) => {
+    if (!alertId) return save(null);
+    feeWaiting.set(phone, { alertId, until: Date.now() + FEE_WAIT_MS });
+    await sendCard(sock, jid, ui.rideFeeOtherCard());
+    return true;
+  };
+
+  // כפתורים: המזהה של הנסיעה בתוך הכפתור, כך שאפשר לחזור לכרטיס ישן ולשנות
+  if (raw.startsWith(ui.FEE.pct)) {
+    const m = raw.slice(ui.FEE.pct.length).match(/^(\d+(?:\.\d+)?):(.+)$/);
+    if (m) return save(m[2], { pct: Number(m[1]) });
+  }
+  if (raw.startsWith(ui.FEE.none)) return save(raw.slice(ui.FEE.none.length), { none: true });
+  if (raw.startsWith(ui.FEE.other)) return askOther(raw.slice(ui.FEE.other.length));
+
+  // ההודעה שאחרי "סכום או אחוז אחר": "20", "15%", "בלי"
+  if (waiting && waiting.until > Date.now()) {
+    const fee = parseFeeInput(raw.replace(/^תותים\s*:?\s*/, ""));
+    if (fee) return save(waiting.alertId, fee);
+  }
+
+  if (ui.FEE_WORDS.none.includes(norm)) return save(latestClaimedAlertId(phone), { none: true });
+  if (ui.FEE_WORDS.other.includes(norm)) return askOther(latestClaimedAlertId(phone));
+  const def = raw.match(FEE_DEFAULT_RE);
+  if (def) {
+    try {
+      const pct = driverApp.setDefaultFee(phone, Number(def[1].replace(",", ".")));
+      await sendCard(sock, jid, ui.feeDefaultSetCard(pct));
+    } catch (err) {
+      await sendCard(sock, jid, { text: `⚠️ ${err.message}` });
+    }
+    return true;
+  }
+  const typed = raw.match(FEE_TYPED_RE);
+  if (typed) {
+    const fee = parseFeeInput(typed[1].trim());
+    if (fee) return save(latestClaimedAlertId(phone), fee);
+  }
+  if (MONTH_WORDS.has(norm)) {
+    const stats = driverApp.monthStats(phone);
+    await sendCard(sock, jid, ui.monthMoneyCard(stats));
+    return true;
+  }
+  return false;
+}
+
 async function handleStyleCommand(sock, jid, phone, text) {
   const m = String(text || "").match(/^\s*נוסח\s+(התראה|התראות|פרסום|הפצה לקבוצות)\s*:?\s*([\s\S]*)$/);
   if (!m) return false;
@@ -3713,9 +3800,13 @@ async function handleDispatcherBlock(sock, jid, rawPhone, text, norm, m) {
         driverApp.setDispatcherBlocked(phone, "phone", who.phone, true);
         const shown = formatIsraeliPhone(who.phone);
         await reply(`🚫 *חסמתי את הסדרן* ${who.name ? `${who.name} · ` : ""}${shown}\nנסיעות ממנו לא יגיעו יותר, לא כאן ולא באפליקציה.\n\n${undoHint(shown.replace(/\D/g, ""))}`);
-      } else if (who.name) {
+      } else if (who.name && looksLikeStation(who.name)) {
         const saved = driverApp.setDispatcherBlocked(phone, "station", who.name, true);
         await reply(`🚫 לסדרן הזה אין מספר, אז חסמתי לפי השם: *${saved}*\nנסיעות שנשלחות בשם הזה או שכתוב בהן לא יגיעו יותר.\n\n${undoHint(saved)}`);
+      } else if (who.name) {
+        // שם פרטי ("דוד") לא נחסם אוטומטית: הוא היה חוסם גם נסיעות שהמילה כתובה בהן, כמו "דוד המלך"
+        await reply(`לסדרן הזה אין מספר, והשם שלו (*${who.name}*) נראה כמו שם פרטי, אז לא חסמתי כדי לא לחסום נסיעות אחרות בטעות.\nאם זה שם של תחנה, כתוב *חסום תחנה ${who.name}*. אם יש לך את המספר שלו: *חסום סדרן 050...*`);
+        return true;
       } else {
         await reply("לא מצאתי בנסיעה הזו מספר או שם של סדרן. כתוב *חסום סדרן 050...* או *חסום תחנה* ושם התחנה.");
       }
@@ -3742,7 +3833,7 @@ async function handleDispatcherBlock(sock, jid, rawPhone, text, norm, m) {
         await reply(`✅ ביטלתי את החסימה של ${formatIsraeliPhone(asPhone)}. הנסיעות שלו יגיעו שוב.`);
         return true;
       }
-      const station = stations.find((s) => normalizeText(s) === normalizeText(value));
+      const station = stations.find((s) => sameStation(s, value));
       if (station) {
         driverApp.setDispatcherBlocked(phone, "station", station, false);
         await reply(`✅ ביטלתי את החסימה של התחנה ${station}. הנסיעות שלה יגיעו שוב.`);
@@ -3918,7 +4009,9 @@ const driverApp = createDriverApp({
   // הסדרן אישר ("ק" או מספר של לקוח): גם הודעה בבוט, לא רק באפליקציה
   onApproved: async (phone, ride) => {
     const route = ride.spoken || (ride.from ? `${ride.from} ← ${ride.to}` : "");
-    await sendToDriver(phone, ui.dispatcherApprovedCard({ route, dispatcher: ride.dispatcher, contact: ride.contact, by: ride.by }));
+    const card = ui.dispatcherApprovedCard({ route, dispatcher: ride.dispatcher, contact: ride.contact, by: ride.by });
+    // הסדרן אישר = לקחת את הנסיעה: מיד שואלים כמה תותים להוריד
+    await sendToDriver(phone, ui.withFeeQuestion(card, ride.alertId ? driverApp.feeInfoByAlert(phone, ride.alertId) : null));
   },
   // ישירות למספר שהוקלד, בלי מיפוי LID שעלול להפנות למישהו אחר
   sendCode: async (phone, code) => {
