@@ -37,6 +37,7 @@
     car: 'M5 11l2-5h10l2 5M4 11h16v6H4zM7 17v2M17 17v2M7.5 14h1M15.5 14h1',
     search: 'M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14M16.2 16.2L21 21',
     person: 'M12 4a4 4 0 1 0 0 8a4 4 0 1 0 0-8M4 21a8 8 0 0 1 16 0',
+    contact: 'M10 4a4 4 0 1 0 0 8a4 4 0 1 0 0-8M3 21a7 7 0 0 1 11.5-5.4M15.5 19l2 2 4-4',
     back: 'M4 12h16M14 6l6 6-6 6',
     forward: 'M15 6l-6 6 6 6',
     down: 'M6 9l6 6 6-6',
@@ -459,19 +460,25 @@
   // שם הסדרן כמו באנשי הקשר בטלפון (נשאר בטלפון), ואם אין: השם מהקבוצה
   const contactName = new Map();
   window.addEventListener('focus', () => contactName.clear());
-  function dispatcherName(ride) {
+  function savedName(ride) {
     const phone = String(ride.contact || '');
-    if (phone && native.contactNames && native.contactsAllowed && native.contactsAllowed()) {
-      if (!contactName.has(phone)) {
-        try {
-          contactName.set(phone, JSON.parse(native.contactNames(JSON.stringify([phone])))[phone] || '');
-        } catch {
-          contactName.set(phone, '');
-        }
+    if (!phone || !native.contactNames || !native.contactsAllowed || !native.contactsAllowed()) return '';
+    if (!contactName.has(phone)) {
+      try {
+        contactName.set(phone, JSON.parse(native.contactNames(JSON.stringify([phone])))[phone] || '');
+      } catch {
+        contactName.set(phone, '');
       }
-      if (contactName.get(phone)) return contactName.get(phone);
     }
-    return ride.dispatcher || '';
+    return contactName.get(phone);
+  }
+  const dispatcherName = (ride) => savedName(ride) || ride.dispatcher || '';
+  // סימן קטן ליד שם ששמור אצל הנהג באנשי הקשר
+  function savedMark() {
+    const mark = h('span', { className: 'saved-mark', title: 'שמור אצלך באנשי הקשר' }, icon('contact'));
+    mark.setAttribute('role', 'img');
+    mark.setAttribute('aria-label', 'שמור באנשי הקשר');
+    return mark;
   }
 
   // הקראה
@@ -655,7 +662,7 @@
     const card = h('article', { className: `ride${opts.full ? ' full' : ''}${telegram ? ' tg' : ''}` },
       telegram ? h('div', { className: 'source-tag' }, '✈️ טלגרם') : null,
       h('div', { className: 'top' },
-        button(`${ride.favorite ? '⭐ ' : ''}${dispatcherName(ride) ? `${ride.group} · ${dispatcherName(ride)}` : ride.group}`, () => groupSheet(ride), 'group group-link', `הקבוצה ${ride.group}`),
+        button([`${ride.favorite ? '⭐ ' : ''}${dispatcherName(ride) ? `${ride.group} · ${dispatcherName(ride)}` : ride.group}`, savedName(ride) ? savedMark() : null], () => groupSheet(ride), 'group group-link', `הקבוצה ${ride.group}`),
         h('span', { className: ride.status === 'new' && Date.now() - ride.at < 120000 ? 'age fresh' : 'age' }, at)),
       route || price
         ? h('div', { className: 'headline' },
@@ -1378,7 +1385,7 @@
   }
 
   const shared = {
-    h, icon, button, toggle, segments, toast, sheet, closeSheet, native, api, secure, local, clock, device,
+    h, icon, button, toggle, segments, toast, sheet, closeSheet, native, api, secure, local, clock, device, savedMark,
     pref, setPref, applySize, render, load, layout, toggleSpeech, voiceHelp, speak, rideCard,
     chatList: () => chats.list(),
     secure: (op, args) => secure(op, args),
