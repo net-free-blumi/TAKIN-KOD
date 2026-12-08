@@ -287,6 +287,8 @@ export function describeRoute(fullText, { group = "" } = {}) {
     kind: addr.kind,
     pickup,
     pickupLabel: addr.pickup?.label || "",
+    // העיר של האיסוף לאפליקציה (pickupCity לא נשלח לטלפון)
+    pickupTown: addr.fromCity || "",
     pickupHood: addr.pickup?.hood || "",
     dropLabel: addr.drop?.label || "",
     dropHood: addr.drop?.hood || "",
