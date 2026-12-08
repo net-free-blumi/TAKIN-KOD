@@ -2,8 +2,11 @@
 // המקור: OpenStreetMap דרך Overpass. רץ על מחשב עם אינטרנט פתוח, לא בשרת:
 //   node tools/build-street-points.mjs            (כל הערים)
 //   node tools/build-street-points.mjs "בית שמש"  (עיר אחת, מתמזג עם הקובץ הקיים)
-// הפלט: { "בית שמש": { "נהר הירדן": { c: [lat, lng], h: { "12": [lat, lng] } } } }
+// הפלט: { "בית שמש": { "נהר הירדן": { c: [lat, lng], h: { "12": [lat, lng] } }, ... }, "_poi": {...}, "_towns": {...} }
 // c = נקודה על הרחוב עצמו (קטע הרחוב הקרוב למרכז שלו), h = בתים עם מספר.
+// _poi: { "בית שמש": { "קניון נעימי": [lat, lng] } } מקומות עם שם (קניונים, בתי חולים, תחנות, שכונות)
+// _towns: { "צרעה": [lat, lng] } מרכז של כל יישוב בארץ, כדי שתמיד יהיה מיקום
+//   node tools/build-street-points.mjs towns   (רק היישובים)
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -58,14 +61,21 @@ area["boundary"="administrative"]["name"="${osmName}"]->.a;
 way(area.a)["highway"]["name"];
 out center tags;
 nwr(area.a)["addr:housenumber"]["addr:street"];
+out center tags;
+nwr(area.a)["name"][~"^(amenity|shop|railway|place|leisure|tourism|healthcare|public_transport|landuse)$"~"."];
 out center tags;`;
   const data = await overpass(query);
   const segments = new Map(); // רחוב -> נקודות של קטעים
   const houses = new Map(); // רחוב -> מספר -> נקודה
+  const poi = {};
   for (const el of data.elements || []) {
     const p = point(el);
     if (!p) continue;
     const tags = el.tags || {};
+    if (!tags.highway && !tags["addr:housenumber"] && tags.name) {
+      for (const n of names(tags)) if (!poi[n]) poi[n] = [round(p[0]), round(p[1])];
+      continue;
+    }
     if (tags.highway && el.type === "way") {
       for (const n of names(tags)) {
         if (!segments.has(n)) segments.set(n, []);
@@ -96,15 +106,35 @@ out center tags;`;
     }
     result[street].h = h;
   }
-  return result;
+  return { streets: result, poi };
+}
+
+async function buildTowns() {
+  const data = await overpass(`[out:json][timeout:300];
+area["ISO3166-1"="IL"]->.il;
+(node(area.il)["place"~"^(city|town|village|hamlet|suburb|neighbourhood)$"]["name"];);
+out tags;`);
+  const towns = {};
+  for (const el of data.elements || []) {
+    if (!["city", "town", "village", "hamlet"].includes(el.tags?.place)) continue;
+    for (const n of names(el.tags)) if (!towns[n]) towns[n] = [round(el.lat), round(el.lon)];
+  }
+  return towns;
 }
 
 const only = process.argv[2];
 const out = fs.existsSync(OUT) ? JSON.parse(fs.readFileSync(OUT, "utf8")) : {};
 out._note = "נוצר ע\"י tools/build-street-points.mjs מ-OpenStreetMap (ODbL). לא לערוך ביד.";
+if (!only || only === "towns") {
+  const towns = await buildTowns();
+  console.log("יישובים:", Object.keys(towns).length);
+  if (Object.keys(towns).length) out._towns = towns;
+}
+out._poi = out._poi || {};
 for (const [city, osmName] of Object.entries(CITIES)) {
   if (only && only !== city) continue;
-  const streets = await buildCity(city, osmName);
+  const { streets, poi } = await buildCity(city, osmName);
+  out._poi[city] = poi;
   const count = Object.keys(streets).length;
   const houseCount = Object.values(streets).reduce((s, v) => s + Object.keys(v.h || {}).length, 0);
   if (!count) {
@@ -112,7 +142,7 @@ for (const [city, osmName] of Object.entries(CITIES)) {
     continue;
   }
   out[city] = streets;
-  console.log(`${city}: ${count} רחובות, ${houseCount} בתים`);
+  console.log(`${city}: ${count} רחובות, ${houseCount} בתים, ${Object.keys(poi).length} מקומות`);
   // לא להעמיס על השרת החינמי
   await new Promise((r) => setTimeout(r, 5000));
 }
