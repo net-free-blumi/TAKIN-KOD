@@ -690,7 +690,10 @@
 
   function rideCard(ride, opts = {}) {
     const actions = [];
-    if (ride.status === 'new' && ride.canClaim) {
+    if (ride.status === 'new' && ride.canClaim && ride.claimLink && native.openClaimLink) {
+      // תופסים דרך הקישור של התחנה: כפתור אחד, בלי "לפרטי" ובלי זמן הגעה
+      actions.push(button('ת', () => claimByLink(ride), 'primary main', 'תפיסה דרך הקישור'));
+    } else if (ride.status === 'new' && ride.canClaim) {
       const text = state.me?.filters?.claimText;
       actions.push(
         button(text && text !== 'תן' ? text : 'ת', () => claim(ride), 'primary main'),
@@ -749,7 +752,7 @@
         : distance ? h('div', { className: 'distance' }, icon('pin'), distance)
           : live && ride.pickup && locationWaiting() ? h('div', { className: 'distance waiting' }, icon('pin'), 'מחפש את המיקום שלך...') : null,
       real && !real.exact && ride.pickup?.precision !== 'zone' ? h('p', { className: 'distance-note' }, 'עד מרכז השכונה. הכתובת המדויקת לא נמצאה') : null,
-      ride.manual ? null : opts.full ? h('p', { className: 'ride-text' }, ride.text) : rideText(ride.text),
+      ride.manual ? null : opts.full ? h('p', { className: 'ride-text' }, plainText(ride.text)) : rideText(ride.text),
       ride.note ? h('p', { className: 'note' }, ride.note) : null,
       ride.fee && (ride.status === 'got' || ride.status === 'done') ? h('p', { className: 'note fee-note' }, `✂️ ${log.feeText(ride)}`) : null,
       STATUS[ride.status] ? h('div', { className: `state ${ride.status}` }, ride.approvedAt && ride.status === 'got' ? '✅ הסדרן אישר לך' : STATUS[ride.status]) : null,
@@ -897,12 +900,13 @@
       button('ביטול', closeSheet, 'link wide'));
   }
 
-  // הקראה מהכפתור: רק מאיפה לאן והמחיר, כמו בהתראה. לא כל ההודעה
+  // הקראה מהכפתור: כמו בהתראה, לפי המצב שנבחר (עם פרטים / בלי פרטים), והמחיר
   function shortSpeech(ride) {
-    const route = ride.spoken || (ride.checked && ride.from && ride.to && ride.from !== ride.to ? `מ${ride.from} ל${ride.to}` : '');
-    const price = ride.checked && ride.price ? `, ${ride.price} שקל` : '';
+    const said = device().speechMode === 'short' ? ride.spoken : ride.spokenDetail || ride.spoken;
+    const route = said || (ride.checked && ride.from && ride.to && ride.from !== ride.to ? `מ${ride.from} ל${ride.to}` : '');
+    const price = ride.checked && ride.price ? `. ${ride.price} שקלים` : '';
     if (route) return route + price;
-    return String(ride.text || '').split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 2).join('. ').slice(0, 120);
+    return plainText(ride.text).split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 2).join('. ').slice(0, 120);
   }
 
   function reportRideSheet(ride) {
@@ -933,9 +937,12 @@
     render();
   }
 
+  // סימני הדגשה של טלגרם ווואטסאפ (**מודגש**, __נטוי__, ~~מחוק~~) לא מוצגים ככוכביות
+  const plainText = (text) => String(text || '').replace(/(\*\*|__|~~)(.+?)\1/g, '$2').replace(/\*\*|__/g, '');
+
   // טקסט מקוצר לפי ההגדרות. לחיצה פותחת את כולו
   function rideText(text) {
-    const el = h('p', { className: 'ride-text clamp' }, text);
+    const el = h('p', { className: 'ride-text clamp' }, plainText(text));
     el.onclick = () => el.classList.toggle('open');
     return el;
   }
@@ -949,6 +956,23 @@
       closeSheet();
       native.dismiss(ride.id);
       toast('הבקשה נשלחה. היא ב"הנסיעות שלי".');
+      await load();
+    } finally {
+      busyRides.delete(ride.id);
+    }
+  }
+
+  // נסיעה עם קישור: פותחים את הקישור (וואטסאפ או טלגרם של הבוט), ומסמנים שביקשת
+  async function claimByLink(ride) {
+    if (busyRides.has(ride.id)) return;
+    busyRides.add(ride.id);
+    try {
+      native.stopSpeaking();
+      native.openClaimLink(ride.claimLink);
+      await api('POST', '/rides/claim', { id: ride.id, viaLink: true });
+      closeSheet();
+      native.dismiss(ride.id);
+      toast('נפתח הקישור לתפיסה. הנסיעה ב"הנסיעות שלי".');
       await load();
     } finally {
       busyRides.delete(ride.id);

@@ -1051,6 +1051,14 @@ export function createDriverApp({
       const ride = findRide(device.phone, body.id);
       if (ride.status !== "new") throw new AppError(409, "כבר נשלחה בקשה על הנסיעה הזו");
       if (now() - ride.at >= CLAIM_WINDOW_MS) throw new AppError(410, "הנסיעה ישנה מדי, אי אפשר לבקש אותה");
+      // נסיעה עם קישור: הנהג לחץ על הקישור בטלפון. רק מסמנים שביקש, בלי לשלוח כלום
+      if (body.viaLink === true) {
+        if (!ride.claimLink) throw new AppError(400, "לנסיעה הזו אין קישור");
+        ride.status = "requested";
+        ride.requestedAt = now();
+        store.changed(device.phone);
+        return { ride: publicRide(ride) };
+      }
       if (!ride.alertId) throw new AppError(409, "הנסיעה עדיין נקלטת. נסה שוב בעוד רגע.");
       let claimText = readFilters(store.driver(device.phone).filters).claimText;
       if (body.minutes !== undefined) {

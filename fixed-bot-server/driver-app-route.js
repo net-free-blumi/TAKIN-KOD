@@ -5,12 +5,14 @@ import { extractPrice, findPlaces, internalCityOf, normalizeText, stripStationAn
 import { BEIT_SHEMESH_ZONES, detectNeighborhood, generateWazeUrl } from "./geo-helper.js";
 import { pickupPoint } from "./driver-app-geo.js";
 import { findExtraPlaces } from "./driver-app-places.js";
-import { rideAddress } from "./driver-app-address.js";
+import { rideAddress, rideLines } from "./driver-app-address.js";
 
 const MAX_CORE_LINES = 4;
 const MAX_SPOKEN_WORDS = 8;
 // הקראה מפורטת: כתובת, שכונה ויעד. האפליקציה חותכת אחרי 10 מילים
 const MAX_DETAIL_WORDS = 10;
+// הקראה עם פרטים: עד כ-8 שניות
+const MAX_SPEECH_WORDS = 22;
 const MAX_FULL_LINES = 3;
 // שורה של פסים בלבד ("➖➖➖", "-----", "━━━") מפרידה בין הנסיעה לפרסומת
 const SEPARATOR = /^[^\p{L}\p{N}]{3,}$/u;
@@ -233,25 +235,93 @@ function spokenDetail(core, from, to, places) {
   return words(line, MAX_DETAIL_WORDS).replace(/[\s,]+$/, "");
 }
 
-// להקראה: בלי גרש ("רמה ד'" נקרא "רמה ד")
-const spokenLabel = (s) => String(s || "").replace(/['׳]/g, "").replace(/\s+/g, " ").trim();
+// ---------- הקראה בקול ----------
+// שני מצבים: בלי פרטים ("מבית שמש לירושלים") ועם פרטים (איסוף, יעד, זמן ורכב).
+// רק מה שהנהג צריך: בלי תחנה, סדרן, "ללא פון", "לבקש פה" ומילים מיותרות.
 
-/** הקראה מפורטת לפי הכתובת שזוהתה: "ריש לקיש 12, רמה ד, לרמה ב" */
-function addressSpoken(addr) {
+// אות של שכונה נקראת בשמה: "רמה ד'" = "רמה דלת"
+const LETTER = { א: "אלף", ב: "בית", ג: "גימל", ד: "דלת", ה: "הא" };
+const spokenLabel = (s) => String(s || "")
+  .replace(/(^|\s)(רמה|רמת)\s+([א-ה])['׳]?(\d?)(?=$|[\s,.)])/g, (m, pre, w, l, d) => `${pre}${w} ${LETTER[l]}${d ? ` ${d}` : ""}`)
+  .replace(/^([א-ה])['׳]?(\d?)$/, (m, l, d) => `${LETTER[l]}${d ? ` ${d}` : ""}`)
+  .replace(/["״]/g, "")
+  .replace(/['׳]/g, "")
+  .replace(/[()]/g, " ")
+  .replace(/\s+/g, " ")
+  .trim();
+const speakCity = (c) => (c === 'נתב"ג' || c === "נתבג" ? "נמל התעופה" : spokenLabel(c));
+
+const WHEN_SPOKEN = {
+  at: (w) => `בשעה ${w.label.replace(/^0(\d)/, "$1")}`,
+  in: (w) => w.label.replace("דק'", "דקות"),
+  now: () => "מיידי",
+  soon: () => "בעוד זמן קצר",
+  time: () => "יש זמן",
+  later: () => "מחר",
+};
+
+// פרטים שחשובים לנהג: גודל רכב, נהגת, משלוח, מטען
+function rideExtras(text) {
+  // רק השורות של הנסיעה הראשונה: עד שורה של נסיעה נוספת (עיר ומחיר)
+  const all = rideLines(text).slice(0, 6);
+  const first = all.findIndex((l) => findPlaces(l).some((p) => p.kind === "alias"));
+  const next = all.findIndex((l, i) => i > first && first >= 0 && findPlaces(l).some((p) => p.kind === "alias") && /(?<![\d:.])\d{2,3}(?![\d:])/.test(l));
+  const lines = all.slice(0, next > 0 ? next : all.length).join(" \n ");
+  const n = normalizeText(lines);
+  const out = [];
+  const seats = lines.match(/(?:^|[^\d])([4-9]|1[0-9])\s*(?:מק(?:ומות)?|מושבים|קטן|גדול)(?=$|[^א-ת])/);
+  if (seats) out.push(`רכב ${seats[1]} מקומות`);
+  else if (/(^|\s)(מיניק|מיניבוס|מיני בוס|ואן)(\s|$)/.test(n)) out.push("מיניבוס");
+  if (/(^|\s)(נהגת|נהגות)(\s|$)/.test(n)) out.push("נהגת בלבד");
+  if (/(^|\s)(משלוח|חבילה)(\s|$)/.test(n)) out.push("משלוח");
+  if (/(^|\s)(מטען|מזוודות|מזוודה)(\s|$)/.test(n)) out.push("עם מטען");
+  if (/(^|\s)(כסא גלגלים|כיסא גלגלים)(\s|$)/.test(n)) out.push("כסא גלגלים");
+  if (/(^|\s)(תינוק|תינוקות|סלקל|כסא תינוק)(\s|$)/.test(n)) out.push("עם תינוק");
+  return out;
+}
+
+const placeOf = (s) => (s?.label ? [spokenLabel(s.label), s.hood ? spokenLabel(s.hood) : ""].filter(Boolean).join(", ") : "");
+const sentence = (parts) => parts.filter(Boolean).join(". ").replace(/\s+/g, " ").trim();
+
+/** בלי פרטים: רק מאיפה לאן. "פנימי בית שמש, מרמה דלת לרמה בית", "מבית שמש לירושלים" */
+function addressShort(addr) {
+  const p = addr.pickup?.label ? spokenLabel(addr.pickup.label) : "";
+  const d = addr.drop?.label ? spokenLabel(addr.drop.label) : "";
+  if (addr.kind === "internal") {
+    const head = `פנימי ${speakCity(addr.fromCity)}`;
+    if (addr.drop?.inside) return words(`${head}, ${d}`, MAX_SPOKEN_WORDS + 2);
+    if (p && d) return words(`${head}, מ${p} ל${d}`, MAX_SPOKEN_WORDS + 4);
+    return words(p ? `${head}, ${p}` : head, MAX_SPOKEN_WORDS + 2);
+  }
+  if (addr.kind === "intercity" && addr.fromCity && addr.toCity) return `מ${speakCity(addr.fromCity)} ל${speakCity(addr.toCity)}`;
+  if (addr.kind === "intercity" && addr.fromLabel && addr.toLabel) return `מ${spokenLabel(addr.fromLabel)} ל${spokenLabel(addr.toLabel)}`;
+  return "";
+}
+
+/** עם פרטים: "מבית שמש לירושלים, נווה יעקב. איסוף מבן צבי. יש זמן. רכב 7 מקומות" */
+function addressSpoken(addr, text) {
   const p = addr.pickup;
   const d = addr.drop;
-  const pickup = [p?.label, p?.hood].filter(Boolean).map(spokenLabel);
+  // "מיידי" שלא נכתב (ברירת המחדל) מוצג בכרטיס אבל לא מוקרא
+  const when = addr.when && !addr.when.implied && WHEN_SPOKEN[addr.when.kind] ? WHEN_SPOKEN[addr.when.kind](addr.when) : "";
+  const extras = rideExtras(text);
+  let parts;
   if (addr.kind === "internal") {
-    if (!pickup.length && !d?.label) return "";
-    if (!pickup.length) pickup.push(`פנימי ${addr.fromCity}`);
-    const dest = d?.label ? (d.inside ? spokenLabel(d.label) : `ל${spokenLabel(d.label)}`) : "";
-    return words([...pickup, dest].filter(Boolean).join(", "), MAX_DETAIL_WORDS).replace(/[\s,]+$/, "");
-  }
-  if (addr.kind === "intercity" && addr.fromCity && addr.toCity) {
-    const target = d?.label && d.label !== addr.toCity ? `ל${addr.toCity} ${spokenLabel(d.label)}` : `ל${addr.toCity}`;
-    return words([...pickup, `${addr.fromCity} ${target}`].join(", "), MAX_DETAIL_WORDS).replace(/[\s,]+$/, "");
-  }
-  return "";
+    const head = `פנימי ${speakCity(addr.fromCity)}`;
+    const from = placeOf(p);
+    const to = d?.label ? (d.inside ? spokenLabel(d.label) : `ל${placeOf(d)}`) : "";
+    if (!from && !to) parts = [head];
+    else if (d?.inside && (!from || spokenLabel(d.label) === `בתוך ${from}`)) parts = [head, spokenLabel(d.label)];
+    // "מנהר הדן, רמה דלת, לרמה בית": פסיק רק כשיש שכונה באמצע
+    else parts = [head, [from ? `מ${from}${p?.hood ? "," : ""}` : "", to].filter(Boolean).join(" ")];
+  } else if (addr.kind === "intercity" && addr.fromCity && addr.toCity) {
+    const target = d?.label && d.label !== addr.toCity ? `, ${placeOf(d)}` : "";
+    parts = [`מ${speakCity(addr.fromCity)} ל${speakCity(addr.toCity)}${target}`, p?.label ? `איסוף מ${placeOf(p)}` : ""];
+  } else if (addr.kind === "intercity" && addr.fromLabel && addr.toLabel) {
+    // יישוב שהבוט לא מכיר: "מברקת לבני ברק"
+    parts = [`מ${spokenLabel(addr.fromLabel)} ל${spokenLabel(addr.toLabel)}`];
+  } else return "";
+  return words(sentence([...parts, when, ...extras]), MAX_SPEECH_WORDS).replace(/[\s,.]+$/, "");
 }
 
 /** קישור Waze: לנקודה המדויקת כשיש רחוב או בית, אחרת חיפוש לפי הכתובת והעיר */
@@ -262,6 +332,19 @@ function wazeFor(addr) {
   const label = p.label && p.precision !== "text" ? p.label : p.label && p.kind === "text" ? p.label : "";
   if (!label && !addr.fromCity) return null;
   return generateWazeUrl(label.replace(/['׳]/g, ""), addr.fromCity || "");
+}
+
+/**
+ * קישור שדרכו תופסים את הנסיעה (בוט של תחנה): wa.me/<מספר>?text=... או t.me/<בוט>?start=...
+ * בנסיעה כזו לא כותבים "ת" בקבוצה או בפרטי, אלא לוחצים על הקישור
+ */
+export function claimLinkOf(rawText) {
+  const text = String(rawText || "");
+  const wa = text.match(/(?:https?:\/\/)?(?:api\.)?wa\.me\/(\d{9,15})\?text=([^\s]+)/i);
+  if (wa) return `https://wa.me/${wa[1]}?text=${wa[2]}`;
+  const tg = text.match(/(?:https?:\/\/)?t\.me\/([A-Za-z0-9_]{3,64}bot)\?start=([A-Za-z0-9_-]{1,64})/i);
+  if (tg) return `https://t.me/${tg[1]}?start=${tg[2]}`;
+  return null;
 }
 
 export function describeRoute(fullText, { group = "" } = {}) {
@@ -277,7 +360,8 @@ export function describeRoute(fullText, { group = "" } = {}) {
   const pickup = point
     ? { lat: point.lat, lng: point.lng, precision: addr.pickup.precision, ...(point.precision === "city" ? { approx: true } : {}) }
     : base.pickup;
-  const spoken = addressSpoken(addr);
+  const spoken = addressSpoken(addr, fullText);
+  const short = addressShort(addr);
   return {
     ...base,
     // האפליקציה הישנה מציגה "מ ← ל", ולכן גם בהם הכתובת המלאה
@@ -299,7 +383,10 @@ export function describeRoute(fullText, { group = "" } = {}) {
     waze: wazeFor(addr) || base.waze,
     pickupCity: addr.fromCity || base.pickupCity,
     dropCity: addr.toCity || base.dropCity,
+    spoken: short || base.spoken,
     spokenDetail: spoken || base.spokenDetail,
+    // מצב "ההודעה" הישן: עכשיו כמו "עם פרטים", בלי שורות מיותרות
+    spokenFull: spoken || base.spokenFull,
   };
 }
 

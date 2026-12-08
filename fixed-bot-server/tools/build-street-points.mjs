@@ -125,10 +125,11 @@ async function buildTowns() {
   const data = await overpass(`[out:json][timeout:300];
 area["ISO3166-1"="IL"]->.il;
 (node(area.il)["place"~"^(city|town|village|hamlet|suburb|neighbourhood)$"]["name"];);
-out tags;`);
+out;`);
   const towns = {};
   for (const el of data.elements || []) {
     if (!["city", "town", "village", "hamlet"].includes(el.tags?.place)) continue;
+    if (!Number.isFinite(el.lat)) continue;
     for (const n of names(el.tags)) if (!towns[n]) towns[n] = [round(el.lat), round(el.lon)];
   }
   return towns;
