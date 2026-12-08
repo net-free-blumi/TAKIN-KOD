@@ -279,6 +279,7 @@ export const telegramChatId = (bot) => {
   const name = String(bot || "").replace(/^@/, "").toLowerCase();
   return /^[a-z][a-z0-9_]{3,40}$/.test(name) ? `${TG_PREFIX}${name}` : null;
 };
+const isTelegramPerson = (id) => /^tg:u\d+$/.test(String(id || ""));
 export const isTelegramChat = (id) => typeof id === "string" && id.startsWith(TG_PREFIX) && telegramChatId(id.slice(TG_PREFIX.length)) === id;
 const MAX_TG_BUTTONS = 12;
 
@@ -715,8 +716,10 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
         return true;
       }
 
-      if (!Object.hasOwn(d.chats, id) || !recentlyActive(d, id)) return false;
-      const chat = d.chats[id];
+      // אדם בטלגרם (tg:u<מזהה>): כמו וואטסאפ, לפי אותה הגדרה (חיפוש פעיל או "תמיד"). בוט: רק כשהצ'אט פעיל
+      const person = isTelegramPerson(id);
+      if (!(Object.hasOwn(d.chats, id) && recentlyActive(d, id)) && !(person && accepting(phone))) return false;
+      const chat = chatOf(d, id);
       if (event.name && !chat.name) chat.name = String(event.name).slice(0, 60);
       const me = Boolean(event.me);
       const existing = chat.messages.find((x) => x.id === msgId);
@@ -776,6 +779,7 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
     const id = telegramChatId(bot);
     if (!phone || !id || !keysFor(phone)) return false;
     const d = data(phone);
+    if (isTelegramPerson(id) && accepting(phone)) return true;
     return Object.hasOwn(d.chats, id) && recentlyActive(d, id);
   }
   const keysFor = (phone) => [...keys.values()].some((r) => r.phone === phone);

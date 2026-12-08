@@ -595,6 +595,27 @@ test("הודעות פרטיות רק בזמן חיפוש: בלי חיפוש לא
   }
 });
 
+test("טלגרם: הודעה פרטית מאדם לפי אותה הגדרה כמו וואטסאפ, ובוט רק בצ'אט פעיל", async () => {
+  let searching = false;
+  const env = pairChats({ downloadMedia: async () => Buffer.from("x"), acceptPrivate: () => searching });
+  try {
+    const at = Date.now();
+    const msg = (bot, id, text) => env.chats.telegramEvent(PHONE, { kind: "message", bot, id, at, text, name: "יוסי" });
+    assert.equal(env.chats.telegramActive(PHONE, "u777"), false);
+    assert.equal(msg("u777", 1, "היי"), false);
+    searching = true;
+    assert.equal(env.chats.telegramActive(PHONE, "u777"), true);
+    assert.equal(msg("u777", 2, "יש לך נסיעה?"), true);
+    // בוט בלי צ'אט פעיל לא נכנס גם בזמן חיפוש
+    assert.equal(env.chats.telegramActive(PHONE, "somestationbot"), false);
+    assert.equal(msg("somestationbot", 3, "פרסומת"), false);
+    const sync = await env.op("sync", { rev: 0, chat: "tg:u777" });
+    assert.deepEqual(sync.body.chat.messages.map((m) => m.text), ["יש לך נסיעה?"]);
+  } finally {
+    env.done();
+  }
+});
+
 test("תקלה בבדיקת החיפוש לא מפילה הודעות", async () => {
   const env = pairChats({ downloadMedia: async () => Buffer.from("x"), acceptPrivate: () => { throw new Error("x"); } });
   try {

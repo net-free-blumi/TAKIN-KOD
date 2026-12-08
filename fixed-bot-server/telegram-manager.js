@@ -1017,7 +1017,8 @@ export async function pollTelegramOnce(client, driverPhone, st) {
     let prev = st.lastTop.get(key);
     st.lastTop.set(key, top);
     // בוט: הצ'אט נפתח עכשיו באפליקציה. נקראות גם ההודעות האחרונות (כפילות נבלעת לפי המזהה)
-    if (prev === undefined && botName) prev = Math.max(0, top - 6);
+    // אדם (u<מזהה>): כמו וואטסאפ, רק הודעות חדשות מעכשיו, בלי השלמה של ישנות
+    if (prev === undefined && botName && !/^u\d+$/.test(botName)) prev = Math.max(0, top - 6);
     // פעם ראשונה שרואים את הקבוצה: רק נקודת התחלה, בלי לשלוח הודעות ישנות
     if (prev === undefined || top <= prev) continue;
     if (!botName && isBotAlertGroupTitle(d.title || d.name)) continue;
