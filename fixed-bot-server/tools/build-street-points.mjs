@@ -2,7 +2,7 @@
 // המקור: OpenStreetMap דרך Overpass. רץ על מחשב עם אינטרנט פתוח, לא בשרת:
 //   node tools/build-street-points.mjs            (כל הערים)
 //   node tools/build-street-points.mjs "בית שמש"  (עיר אחת, מתמזג עם הקובץ הקיים)
-// הפלט: { "בית שמש": { "נהר הירדן": { c: [lat, lng], h: { "12": [lat, lng] } }, ... }, "_poi": {...}, "_towns": {...} }
+// הפלט (תיקיית street-points, קובץ לכל עיר): { "בית שמש": { "נהר הירדן": { c: [lat, lng], h: { "12": [lat, lng] } }, ... }, "_poi": {...}, "_towns": {...} }
 // c = נקודה על הרחוב עצמו (קטע הרחוב הקרוב למרכז שלו), h = בתים עם מספר.
 // _poi: { "בית שמש": { "קניון נעימי": [lat, lng] } } מקומות עם שם (קניונים, בתי חולים, תחנות, שכונות)
 // _towns: { "צרעה": [lat, lng] } מרכז של כל יישוב בארץ, כדי שתמיד יהיה מיקום
@@ -12,17 +12,16 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const OUT = path.join(here, "..", "street-points.json");
+const OUT = path.join(here, "..", "street-points");
 
-// שם העיר בבוט -> השם של הגבול המוניציפלי ב-OSM
-const CITIES = {
-  "בית שמש": "בית שמש",
-  "ירושלים": "ירושלים",
-  "בני ברק": "בני ברק",
-  "מודיעין עילית": "מודיעין עילית",
-  "ביתר עילית": "ביתר עילית",
-  "אלעד": "אלעד",
-};
+// כל הערים שהבוט מכיר (cities.json). שם אחר ב-OSM: כאן
+const OSM_NAME = { "תל אביב": "תל אביב-יפו", "מודיעין": "מודיעין-מכבים-רעות", "פתח תקווה": "פתח תקווה" };
+// לא עיר עם רחובות: אזור, שדה תעופה, בית חולים, או שכונה של ירושלים
+const SKIP = new Set(['נתב"ג', "שומרון", "גוש עציון", "ים המלח", "אסף הרופא", "עין כרם"]);
+// בתים עם מספר: רק בערים שהנהגים עובדים בהן הכי הרבה (כדי שהקבצים לא יהיו ענקיים)
+const HOUSES = new Set(["בית שמש", "ירושלים", "בני ברק", "מודיעין עילית", "ביתר עילית", "אלעד", "טלזסטון", "גבעת זאב", "פתח תקווה", "אשדוד", "צפת", "טבריה", "רכסים", "עמנואל", "חריש", "קריית גת", "נתיבות", "אופקים"]);
+const cityList = JSON.parse(fs.readFileSync(path.join(here, "..", "cities.json"), "utf8")).cities.map((c) => c.name);
+const CITIES = Object.fromEntries([...new Set(cityList)].filter((c) => !SKIP.has(c)).map((c) => [c, OSM_NAME[c] || c]));
 const SERVERS = [
   "https://overpass-api.de/api/interpreter",
   "https://overpass.kumi.systems/api/interpreter",
@@ -55,16 +54,24 @@ const point = (el) => (el.center ? [el.center.lat, el.center.lon] : Number.isFin
 const names = (tags) => [...new Set([tags["name:he"], tags.name, tags.old_name, tags.alt_name].filter(Boolean).flatMap((n) => n.split(";")).map(clean))]
   .filter((n) => /[א-ת]/.test(n));
 
-async function buildCity(city, osmName) {
-  const query = `[out:json][timeout:300];
-area["boundary"="administrative"]["name"="${osmName}"]->.a;
-way(area.a)["highway"]["name"];
+function cityQuery(osmName, houses, around = 0) {
+  // גבול מוניציפלי, ובלעדיו (יישוב קטן) 2.5 ק"מ סביב הנקודה של היישוב
+  const scope = around ? `(around.c:${around})` : "(area.a)";
+  const head = around
+    ? `node["place"~"^(city|town|village|hamlet)$"]["name"="${osmName}"]->.c;`
+    : `area["boundary"="administrative"]["name"="${osmName}"]->.a;`;
+  return `[out:json][timeout:300];
+${head}
+way${scope}["highway"]["name"];
 out center tags;
-nwr(area.a)["addr:housenumber"]["addr:street"];
-out center tags;
-nwr(area.a)["name"][~"^(amenity|shop|railway|place|leisure|tourism|healthcare|public_transport|landuse)$"~"."];
+${houses ? `nwr${scope}["addr:housenumber"]["addr:street"];\nout center tags;` : ""}
+nwr${scope}["name"][~"^(amenity|shop|railway|place|leisure|tourism|healthcare|public_transport|landuse)$"~"."];
 out center tags;`;
-  const data = await overpass(query);
+}
+
+async function buildCity(city, osmName) {
+  let data = await overpass(cityQuery(osmName, HOUSES.has(city)));
+  if (!(data.elements || []).some((e) => e.tags?.highway)) data = await overpass(cityQuery(osmName, HOUSES.has(city), 2500));
   const segments = new Map(); // רחוב -> נקודות של קטעים
   const houses = new Map(); // רחוב -> מספר -> נקודה
   const poi = {};
@@ -122,29 +129,42 @@ out tags;`);
   return towns;
 }
 
-const only = process.argv[2];
-const out = fs.existsSync(OUT) ? JSON.parse(fs.readFileSync(OUT, "utf8")) : {};
-out._note = "נוצר ע\"י tools/build-street-points.mjs מ-OpenStreetMap (ODbL). לא לערוך ביד.";
-if (!only || only === "towns") {
+// קובץ לכל עיר: street-points/<עיר>.json = { streets, poi }, ו-_towns.json לכל היישובים.
+// ריצה חוזרת ממשיכה מאיפה שעצרה (עיר שכבר נבנתה לא נבנית שוב, אלא עם --force)
+const args = process.argv.slice(2);
+const force = args.includes("--force");
+const only = args.find((a) => !a.startsWith("--"));
+fs.mkdirSync(OUT, { recursive: true });
+const fileOf = (name) => path.join(OUT, `${name}.json`);
+const NOTE = "נוצר ע\"י tools/build-street-points.mjs מ-OpenStreetMap (ODbL). לא לערוך ביד.";
+if ((!only || only === "towns") && (force || only === "towns" || !fs.existsSync(fileOf("_towns")))) {
   const towns = await buildTowns();
   console.log("יישובים:", Object.keys(towns).length);
-  if (Object.keys(towns).length) out._towns = towns;
+  if (Object.keys(towns).length) fs.writeFileSync(fileOf("_towns"), JSON.stringify({ _note: NOTE, towns }));
 }
-out._poi = out._poi || {};
+let total = 0;
 for (const [city, osmName] of Object.entries(CITIES)) {
   if (only && only !== city) continue;
-  const { streets, poi } = await buildCity(city, osmName);
-  out._poi[city] = poi;
+  if (!only && !force && fs.existsSync(fileOf(city))) continue;
+  let built;
+  try {
+    built = await buildCity(city, osmName);
+  } catch (err) {
+    console.warn(`${city}: נכשל (${err.message}), ממשיך לעיר הבאה. אפשר להריץ שוב אחר כך`);
+    continue;
+  }
+  const { streets, poi } = built;
   const count = Object.keys(streets).length;
   const houseCount = Object.values(streets).reduce((s, v) => s + Object.keys(v.h || {}).length, 0);
   if (!count) {
     console.warn(`${city}: לא נמצאו רחובות, משאיר את מה שהיה`);
     continue;
   }
-  out[city] = streets;
+  fs.writeFileSync(fileOf(city), JSON.stringify({ _note: NOTE, streets, poi }));
+  total++;
   console.log(`${city}: ${count} רחובות, ${houseCount} בתים, ${Object.keys(poi).length} מקומות`);
   // לא להעמיס על השרת החינמי
   await new Promise((r) => setTimeout(r, 5000));
 }
-fs.writeFileSync(OUT, JSON.stringify(out));
-console.log("נכתב", OUT, Math.round(fs.statSync(OUT).size / 1024), "KB");
+const size = fs.readdirSync(OUT).reduce((s, f) => s + fs.statSync(path.join(OUT, f)).size, 0);
+console.log(`נבנו ${total} ערים. סה"כ בתיקייה:`, Math.round(size / 1024), "KB");

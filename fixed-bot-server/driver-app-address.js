@@ -25,10 +25,18 @@ function load() {
     cities: readJson("cities.json", { cities: [] }),
     il: readJson("places-il.json", { towns: [] }),
     streets: readJson("streets-full.json", {}),
-    points: readJson("street-points.json", {}),
   };
   return data;
 }
+
+// נקודות אמיתיות מ-OpenStreetMap (tools/build-street-points.mjs): קובץ לכל עיר, נטען כשצריך
+const pointsCache = new Map();
+function cityPoints(city) {
+  if (!pointsCache.has(city)) pointsCache.set(city, readJson(path.join("street-points", `${city}.json`), { streets: {}, poi: {} }));
+  return pointsCache.get(city);
+}
+let townsCache = null;
+const towns = () => (townsCache ||= readJson(path.join("street-points", "_towns.json"), { towns: {} }).towns || {});
 
 // ---------- מילים ----------
 
@@ -90,7 +98,8 @@ function townOf(city) {
 
 function cityIndex(city) {
   if (indexCache.has(city)) return indexCache.get(city);
-  const { cities, streets, points } = load();
+  const { cities, streets } = load();
+  const pts = cityPoints(city);
   const byFirst = new Map();
   const byLoose = new Map();
   const add = (raw, kind, extra = {}, display = null) => {
@@ -119,9 +128,8 @@ function cityIndex(city) {
   for (const s of c?.streets || []) add(s, "street");
   for (const n of town?.neighborhoods || []) if (!/^\d+$/.test(n)) add(n, "hood");
   for (const n of c?.neighborhoods || []) add(n, "hood");
-  const cityPoints = points[city] || {};
-  for (const s of Object.keys(cityPoints)) add(s, "street");
-  for (const s of Object.keys(points._poi?.[city] || {})) add(s, "poi");
+  for (const s of Object.keys(pts.streets || {})) add(s, "street");
+  for (const s of Object.keys(pts.poi || {})) add(s, "poi");
   for (const [alias, official] of Object.entries(CITY_ALIASES_SPOTS[city] || {})) add(official, "hood", {}, null), add(alias, "hood", { alias: official }, official);
   if (city === "בית שמש") {
     for (const [s, zone] of Object.entries(STREET_TO_ZONE_MAP)) if (!/\d/.test(s) && !/^רמ/.test(s)) add(s, BS_SPOTS[s] ? "hood" : "street", { zone });
@@ -161,8 +169,8 @@ const PARENT_CITY = { "עין כרם": "ירושלים" };
 const pt = (p) => (p ? { lat: p[0], lng: p[1] } : null);
 
 function pointOf(city, entry, number) {
-  const points = load().points;
-  const streets = points[city] || {};
+  const pts = cityPoints(city);
+  const streets = pts.streets || {};
   if (entry.kind === "street" || entry.kind === "hood") {
     const keys = [entry.name, entry.display, ...variants(entry.name)];
     let rec = null;
@@ -183,7 +191,7 @@ function pointOf(city, entry, number) {
       if (rec.c) return { ...pt(rec.c), precision: "street" };
     }
   }
-  const poi = points._poi?.[city] || {};
+  const poi = pts.poi || {};
   const poiHit = poi[entry.name] || poi[entry.display];
   if (poiHit) return { ...pt(poiHit), precision: "place" };
   const zone = entry.zone || (city === "בית שמש" ? STREET_TO_ZONE_MAP[entry.name] : null);
@@ -195,7 +203,7 @@ function pointOf(city, entry, number) {
 }
 
 export function cityPoint(city) {
-  const p = CITY_POINTS[city] || load().points._towns?.[city];
+  const p = CITY_POINTS[city] || towns()[city];
   return p ? { lat: p[0], lng: p[1], precision: "city", approx: true } : null;
 }
 
@@ -456,8 +464,8 @@ const MAJOR = ["ירושלים", "בני ברק", "בית שמש"];
 /** נקודה של יישוב לפי שם, גם יישוב שאין בבוט */
 function townPoint(name) {
   const n = normalizeText(name);
-  const towns = load().points._towns || {};
-  const hit = CITY_POINTS[name] || towns[name] || Object.entries(towns).find(([k]) => normalizeText(k) === n)?.[1];
+  const all = towns();
+  const hit = CITY_POINTS[name] || all[name] || Object.entries(all).find(([k]) => normalizeText(k) === n)?.[1];
   return hit ? { lat: hit[0], lng: hit[1], precision: "city" } : null;
 }
 
