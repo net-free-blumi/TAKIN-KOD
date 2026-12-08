@@ -4136,7 +4136,8 @@ const driverApp = createDriverApp({
   describeRide: (data) => {
     const text = data.cleanedText || data.rawText || "";
     const route = parseRideRoute(text, data.senderPhone);
-    const contact = [extractRequestPhone(data.rawText || text), route.dispatcherPhone, data.senderPhone].map(normalizeMobile).find(Boolean);
+    const requestPhone = extractRequestPhone(data.rawText || text);
+    const contact = [requestPhone, route.dispatcherPhone, data.senderPhone].map(normalizeMobile).find(Boolean);
     return {
       text,
       ...describeRoute(text, { group: data.groupName || "" }),
@@ -4148,6 +4149,12 @@ const driverApp = createDriverApp({
       groupJid: String(data.groupJid || "").endsWith("@g.us") ? data.groupJid : data.isTelegram ? telegramGroupKey(data.telegramChatId) : null,
       dispatcher: data.senderName || "",
       contact: contact || null,
+      // "לבקש במספר הזה בלבד" / "לבקש פה 05...": תופסים רק במספר הזה. באפליקציה רק "ת", בלי "לפרטי" ובלי קבוצה
+      ...(() => {
+        const raw = data.rawText || text;
+        const groupOnly = noPrivateRequest(raw, data.senderName || "");
+        return { requestOnly: !groupOnly && (Boolean(requestPhone) || privateRequestOnly(raw, data.senderName || "")), groupOnly };
+      })(),
       chatJid: data.senderJid && !String(data.senderJid).endsWith("@g.us") ? data.senderJid : null,
       contactIsSender: Boolean(contact) && contact === normalizeMobile(data.senderPhone),
       // למעקב באתר: איזה חיפוש תפס את הנסיעה ולמה

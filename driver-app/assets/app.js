@@ -766,6 +766,16 @@
       // תופסים רק דרך הקישור או הכפתור של התחנה: כפתור אחד, בלי "לפרטי" ובלי זמן הגעה.
       // השרת לוחץ בעצמו כשהוא יכול (כפתור בטלגרם, דרייבוט בוואטסאפ). אחרת הקישור נפתח בטלפון
       actions.push(button('ת', () => (ride.claimVia === 'server' ? claimViaServer(ride) : claimByLink(ride)), 'primary main', 'תפיסה דרך הקישור'));
+    } else if (ride.status === 'new' && ride.canClaim && ride.groupOnly) {
+      // "לבקש בקבוצה ולא באישי": רק תגובה בקבוצה, בלי "לפרטי"
+      const text = state.me?.filters?.claimText;
+      actions.push(
+        button(text && text !== 'תן' ? text : 'ת', () => claim(ride), 'primary main', 'תגובה בקבוצה בלבד'),
+        button(icon('timer'), () => claimSheet(ride), 'timer', 'זמן הגעה או טקסט חופשי'));
+    } else if (ride.status === 'new' && ride.canClaim && ride.requestOnly) {
+      // "לבקש במספר הזה בלבד": "ת" אחד שנשלח רק למספר שבנסיעה, לא בקבוצה
+      const text = state.me?.filters?.claimText;
+      actions.push(button(text && text !== 'תן' ? text : 'ת', () => claim(ride), 'primary main', 'נשלח רק למספר שבנסיעה'));
     } else if (ride.status === 'new' && ride.canClaim) {
       const text = state.me?.filters?.claimText;
       actions.push(
