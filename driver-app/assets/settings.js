@@ -239,7 +239,10 @@ window.createSettings = function createSettings(ctx) {
     };
     slider.onchange = () => {
       native.setSpeechVolume(Number(slider.value));
-      ctx.speak('בב ים 180 ש"ח');
+      // הדוגמה לפי ההגדרות: "טוק" במצב טוק, אחרת אותה הקראה כמו בנסיעה
+      const info = ctx.device();
+      if (info.alertSound === 'tok' && native.playTok) native.playTok();
+      else ctx.speak(sampleSpeech(info));
     };
     return slider;
   }
