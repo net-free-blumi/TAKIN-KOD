@@ -727,3 +727,4 @@ button.voice-play .icon { width: 22px; height: 22px; fill: currentColor; }
 .confirm-manual p { margin: 0; font-size: .9rem; }
 .setup { position: relative; }
 .setup-skip { position: absolute; top: 16px; inset-inline-end: 20px; padding: 4px 8px; }
+.whats-new { min-height: 0; padding: 0; font-size: inherit; }
