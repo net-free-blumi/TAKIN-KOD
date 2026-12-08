@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createRidePublisher, listNoForName, quotedIdOf, splitCustomerPhone, LIMITS } from "./ride-publisher.js";
+import { createRidePublisher, groupsWithPerson, listNoForName, quotedIdOf, splitCustomerPhone, LIMITS } from "./ride-publisher.js";
 
 let passed = 0;
 const tests = [];
@@ -886,6 +886,67 @@ test("מחיקה או שינוי שם של הרשימה בוואטסאפ: שוא
     assert.equal(t.events.filter((e) => e.type === "list-ask-delete").at(-1).reason, "renamed");
     t.pub.answer(PHONE, "delete", 2, "no");
     assert.equal(t.pub.getLists(PHONE)[1].groups.length, 1);
+  } finally {
+    t.cleanup();
+  }
+});
+
+test("קבוצות משותפות: לפי מספר או lid, וקודם הקבוצות שהנסיעה נשלחה אליהן", async () => {
+  const all = {
+    [G(1).id]: { id: G(1).id, subject: "קבוצה 1", participants: [{ id: "123456789012345@lid", phoneNumber: "972533333333@s.whatsapp.net" }] },
+    [G(2).id]: { id: G(2).id, subject: "קבוצה 2", participants: [{ id: "972533333333@s.whatsapp.net" }] },
+    [G(3).id]: { id: G(3).id, subject: "קבוצה 3", participants: [{ id: "999@lid" }] },
+    [G(4).id]: { id: G(4).id, subject: "אחרת", participants: [{ id: "123456789012345@lid" }] },
+  };
+  assert.deepEqual(groupsWithPerson(all, { phone: "972533333333" }).map((g) => g.name), ["קבוצה 1", "קבוצה 2"]);
+  assert.deepEqual(groupsWithPerson(all, { jid: "123456789012345@lid" }).map((g) => g.name), ["קבוצה 1", "אחרת"]);
+  assert.deepEqual(groupsWithPerson(all, {}), []);
+
+  let fetches = 0;
+  const sock = { sendMessage: async () => ({ key: { id: "M1" } }), groupFetchAllParticipating: async () => { fetches++; return all; } };
+  const t = setup({ sock });
+  try {
+    t.pub.setList(PHONE, 1, [G(1)]);
+    const job = t.pub.start(PHONE, { text: "שמש ים 180" });
+    await tick();
+    t.pub.onGroupMessage(PHONE, { ...reply("M1", { participant: "123456789012345@lid" }), groupJid: G(1).id, senderPhone: "972533333333" });
+    const out = await t.pub.sharedGroups(PHONE, job.id, 1);
+    assert.deepEqual(out.groups.map((g) => [g.name, g.sent]), [["קבוצה 1", true], ["אחרת", false], ["קבוצה 2", false]]);
+    assert.equal(out.requester.group, "קבוצה 1");
+    await t.pub.sharedGroups(PHONE, job.id, 1);
+    assert.equal(fetches, 1, "נשמר בזיכרון ולא שולף שוב");
+  } finally {
+    t.cleanup();
+  }
+});
+
+test("נ לשאר: לכל המבקשים חוץ ממי שקיבל, פעם אחת, עם ציטוט הבקשה", async () => {
+  const sent = [];
+  const sock = { sendMessage: async (jid, content, opts) => { sent.push({ jid, text: content.text, quoted: opts?.quoted }); return { key: { id: `M${sent.length}` } }; } };
+  const t = setup({ sock });
+  try {
+    t.pub.setList(PHONE, 1, [G(1)]);
+    const job = t.pub.start(PHONE, { text: "שמש ים 180\nריש לקיש 12" });
+    await tick();
+    t.pub.onGroupMessage(PHONE, { ...reply("M1"), groupJid: G(1).id, senderPhone: "972533333331" });
+    t.pub.onGroupMessage(PHONE, { ...reply("M1", { participant: "222@lid", name: "דוד", id: "R2" }), groupJid: G(1).id, senderPhone: "972533333332" });
+    t.pub.onPrivateMessage(PHONE, { message: { conversation: "ת" }, msgKey: { id: "P1" }, chatJid: "972533333333@s.whatsapp.net", senderPhone: "972533333333", senderName: "משה", text: "ת" });
+    await assert.rejects(t.pub.sendTaken(PHONE, job.id), /עוד לא נתת/);
+    await t.settle(t.pub.give(PHONE, job.id, 1));
+    assert.equal(t.pub.job(PHONE, job.id).takenPending, 2);
+    sent.length = 0;
+    const out = await t.settle(t.pub.sendTaken(PHONE, job.id));
+    assert.equal(out.sent, 2);
+    assert.deepEqual(sent.map((m) => m.jid), ["972533333332@s.whatsapp.net", "972533333333@s.whatsapp.net"]);
+    assert.equal(sent[0].text, "נ");
+    assert.equal(sent[0].quoted.key.id, "R2");
+    assert.equal(sent[0].quoted.key.remoteJid, G(1).id);
+    assert.match(sent[1].text, /^נ\n🚕 שמש ים 180$/);
+    assert.equal(out.job.takenPending, 0);
+    assert.equal(out.job.requesters[1].takenSent, true);
+    sent.length = 0;
+    assert.equal((await t.pub.sendTaken(PHONE, job.id)).sent, 0, "לא שולח פעמיים");
+    assert.equal(sent.length, 0);
   } finally {
     t.cleanup();
   }

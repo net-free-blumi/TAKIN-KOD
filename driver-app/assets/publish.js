@@ -180,11 +180,13 @@ window.createPublish = function createPublish(ctx) {
     }
     if (r.canChat) tools.push(button(icon('chat'), () => ctx.openPerson(job.id, r.n), 'more', `צ'אט עם ${r.name}`));
     if (r.phone) tools.push(button(icon('phone'), () => native.dial(local(r.phone)), 'more', `חייג ל${r.name}`));
+    if (r.phone || r.canChat) tools.push(button('👥', () => sharedGroupsSheet(job, r), 'more', `הקבוצות המשותפות עם ${r.name}`));
     const where = r.private ? (r.group ? `בפרטי, על ${r.group}` : 'בפרטי') : r.group;
     return h('div', { className: `requester ${r.status || 'new'}` },
       h('div', { className: 'requester-head' },
         h('strong', null, r.name),
-        r.status ? h('span', { className: `req-state ${r.status}` }, REQ_STATUS[r.status] + (r.thanked ? ' · 💰' : '')) : null),
+        r.status ? h('span', { className: `req-state ${r.status}` }, REQ_STATUS[r.status] + (r.thanked ? ' · 💰' : '')) : null,
+        r.takenSent ? h('span', { className: 'req-state' }, 'קיבל נ') : null),
       h('div', { className: 'muted' }, [r.phone ? local(r.phone) : '', where, ctx.clock(r.at)].filter(Boolean).join(' · ')),
       r.text ? h('div', { className: 'requester-text' }, `"${r.text}"`) : null,
       !r.quoted ? h('div', { className: 'muted' }, r.private
@@ -263,6 +265,34 @@ window.createPublish = function createPublish(ctx) {
   }
 
   // סגירה: הנסיעה גמורה, בלי תשלום ובלי הודעה לאף אחד. מבקשים חדשים כבר לא נקלטים
+  // באילו מהקבוצות שלך המבקש נמצא. קודם אלה שהנסיעה הזו נשלחה אליהן
+  async function sharedGroupsSheet(job, r) {
+    toast('בודק בקבוצות שלך...');
+    const { groups } = await api('POST', '/publish/shared-groups', { id: job.id, n: r.n });
+    const sent = groups.filter((g) => g.sent);
+    const rest = groups.filter((g) => !g.sent);
+    const list = (items) => h('ul', { className: 'shared-groups' }, items.map((g) => h('li', null, g.name)));
+    sheet(
+      h('h2', null, `👥 הקבוצות המשותפות עם ${r.name}`),
+      h('p', { className: 'muted' }, [r.phone ? local(r.phone) : '', r.group ? `ביקש מ: ${r.group}${r.private ? ' (בפרטי)' : ''}` : ''].filter(Boolean).join(' · ')),
+      groups.length ? null : h('p', null, r.phone ? 'לא מצאתי אותו באף קבוצה שלך.' : 'לא מצאתי אותו באף קבוצה שלך. המספר שלו מוסתר, אז ייתכן שפספסתי.'),
+      sent.length ? h('h3', null, `🚕 קיבלו את הנסיעה הזו (${sent.length})`) : null,
+      sent.length ? list(sent) : null,
+      rest.length ? h('h3', null, `${sent.length ? 'עוד קבוצות משותפות' : 'קבוצות משותפות'} (${rest.length})`) : null,
+      rest.length ? list(rest) : null,
+      button('סגור', closeSheet, 'wide'));
+  }
+
+  function takenSheet(job) {
+    confirmSheet(`לשלוח "נ" ל-${job.takenPending} מבקשים?`,
+      'כל מי שביקש ולא קיבל את הנסיעה יקבל ממך בפרטי "נ" (נתפס), עם ציטוט של הבקשה שלו. מי שקיבל את הנסיעה לא יקבל.',
+      '📢 כן, לשלוח', async () => {
+        const result = await api('POST', '/publish/taken', { id: job.id });
+        toast(result.failed ? `נשלח ל-${result.sent}. ל-${result.failed} לא הצלחתי` : `נשלח "נ" ל-${result.sent} מבקשים`);
+        await load();
+      });
+  }
+
   function closeJobSheet(job) {
     confirmSheet('לסגור את הנסיעה בלי תשלום?', 'לא נשלחת שום הודעה. מי שקיבל ממך את הנסיעה יסומן "ביצע", ומבקשים חדשים כבר לא ייקלטו.',
       '🔒 כן, לסגור', () => act('/publish/close', { id: job.id }, 'הנסיעה נסגרה'));
@@ -312,6 +342,7 @@ window.createPublish = function createPublish(ctx) {
     } else if (job.pending && !job.doneBy && !job.closed && Date.now() - job.createdAt < 3 * 60 * 60 * 1000) {
       tools.push(button(`▶️ המשך לשאר (${job.pending})`, () => act('/publish/continue', { id: job.id }, 'ממשיך לשאר הקבוצות'), 'primary'));
     }
+    if (job.takenPending) tools.push(button(`📢 נ לשאר (${job.takenPending})`, () => takenSheet(job)));
     tools.push(button(icon('more'), () => moreSheet(job), 'more', 'פעולות'));
     const info = [`נשלחה ל-${job.sent} מתוך ${total}`];
     if (failed) info.push(`${failed} לא קיבלו`);

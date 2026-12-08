@@ -38,6 +38,8 @@ export const CMD = {
   publishResume: "המשך הפצה",
   publishStop: "עצור הפצה",
   publishGive: "תן נסיעה",
+  publishShared: "קבוצות משותפות",
+  publishTaken: "נ לשאר",
   publishJob: "הפצה",
   myJobs: "ההפצות שלי",
   publishAgain: "הפץ שוב",
@@ -114,6 +116,8 @@ const COMMAND_INFO = {
   publishStop: ["⏹️ עצור הפצה", "הפצה", "עצירת הפצה שרצה"],
   publishResume: ["▶️ המשך הפצה", "הפצה", "המשך הפצה שנעצרה"],
   publishGive: ["🤝 תן נסיעה", "הפצה", "מסירת הנסיעה למבקש"],
+  publishShared: ["👥 קבוצות משותפות", "הפצה", "באילו מהקבוצות שלך המבקש נמצא"],
+  publishTaken: ["📢 נ לשאר", "הפצה", "הודעת \"נ\" (נתפס) לשאר המבקשים"],
   publishAgain: ["🔁 הפץ שוב", "הפצה", "הפצה חוזרת"],
   publishEdit: ["✏️ ערוך הפצה", "הפצה", "עריכת נסיעה שהופצה"],
   publishDelete: ["🗑️ מחק הפצה", "הפצה", "מחיקת הפצה"],
@@ -909,7 +913,7 @@ export function publishStartedCard({ job }) {
 const STATUS_MARK = { given: "🤝 קיבל ממך", done: "✅ ביצע", cancelled: "❌ לא לקח" };
 const requesterLine = (r) =>
   `${r.n}. *${r.name}*${r.phone ? ` ${localPhone(r.phone)}` : ""}` +
-  `${r.private ? " · בפרטי" : r.group ? ` · ${r.group}` : ""}${r.status ? ` · ${STATUS_MARK[r.status]}` : ""}${r.thanked ? " · 💰" : ""}`;
+  `${r.private ? " · בפרטי" : r.group ? ` · ${r.group}` : ""}${r.status ? ` · ${STATUS_MARK[r.status]}` : ""}${r.thanked ? " · 💰" : ""}${r.takenSent ? " · קיבל נ" : ""}`;
 
 export function publishRequestCard({ job, requester }) {
   const title = requester.private ? "🙋 *מבקש בפרטי*" : "🙋 *מבקש לנסיעה שלך*";
@@ -924,9 +928,32 @@ export function publishRequestCard({ job, requester }) {
   if (requester.n === 1 && job.stopReason === "request") text += `\n\n⏸️ עצרתי את השליחה לשאר הקבוצות.`;
   const buttons = [];
   if (!job.doneBy) buttons.push({ id: `${CMD.publishGive} ${job.id} ${requester.n}`, text: job.givenTo ? "🤝 תן לו במקום" : "🤝 תן לו" });
-  buttons.push({ id: `${CMD.publishJob} ${job.id}`, text: "📋 ההפצה" });
+  // עד 3 כפתורים. "📋 ההפצה" נמצא בכרטיס הקבוצות המשותפות
+  buttons.push({ id: `${CMD.publishShared} ${job.id} ${requester.n}`, text: "👥 קבוצות משותפות" });
+  if (!requester.phone) buttons.push({ id: `${CMD.publishJob} ${job.id}`, text: "📋 ההפצה" });
   if (requester.phone) buttons.push({ text: "💬 צ'אט איתו", url: `https://wa.me/${requester.phone}` });
   return { text, buttons };
+}
+
+// "קבוצות משותפות": באילו מהקבוצות שלך המבקש נמצא. קודם אלה שהנסיעה נשלחה אליהן
+export function publishSharedGroupsCard({ job, requester, groups }) {
+  let text = `👥 *הקבוצות המשותפות שלך עם ${requester.name}*\n`;
+  if (requester.phone) text += `📞 ${localPhone(requester.phone)}\n`;
+  if (requester.group) text += `🙋 ביקש מ: ${requester.group}${requester.private ? " (בפרטי)" : ""}\n`;
+  if (!groups.length) {
+    text += `\nלא מצאתי אותו באף קבוצה שלך.` + (requester.phone ? "" : ` (המספר שלו מוסתר, אז ייתכן שפספסתי.)`);
+  } else {
+    const sent = groups.filter((g) => g.sent);
+    const rest = groups.filter((g) => !g.sent);
+    if (sent.length) text += `\n🚕 *קיבלו את הנסיעה הזו (${sent.length}):*\n${sent.map((g) => `• ${g.name}`).join("\n")}\n`;
+    if (rest.length) text += `\n${sent.length ? "*עוד קבוצות משותפות" : "*קבוצות משותפות"} (${rest.length}):*\n${rest.slice(0, 40).map((g) => `• ${g.name}`).join("\n")}` +
+      (rest.length > 40 ? `\nועוד ${rest.length - 40}...` : "");
+  }
+  const buttons = [];
+  if (!job.doneBy) buttons.push({ id: `${CMD.publishGive} ${job.id} ${requester.n}`, text: job.givenTo ? "🤝 תן לו במקום" : "🤝 תן לו" });
+  buttons.push({ id: `${CMD.publishJob} ${job.id}`, text: "📋 ההפצה" });
+  if (requester.phone) buttons.push({ text: "💬 צ'אט איתו", url: `https://wa.me/${requester.phone}` });
+  return { text: text.trim(), buttons };
 }
 
 const firstLine = (text) => String(text || "").split("\n").map((l) => l.trim()).filter(Boolean)[0] || "";
@@ -940,9 +967,21 @@ export function publishGivenCard({ job }) {
     buttons: [
       { id: `${CMD.publishDone} ${job.id} ${job.givenTo}`, text: "✅ ביצע" },
       { id: `${CMD.publishCancelled} ${job.id} ${job.givenTo}`, text: "❌ לא לקח" },
-      { id: `${CMD.publishJob} ${job.id}`, text: "📋 ההפצה" },
+      // עד 3 כפתורים: כשיש למי לשלוח "נ", "📋 ההפצה" מופיע בכרטיס שאחרי השליחה
+      job.takenPending
+        ? { id: `${CMD.publishTaken} ${job.id}`, text: `📢 נ לשאר (${job.takenPending})` }
+        : { id: `${CMD.publishJob} ${job.id}`, text: "📋 ההפצה" },
     ],
   };
+}
+
+// אחרי "נ לשאר"
+export function publishTakenCard({ job, sent, failed }) {
+  let text = sent
+    ? `📢 *שלחתי "נ" ל-${sent} מבקשים* שלא קיבלו את הנסיעה. עכשיו הם יודעים שהיא נתפסה.`
+    : `אין למי לשלוח "נ": כל המבקשים כבר עודכנו.`;
+  if (failed) text += `\n⚠️ ל-${failed} לא הצלחתי לשלוח. נסה שוב: *${CMD.publishTaken} ${job.id}*`;
+  return { text, buttons: [{ id: `${CMD.publishJob} ${job.id}`, text: "📋 ההפצה" }] };
 }
 
 export function publishOutcomeCard({ job, n }) {
@@ -1022,6 +1061,7 @@ export function publishJobCard({ job }) {
   }
   // הפעולות הקבועות תמיד נכנסות (עד 10 שורות בתפריט), והמבקשים ממלאים את השאר
   const fixed = [];
+  if (job.takenPending) fixed.push(row(`${CMD.publishTaken} ${job.id}`, `📢 נ לשאר (${job.takenPending})`, "הנסיעה נתפסה: עדכון לשאר המבקשים"));
   if (!job.closed) fixed.push(row(`${CMD.publishClose} ${job.id}`, "🔒 סגור בלי תשלום", "בלי הודעת תודה לאף אחד"));
   fixed.push(row(`${CMD.publishAgain} ${job.id}`, "🔁 הפץ שוב", "הודעה חדשה לכל הרשימה"));
   fixed.push(row(`${CMD.publishDelete} ${job.id}`, "🧹 מחק מהרשימה שלי", "לא נוגע בקבוצות"));

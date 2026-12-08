@@ -81,6 +81,18 @@ export function cleanCustomerPhone(value) {
 
 const sameText = (a, b) => String(a || "").replace(/\s+/g, " ").trim() === String(b || "").replace(/\s+/g, " ").trim();
 
+// באילו קבוצות (מתוך כל הקבוצות של הנהג) נמצא אדם מסוים. לפי המספר, ואם הוא מוסתר לפי המזהה בוואטסאפ (lid).
+// allGroups: מה ש-groupFetchAllParticipating מחזיר (אובייקט או מערך). person: { phone, jid, who }
+const jidId = (jid) => String(jid || "").split("@")[0].split(":")[0];
+export function groupsWithPerson(allGroups, person = {}) {
+  const keys = new Set([person.phone, jidId(person.jid), person.who].map((x) => String(x || "")).filter((x) => /^\d{6,}$/.test(x)));
+  if (!keys.size) return [];
+  return Object.values(allGroups || {})
+    .filter((g) => String(g?.id || "").endsWith("@g.us") && !g.isCommunity && Array.isArray(g.participants))
+    .filter((g) => g.participants.some((p) => [p?.id, p?.phoneNumber, p?.lid, p?.jid].some((x) => x && keys.has(jidId(x)))))
+    .map((g) => ({ id: g.id, name: g.subject || "קבוצה ללא שם" }));
+}
+
 export class PublishError extends Error {
   constructor(status, message) {
     super(message);
@@ -377,7 +389,7 @@ export function createRidePublisher({
     requesters: job.requesters.map((r, i) => ({
       n: i + 1, name: r.name, phone: r.phone, group: r.groupName, text: r.text, at: r.at,
       private: Boolean(r.private), quoted: r.quoted !== false,
-      status: r.status || "", thanked: Boolean(r.thankedAt), paidFee: r.fee || 0, canChat: Boolean(r.phone || r.jid),
+      status: r.status || "", thanked: Boolean(r.thankedAt), takenSent: Boolean(r.takenAt), paidFee: r.fee || 0, canChat: Boolean(r.phone || r.jid),
     })),
     givenTo: job.givenTo || 0,
     price: job.price || 0,
@@ -386,6 +398,8 @@ export function createRidePublisher({
     closed: Boolean(job.closedAt),
     closedAt: job.closedAt || 0,
     doneBy: job.requesters.findIndex((r) => r.status === "done") + 1,
+    // כמה מבקשים עוד לא קיבלו "נ" (רק אחרי שהנסיעה ניתנה למישהו)
+    takenPending: job.requesters.some((r) => ["given", "done"].includes(r.status)) ? takenTargets(job).length : 0,
   });
 
   function jobsOf(phone) {
@@ -993,11 +1007,78 @@ export function createRidePublisher({
     return publicJob(job);
   }
 
+  // "נ" לשאר המבקשים: הנסיעה כבר נתפסה. לכל מי שביקש חוץ ממי שקיבל / ביצע, פעם אחת לכל מבקש.
+  // בפרטי, מהוואטסאפ של הנהג. כשביקש בקבוצה, עם ציטוט של הבקשה שלו (שידע על איזו נסיעה)
+  const takenTargets = (job) => job.requesters.filter((r) => !["given", "done"].includes(r.status) && !r.takenAt && (r.phone || r.jid));
+  async function sendTaken(phone, id) {
+    const job = findJob(phone, id);
+    if (!job.requesters.some((r) => ["given", "done"].includes(r.status))) {
+      throw new PublishError(409, "עוד לא נתת את הנסיעה לאף אחד. קודם *תן לו*, ואז \"נ\" לשאר.");
+    }
+    const targets = takenTargets(job);
+    if (!targets.length) return { job: publicJob(job), sent: 0, failed: 0 };
+    const sock = getSock(phone);
+    if (!sock) throw new PublishError(409, "הוואטסאפ שלך לא מחובר כרגע");
+    let sent = 0;
+    let failed = 0;
+    for (const [i, r] of targets.entries()) {
+      if (i) await sleep(1200 + Math.floor(random() * 800));
+      try {
+        const quoted = r.groupJid && r.msgId
+          ? { key: { remoteJid: r.groupJid, id: r.msgId, fromMe: false, participant: r.jid || undefined }, message: { conversation: r.text || "ת" } }
+          : null;
+        const text = quoted ? "נ" : `נ\n🚕 ${String(job.text || "").split("\n").map((l) => l.trim()).filter(Boolean)[0] || ""}`.trim();
+        await sock.sendMessage(targetOf(r), { text }, quoted ? { quoted } : undefined);
+        r.takenAt = now();
+        sent++;
+      } catch (err) {
+        failed++;
+        onError(err);
+      }
+    }
+    changed(phone);
+    return { job: publicJob(job), sent, failed };
+  }
+
   // למי לפתוח צ'אט באפליקציה
   function contactOf(phone, id, n) {
     const job = findJob(phone, id);
     const r = findRequester(job, n);
     return { jid: targetOf(r), name: r.name };
+  }
+
+  // הקבוצות שהמבקש משותף בהן עם הנהג. "sent": הנסיעה הזו נשלחה לשם (כנראה משם הוא הגיע).
+  // שליפת כל הקבוצות היא פעולת רשת: נשמרת 10 דקות לכל נהג, ובקשה אחת בכל פעם
+  const groupsFetch = new Map(); // phone -> { at, all } | { promise }
+  async function allGroupsOf(phone) {
+    const hit = groupsFetch.get(phone);
+    if (hit?.all && now() - hit.at < 10 * 60 * 1000) return hit.all;
+    if (hit?.promise) return hit.promise;
+    const sock = getSock(phone);
+    if (!sock?.groupFetchAllParticipating) throw new PublishError(409, "הוואטסאפ שלך לא מחובר כרגע");
+    let timer;
+    const promise = Promise.race([
+      sock.groupFetchAllParticipating(),
+      new Promise((resolve, reject) => { timer = setTimeout(() => reject(new PublishError(504, "וואטסאפ לא ענה. נסה שוב עוד רגע.")), 18000); }),
+    ]).then((all) => {
+      groupsFetch.set(phone, { at: now(), all });
+      return all;
+    }, (err) => {
+      if (hit?.all) groupsFetch.set(phone, hit); else groupsFetch.delete(phone);
+      throw err;
+    }).finally(() => clearTimeout(timer));
+    groupsFetch.set(phone, { ...(hit || {}), promise });
+    return promise;
+  }
+
+  async function sharedGroups(phone, id, n) {
+    const job = findJob(phone, id);
+    const r = findRequester(job, n);
+    const sentIds = new Set(job.groups.filter((g) => g.status === "sent").map((g) => g.id));
+    const groups = groupsWithPerson(await allGroupsOf(phone), r)
+      .map((g) => ({ ...g, sent: sentIds.has(g.id) }))
+      .sort((a, b) => (b.sent - a.sent) || a.name.localeCompare(b.name, "he", { numeric: true }));
+    return { job: publicJob(job), requester: publicJob(job).requesters[Number(n) - 1], groups };
   }
 
   // ---------- סנכרון מרשימות בוואטסאפ (labels) ----------
@@ -1171,7 +1252,7 @@ export function createRidePublisher({
     previewThanks: (phone) => thanksText(phone, { phone, id: "4821", text: "שמש ים 180\nרמה ד לגבעת שאול", price: 180 }, { name: "יוסי" }),
     defaultTemplate,
     templateFields: FIELDS,
-    contactOf,
+    contactOf, sharedGroups, sendTaken,
     jobs: jobsOf, job: (phone, id) => publicJob(findJob(phone, id)),
     statsFor,
     isOwnPublished, repliesToMine, noteGroupText, onGroupMessage, onPrivateMessage,

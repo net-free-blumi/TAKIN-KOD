@@ -463,6 +463,7 @@ button.sticky { position: sticky; bottom: 8px; }
 .req-state { padding: 1px 8px; border-radius: 8px; background: var(--bg); font-size: .82rem; font-weight: bold; }
 .req-state.done { color: var(--ok); }
 .req-state.cancelled { color: var(--bad); }
+.shared-groups { margin: 4px 0 12px; padding-inline-start: 20px; line-height: 1.7; }
 .requester.cancelled { opacity: .75; }
 .requester.done { background: var(--ok-soft); }
 .thanks-preview { padding: 10px 12px; border-radius: 12px; background: var(--soft); font-size: 1rem; }
