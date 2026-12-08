@@ -644,6 +644,13 @@ async function handleIncomingTelegramMessage(client, driverPhone, message, sourc
       }
     }
 
+    // קישור מוסתר בטקסט ("לחצו כאן לבקשת הנסיעה"): לא כפתור, ולכן השרת לא לוחץ עליו. האפליקציה פותחת אותו
+    for (const ent of message.entities || []) {
+      if (!ent?.url || !/^https?:\/\//i.test(ent.url)) continue;
+      const label = String(message.message || "").slice(ent.offset || 0, (ent.offset || 0) + (ent.length || 0));
+      buttonsList.push({ text: label, url: ent.url, hasCallback: false, inText: true });
+    }
+
     let tgSenderPhone = "זמין בטלגרם";
     if (systemCallbacks.extractPhoneFromText) {
       const extracted = systemCallbacks.extractPhoneFromText(cleanedText) || systemCallbacks.extractPhoneFromText(text);

@@ -1053,7 +1053,7 @@ export function createDriverApp({
       if (now() - ride.at >= CLAIM_WINDOW_MS) throw new AppError(410, "הנסיעה ישנה מדי, אי אפשר לבקש אותה");
       // נסיעה עם קישור: הנהג לחץ על הקישור בטלפון. רק מסמנים שביקש, בלי לשלוח כלום
       if (body.viaLink === true) {
-        if (!ride.claimLink) throw new AppError(400, "לנסיעה הזו אין קישור");
+        if (!ride.claimLink && !ride.claimPage) throw new AppError(400, "לנסיעה הזו אין קישור");
         ride.status = "requested";
         ride.requestedAt = now();
         store.changed(device.phone);

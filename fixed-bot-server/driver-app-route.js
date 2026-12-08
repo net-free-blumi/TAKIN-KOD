@@ -284,45 +284,68 @@ function rideExtras(text) {
 const placeOf = (s) => (s?.label ? [spokenLabel(s.label), s.hood ? spokenLabel(s.hood) : ""].filter(Boolean).join(", ") : "");
 const sentence = (parts) => parts.filter(Boolean).join(". ").replace(/\s+/g, " ").trim();
 
-/** בלי פרטים: רק מאיפה לאן. "פנימי בית שמש, מרמה דלת לרמה בית", "מבית שמש לירושלים" */
-function addressShort(addr) {
-  const p = addr.pickup?.label ? spokenLabel(addr.pickup.label) : "";
-  const d = addr.drop?.label ? spokenLabel(addr.drop.label) : "";
-  if (addr.kind === "internal") {
-    const head = `פנימי ${speakCity(addr.fromCity)}`;
-    if (addr.drop?.inside) return words(`${head}, ${d}`, MAX_SPOKEN_WORDS + 2);
-    if (p && d) return words(`${head}, מ${p} ל${d}`, MAX_SPOKEN_WORDS + 4);
-    return words(p ? `${head}, ${p}` : head, MAX_SPOKEN_WORDS + 2);
-  }
-  if (addr.kind === "intercity" && addr.fromCity && addr.toCity) return `מ${speakCity(addr.fromCity)} ל${speakCity(addr.toCity)}`;
-  if (addr.kind === "intercity" && addr.fromLabel && addr.toLabel) return `מ${spokenLabel(addr.fromLabel)} ל${spokenLabel(addr.toLabel)}`;
-  return "";
-}
+// דחיפות ("מבקש זמן הגעה", "מיידי") מול תזמון ("בשעה 8:30", "בעוד 20 דקות", "יש זמן", "מחר"): כל אחד במתג משלו בהגדרות
+const WHEN_GROUP = { eta: "eta", now: "eta", soon: "time", at: "time", in: "time", time: "time", later: "time" };
 
-/** עם פרטים: "מבית שמש לירושלים, נווה יעקב. איסוף מבן צבי. יש זמן. רכב 7 מקומות" */
-function addressSpoken(addr, text) {
+/**
+ * חלקי ההקראה, כדי שהאפליקציה תרכיב לפי ההגדרות של הנהג:
+ * title "פנימי בית שמש" (רק בפנימי), route "מנהר הירדן, רמה דלת, לרמה בית" / "מבית שמש לירושלים, נווה יעקב",
+ * short בלי כתובות, pickup "איסוף מבן צבי" (בין ערים), when + whenGroup, extras ["רכב 7 מקומות"]
+ */
+function speechParts(addr, text) {
   const p = addr.pickup;
   const d = addr.drop;
+  const out = { title: "", route: "", short: "", pickup: "", when: "", whenGroup: "", extras: rideExtras(text) };
   // "מיידי" שלא נכתב (ברירת המחדל) מוצג בכרטיס אבל לא מוקרא
-  const when = addr.when && !addr.when.implied && WHEN_SPOKEN[addr.when.kind] ? WHEN_SPOKEN[addr.when.kind](addr.when) : "";
-  const extras = rideExtras(text);
-  let parts;
+  if (addr.when && !addr.when.implied && WHEN_SPOKEN[addr.when.kind]) {
+    out.when = WHEN_SPOKEN[addr.when.kind](addr.when);
+    out.whenGroup = WHEN_GROUP[addr.when.kind] || "time";
+  }
   if (addr.kind === "internal") {
-    const head = `פנימי ${speakCity(addr.fromCity)}`;
+    out.title = `פנימי ${speakCity(addr.fromCity)}`;
     const from = placeOf(p);
-    const to = d?.label ? (d.inside ? spokenLabel(d.label) : `ל${placeOf(d)}`) : "";
-    if (!from && !to) parts = [head];
-    else if (d?.inside && (!from || spokenLabel(d.label) === `בתוך ${from}`)) parts = [head, spokenLabel(d.label)];
-    // "מנהר הדן, רמה דלת, לרמה בית": פסיק רק כשיש שכונה באמצע
-    else parts = [head, [from ? `מ${from}${p?.hood ? "," : ""}` : "", to].filter(Boolean).join(" ")];
-  } else if (addr.kind === "intercity" && addr.fromCity && addr.toCity) {
-    const target = d?.label && d.label !== addr.toCity ? `, ${placeOf(d)}` : "";
-    parts = [`מ${speakCity(addr.fromCity)} ל${speakCity(addr.toCity)}${target}`, p?.label ? `איסוף מ${placeOf(p)}` : ""];
-  } else if (addr.kind === "intercity" && addr.fromLabel && addr.toLabel) {
+    const pl = p?.label ? spokenLabel(p.label) : "";
+    const dl = d?.label ? spokenLabel(d.label) : "";
+    if (d?.inside && (!from || dl === `בתוך ${from}` || dl === `בתוך ${pl}`)) out.route = out.short = dl;
+    else if (from || dl) {
+      const to = dl ? (d.inside ? dl : `ל${placeOf(d)}`) : "";
+      // "מנהר הדן, רמה דלת, לרמה בית": פסיק רק כשיש שכונה באמצע
+      out.route = [from ? `מ${from}${p?.hood ? "," : ""}` : "", to].filter(Boolean).join(" ");
+      out.short = pl && dl ? `מ${pl} ל${dl}` : pl || (dl ? `ל${dl}` : "");
+    }
+    return out;
+  }
+  if (addr.kind === "intercity" && addr.fromCity && addr.toCity) {
+    out.short = `מ${speakCity(addr.fromCity)} ל${speakCity(addr.toCity)}`;
+    out.route = out.short + (d?.label && d.label !== addr.toCity ? `, ${placeOf(d)}` : "");
+    out.pickup = p?.label ? `איסוף מ${placeOf(p)}` : "";
+    return out;
+  }
+  if (addr.kind === "intercity" && addr.fromLabel && addr.toLabel) {
     // יישוב שהבוט לא מכיר: "מברקת לבני ברק"
-    parts = [`מ${spokenLabel(addr.fromLabel)} ל${spokenLabel(addr.toLabel)}`];
-  } else return "";
-  return words(sentence([...parts, when, ...extras]), MAX_SPEECH_WORDS).replace(/[\s,.]+$/, "");
+    out.route = out.short = `מ${spokenLabel(addr.fromLabel)} ל${spokenLabel(addr.toLabel)}`;
+    return out;
+  }
+  return null;
+}
+
+// ברירת המחדל של ההגדרות: בלי כותרת "פנימי" (כשיש כתובות), בלי "מבקש זמן הגעה", עם שעה ופרטי רכב
+export const SPEECH_DEFAULTS = { title: false, pickup: true, time: true, eta: false, extras: true };
+
+/** ההקראה לפי ההגדרות. אותו חישוב גם באפליקציה (Speech.java), לאפליקציה שלא מקבלת את החלקים */
+export function composeSpeech(parts, { detail = true, ...prefs } = {}) {
+  if (!parts) return "";
+  const on = { ...SPEECH_DEFAULTS, ...prefs };
+  const route = detail ? parts.route : parts.short;
+  // בלי כתובת בפנימי: הכותרת היא כל המסלול
+  const head = parts.title && (on.title || !route) ? parts.title : "";
+  const list = [head, route];
+  if (detail) {
+    if (on.pickup) list.push(parts.pickup);
+    if (parts.when && on[parts.whenGroup]) list.push(parts.when);
+    if (on.extras) list.push(...parts.extras);
+  }
+  return words(sentence(list), MAX_SPEECH_WORDS).replace(/[\s,.]+$/, "");
 }
 
 /** קישור Waze: לנקודה המדויקת כשיש רחוב או בית, אחרת חיפוש לפי הכתובת והעיר */
@@ -341,12 +364,30 @@ function wazeFor(addr) {
  */
 export function claimLinkOf(rawText) {
   const text = String(rawText || "");
-  const wa = text.match(/(?:https?:\/\/)?(?:api\.)?wa\.me\/(\d{9,15})\?text=([^\s]+)/i);
+  // קישור "רדאר" של תחנה הוא פרסומת להתראות, לא תפיסה
+  const wa = [...text.matchAll(/(?:https?:\/\/)?(?:api\.)?wa\.me\/(\d{9,15})\?text=([^\s]+)/gi)].find((m) => !/^(?:רדאר|radar)$/i.test(decodeText(m[2])));
   if (wa) return `https://wa.me/${wa[1]}?text=${wa[2]}`;
   const tg = text.match(/(?:https?:\/\/)?t\.me\/([A-Za-z0-9_]{3,64}bot)\?start=([A-Za-z0-9_-]{1,64})/i);
   if (tg) return `https://t.me/${tg[1]}?start=${tg[2]}`;
   return null;
 }
+
+function decodeText(value) {
+  try {
+    return decodeURIComponent(value.replace(/\+/g, " ")).trim();
+  } catch {
+    return value;
+  }
+}
+
+/** דף בקשת נסיעה של תחנה ("לחצו כאן לבקשת הנסיעה"): bot.station-management-panel.com/r/<קוד>. נפתח בדפדפן */
+export function claimPageOf(rawText) {
+  const m = String(rawText || "").match(/https:\/\/bot\.station-management-panel\.com\/r\/([A-Za-z0-9-]{3,40})(?![A-Za-z0-9\/-])/);
+  return m ? `https://bot.station-management-panel.com/r/${m[1]}` : null;
+}
+
+/** קישור שגם אפליקציה ישנה (1.9.13-1.9.14) יודעת לפתוח: וואטסאפ עם טקסט, או /start לבוט טלגרם */
+export const oldAppOpens = (url) => /^https:\/\/wa\.me\/\d{9,15}\?text=/.test(url || "") || /^https:\/\/t\.me\/[A-Za-z0-9_]{3,64}bot\?start=[A-Za-z0-9_-]{1,64}$/.test(url || "");
 
 export function describeRoute(fullText, { group = "" } = {}) {
   const base = describeRouteBase(fullText);
@@ -361,8 +402,9 @@ export function describeRoute(fullText, { group = "" } = {}) {
   const pickup = point
     ? { lat: point.lat, lng: point.lng, precision: addr.pickup.precision, ...(point.precision === "city" ? { approx: true } : {}) }
     : base.pickup;
-  const spoken = addressSpoken(addr, fullText);
-  const short = addressShort(addr);
+  const parts = speechParts(addr, fullText);
+  const spoken = composeSpeech(parts, { detail: true });
+  const short = composeSpeech(parts, { detail: false });
   return {
     ...base,
     // האפליקציה הישנה מציגה "מ ← ל", ולכן גם בהם הכתובת המלאה
@@ -388,6 +430,8 @@ export function describeRoute(fullText, { group = "" } = {}) {
     spokenDetail: spoken || base.spokenDetail,
     // מצב "ההודעה" הישן: עכשיו כמו "עם פרטים", בלי שורות מיותרות
     spokenFull: spoken || base.spokenFull,
+    // לאפליקציה 1.9.15 ומעלה: היא מרכיבה את ההקראה לפי מה שהנהג בחר בהגדרות
+    speech: parts,
   };
 }
 

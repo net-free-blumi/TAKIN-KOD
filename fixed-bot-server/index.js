@@ -131,7 +131,7 @@ import {
 } from "./telegram-manager.js";
 import { startTelegramBot, getBotLinkStatus, getTelegramBotInfo } from "./telegram-bot.js";
 import { runBroadcast, runStatus } from "./broadcast-media.js";
-import { claimLinkOf, describeRoute } from "./driver-app-route.js";
+import { claimLinkOf, claimPageOf, describeRoute, oldAppOpens } from "./driver-app-route.js";
 import { CONFIRM_RE } from "./driver-app-secure.js";
 import { createDriverApp } from "./driver-app.js";
 import { normalizeMobile } from "./driver-app-auth.js";
@@ -410,6 +410,30 @@ export async function claimRideFromWeb(rideId, driverPhone, claimText = "תן", 
   } finally {
     endClaim(targetAlertInfo, phone);
   }
+}
+
+// נסיעה שתופסים רק דרך קישור או כפתור של בוט.
+// claimVia "server": השרת לוחץ בעצמו (כפתור Inline בטלגרם, או קישור וואטסאפ של דרייבוט).
+// claimVia "phone": האפליקציה פותחת את הקישור בטלפון (קישור בטקסט של הודעת טלגרם, שהשרת לא יכול ללחוץ עליו)
+function claimByLinkOf(data, text) {
+  const raw = data.rawText || text;
+  const list = (Array.isArray(data.buttonsList) ? data.buttonsList : []).filter((b) => b?.url);
+  const claimWord = (b) => /בקש|נסיעה|תפוס|קח|אישור|לחצ/i.test(b.text || "");
+  // כפתור Inline: השרת לוחץ עליו (claimTelegramRide). קישור בטקסט: רק אם כתוב שזה לבקשת הנסיעה
+  const button = list.find((b) => !b.inText && claimWord(b)) || list.find((b) => !b.inText);
+  const inText = list.find((b) => b.inText && claimWord(b));
+  let url = null;
+  let via = "phone";
+  if (data.isTelegram && button) [url, via] = [button.url, "server"];
+  else if ((url = claimLinkOf(raw))) via = data.isTelegram ? "phone" : "server";
+  else if (data.isTelegram && inText) url = inText.url;
+  else url = claimPageOf(raw);
+  // כפתור Inline בלי קישור (callback): השרת לוחץ עליו. אם לא הצליח, האפליקציה פותחת את ההודעה בטלגרם
+  const callback = data.isTelegram && !url && (Array.isArray(data.buttonsList) ? data.buttonsList : []).some((b) => b?.hasCallback && !b.url);
+  if (callback && data.telegramUrl) return { claimLink: null, claimPage: data.telegramUrl, claimVia: "server" };
+  if (!url) return { claimLink: null, claimPage: null };
+  // claimLink רק לקישור שגם אפליקציה ישנה פותחת. דף אחר (תחנה, אתר) ב-claimPage, שאפליקציה ישנה מתעלמת ממנו
+  return oldAppOpens(url) ? { claimLink: url, claimPage: null, claimVia: via } : { claimLink: null, claimPage: url, claimVia: via };
 }
 
 // ==========================================
@@ -4070,8 +4094,8 @@ const driverApp = createDriverApp({
     return {
       text,
       ...describeRoute(text, { group: data.groupName || "" }),
-      // תפיסה דרך קישור של בוט: באפליקציה כפתור "ת" אחד שפותח אותו
-      claimLink: claimLinkOf(data.rawText || text),
+      // תפיסה דרך קישור (בוט של תחנה): באפליקציה כפתור "ת" אחד, בלי "לפרטי"
+      ...claimByLinkOf(data, text),
       group: data.groupName || "",
       source: data.isTelegram ? "telegram" : "whatsapp",
       // מזהה הקבוצה לחלון ההודעות האחרונות: וואטסאפ (@g.us) או טלגרם (tg:...)

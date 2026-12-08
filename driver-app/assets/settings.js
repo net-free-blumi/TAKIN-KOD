@@ -239,7 +239,10 @@ window.createSettings = function createSettings(ctx) {
     };
     slider.onchange = () => {
       native.setSpeechVolume(Number(slider.value));
-      ctx.speak('בב ים 180 ש"ח');
+      // הדוגמה לפי ההגדרות: "טוק" במצב טוק, אחרת אותה הקראה כמו בנסיעה
+      const info = ctx.device();
+      if (info.alertSound === 'tok' && native.playTok) native.playTok();
+      else ctx.speak(sampleSpeech(info));
     };
     return slider;
   }
@@ -395,7 +398,7 @@ window.createSettings = function createSettings(ctx) {
         if (value.length < 3) throw new Error('כתוב מה קרה');
         // רק ההגדרות שעוזרות לבדוק, בלי רשימת הצ'אטים
         const info = ctx.device();
-        const keys = ['version', 'alerts', 'notifications', 'battery', 'speech', 'speechMode', 'speakPrice', 'voice', 'location', 'locationAllowed', 'maxKm', 'chatKey', 'sleeping'];
+        const keys = ['version', 'alerts', 'notifications', 'battery', 'speech', 'speechMode', 'speakPrice', 'speakParts', 'voice', 'location', 'locationAllowed', 'maxKm', 'chatKey', 'sleeping'];
         const device = Object.fromEntries(keys.map((key) => [key, info[key]]));
         await api('POST', '/report', { text: value, device });
         reportDraft = '';
@@ -622,12 +625,13 @@ window.createSettings = function createSettings(ctx) {
           ? 'רק מאיפה לאן. למשל "מבית שמש לירושלים" או "פנימי בית שמש, מרמה דלת לרמה בית".'
           : 'מאיפה לאן, כתובת האיסוף, היעד, השעה ופרטים חשובים כמו גודל רכב. למשל "מבית שמש לירושלים. איסוף מנהר הדן, רמה דלת. בשעה 8:30". בלי תחנה, סדרן ומילים מיותרות.'),
         item('להקריא גם מחיר', '', toggle(info.speakPrice, () => { native.setSpeakPrice(!info.speakPrice); ctx.render(); }, 'להקריא גם מחיר')),
+        ...speechPartItems(info),
         h('p', { className: 'sub' }, `עוצמה: ${info.speechVolume}%`),
         volumeSlider(info.speechVolume),
         h('p', { className: 'sub' }, 'מהירות'),
         segments([['slow', 'איטי'], ['normal', 'רגיל'], ['fast', 'מהיר']], info.speechRate,
           (value) => { native.setSpeechRate(value); ctx.render(); }),
-        button('השמע דוגמה', () => ctx.speak(info.speechMode === 'short' ? 'מבני ברק לירושלים. 180 שקלים' : 'מבני ברק לירושלים, גאולה. איסוף מרבי עקיבא. בשעה 8:30. 180 שקלים'), 'wide'),
+        button('השמע דוגמה', () => ctx.speak(sampleSpeech(ctx.device())), 'wide'),
         h('p', { className: 'muted' }, 'העוצמה היא חלק מעוצמת המדיה של הטלפון.'))];
     },
 
@@ -1009,6 +1013,13 @@ window.createSettings = function createSettings(ctx) {
 
   // מה חדש בגרסאות האחרונות. נכתב עם כל שחרור (וגם ב-public/app-version.json)
   const WHATS_NEW = [
+    ['1.9.15', [
+      '🔗 נסיעה עם כפתור או קישור תפיסה (גם בטלגרם ובדף של התחנה): רק "ת" אחד, בלי "לפרטי"',
+      '🔊 הקראה: אתה בוחר מה לשמוע. כותרת, שעה, "מבקש זמן הגעה", פרטי רכב ומחיר. ברירת המחדל: רק מאיפה לאיפה',
+      '🔔 התראה קצרה: "פ״ש · מצפה רשפ ← רמה ד׳" ואז הפרטים',
+      '✈️ צ\'אט עם בוט התחנה בטלגרם בתוך הצ\'אטים, עם כפתורי זמן מהירים וסימון כשהסדרן אישר',
+      '⭐ אייקונים לכפתורי "סדרן מועדף" ו"חסום סדרן"',
+    ]],
     ['1.9.14', [
       '✅ מסך פתיחה עם כל האישורים במקום אחד: התראות, סוללה, מיקום, מיקרופון, אנשי קשר וצ\'אטים. אפשר לדלג',
       '📋 חיבור הצ\'אטים: כפתור להעתקת הודעת האישור, אם וואטסאפ לא נפתח',
@@ -1032,6 +1043,28 @@ window.createSettings = function createSettings(ctx) {
         h('ul', { className: 'update-notes' }, notes.map((n) => h('li', null, n))),
       ]),
       button('סגור', closeSheet, 'link wide'));
+  }
+
+  // דוגמה בדיוק לפי ההגדרות הנוכחיות: מצב, כותרת, זמן, פרטים ומחיר
+  const SAMPLE = { title: 'פנימי בית שמש', route: 'מנהר הירדן, רמה דלת, לרמה בית', short: 'מנהר הירדן לרמה בית', pickup: '', when: 'בשעה 8:30', whenGroup: 'time', extras: ['רכב 7 מקומות'] };
+  function sampleSpeech(info) {
+    const detail = info.speechMode !== 'short';
+    const line = (ctx.composeSpeech && ctx.composeSpeech(SAMPLE, detail, info.speakParts || { pickup: true, time: true, extras: true })) || SAMPLE.route;
+    return info.speakPrice ? `${line}. 50 שקלים` : line;
+  }
+
+  // מה עוד מוקרא חוץ ממאיפה לאיפה. כל נהג בוחר לעצמו
+  const SPEECH_PARTS = [
+    ['title', 'כותרת "פנימי בית שמש"', 'כבוי: "מנהר הירדן, רמה דלת, לרמה בית" בלי "פנימי בית שמש" לפני'],
+    ['pickup', 'כתובת איסוף בין עירוני', '"איסוף מבן צבי" אחרי "מבית שמש לירושלים"'],
+    ['time', 'שעה ותזמון', '"בשעה 8:30", "בעוד 20 דקות", "יש זמן", "מחר"'],
+    ['eta', '"מבקש זמן הגעה" ו"מיידי"', 'כשהסדרן כתב "זמן" או "מיידי"'],
+    ['extras', 'פרטי רכב ונסיעה', '"רכב 7 מקומות", "נהגת בלבד", "משלוח", "עם מטען"'],
+  ];
+  function speechPartItems(info) {
+    if (!native.setSpeakPart || !info.speakParts) return [];
+    return SPEECH_PARTS.map(([part, label, sub]) => item(label, sub,
+      toggle(Boolean(info.speakParts[part]), () => { native.setSpeakPart(part, !info.speakParts[part]); ctx.render(); }, label)));
   }
 
   // ההתראות עלולות להתפספס ברקע: שורה אחת בולטת שמובילה לתיקון

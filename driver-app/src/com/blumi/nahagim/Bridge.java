@@ -324,6 +324,7 @@ final class Bridge {
                 .put("speechMode", settings.speechMode())
                 .put("alertSound", settings.alertSound())
                 .put("speakPrice", settings.speakPrice())
+                .put("speakParts", speakParts())
                 .put("speakScreenOff", settings.speakScreenOff())
                 .put("speechRate", settings.speechRate())
                 .put("voice", Speech.get(activity).voice())
@@ -434,6 +435,17 @@ final class Bridge {
     @JavascriptInterface
     public void setDark(boolean dark) {
         activity.runOnUiThread(() -> activity.setDark(dark));
+    }
+
+    private JSONObject speakParts() throws JSONException {
+        JSONObject parts = new JSONObject();
+        for (String part : Settings.SPEECH_PARTS) parts.put(part, settings.speakPart(part));
+        return parts;
+    }
+
+    @JavascriptInterface
+    public void setSpeakPart(String part, boolean on) {
+        for (String known : Settings.SPEECH_PARTS) if (known.equals(part)) settings.setSpeakPart(part, on);
     }
 
     @JavascriptInterface
@@ -562,13 +574,15 @@ final class Bridge {
         }
     }
 
-    /** A station bot's claim link: wa.me/<number>?text=... or t.me/<bot>?start=... Nothing else. */
+    /** A station's claim link: wa.me/<number>?text=..., t.me/..., or another https page. */
     @JavascriptInterface
     public void openClaimLink(String url) {
         if (url == null) return;
         boolean wa = url.matches("https://wa\\.me/[0-9]{9,15}\\?text=[^\\s<>\"']{1,300}");
-        boolean tg = url.matches("https://t\\.me/[A-Za-z0-9_]{3,64}bot\\?start=[A-Za-z0-9_-]{1,64}");
-        if (wa || tg) activity.runOnUiThread(() -> activity.openExternal(url));
+        boolean tg = url.matches("https://t\\.me/[A-Za-z0-9_/?=&%+-]{3,200}");
+        // קישור "לחצו כאן לבקשת הנסיעה" של תחנה: רק https, בלי רווחים ותווים מוזרים
+        boolean web = url.matches("https://[A-Za-z0-9.-]{3,100}(/[A-Za-z0-9._~:/?#\\[\\]@!$&'()*+,;=%-]{0,400})?");
+        if (wa || tg || web) activity.runOnUiThread(() -> activity.openExternal(url));
     }
 
     /** The latest app from our own site, never another address. */

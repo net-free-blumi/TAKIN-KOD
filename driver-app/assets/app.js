@@ -57,6 +57,8 @@
     close: 'M7 7l10 10M17 7L7 17',
     route: 'M6 20a2 2 0 1 0 0-4a2 2 0 1 0 0 4M18 8a2 2 0 1 0 0-4a2 2 0 1 0 0 4M8 18h7a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h7',
     more: 'M5 12h1M11.5 12h1M18 12h1',
+    star: 'M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z',
+    block: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M5.6 5.6l12.8 12.8',
     edit: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4',
     trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6',
     clip: 'M20 11.5l-8.2 8.2a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8',
@@ -760,9 +762,10 @@
 
   function rideCard(ride, opts = {}) {
     const actions = [];
-    if (ride.status === 'new' && ride.canClaim && ride.claimLink && native.openClaimLink) {
-      // תופסים דרך הקישור של התחנה: כפתור אחד, בלי "לפרטי" ובלי זמן הגעה
-      actions.push(button('ת', () => claimByLink(ride), 'primary main', 'תפיסה דרך הקישור'));
+    if (ride.status === 'new' && ride.canClaim && (ride.claimLink || ride.claimPage)) {
+      // תופסים רק דרך הקישור או הכפתור של התחנה: כפתור אחד, בלי "לפרטי" ובלי זמן הגעה.
+      // השרת לוחץ בעצמו כשהוא יכול (כפתור בטלגרם, דרייבוט בוואטסאפ). אחרת הקישור נפתח בטלפון
+      actions.push(button('ת', () => (ride.claimVia === 'server' ? claimViaServer(ride) : claimByLink(ride)), 'primary main', 'תפיסה דרך הקישור'));
     } else if (ride.status === 'new' && ride.canClaim) {
       const text = state.me?.filters?.claimText;
       actions.push(
@@ -895,9 +898,9 @@
         // דיווח על הנסיעה: מגיע לקבוצת התיקונים יחד עם הנסיעה
         ride.manual || !state.me?.features?.report ? null : tool('flag', 'דיווח', () => reportRideSheet(ride)),
         // סדרן מועדף: הנסיעות שלו יגיעו מסומנות ⭐ (גם בוואטסאפ)
-        ride.contact && !ride.manual ? button(ride.favorite ? '⭐ הסר ממועדפים' : '☆ סדרן מועדף', () => toggleFavorite(ride)) : null,
+        ride.contact && !ride.manual ? tool('star', ride.favorite ? 'הסר ממועדפים' : 'סדרן מועדף', () => toggleFavorite(ride)) : null,
         // חסימת סדרן או תחנה: הנסיעות שלהם לא יגיעו יותר (גם לא בוואטסאפ)
-        ride.manual ? null : button('🚫 חסום סדרן', () => blockSheet(ride)));
+        ride.manual ? null : tool('block', 'חסום סדרן', () => blockSheet(ride)));
   }
 
   // כמו בשרת: טקסט מנורמל ומרופד, ו"תחנה" / "התחנה" / "תחנת" הם אותה מילה
@@ -971,10 +974,26 @@
   }
 
   // הקראה מהכפתור: כמו בהתראה, לפי המצב שנבחר (עם פרטים / בלי פרטים), והמחיר
+  // כמו Speech.compose באפליקציה וכמו composeSpeech בשרת: לפי מה שהנהג בחר בהגדרות
+  function composeSpeech(parts, detail, on) {
+    if (!parts || !on) return '';
+    const route = detail ? parts.route : parts.short;
+    const list = [parts.title && (on.title || !route) ? parts.title : '', route];
+    if (detail) {
+      if (on.pickup !== false) list.push(parts.pickup);
+      if (parts.when && on[parts.whenGroup]) list.push(parts.when);
+      if (on.extras) list.push(...(parts.extras || []));
+    }
+    return list.filter((x) => x && String(x).trim()).join('. ');
+  }
+
   function shortSpeech(ride) {
-    const said = device().speechMode === 'short' ? ride.spoken : ride.spokenDetail || ride.spoken;
+    const info = device();
+    const detail = info.speechMode !== 'short';
+    const said = composeSpeech(ride.speech, detail, info.speakParts) || (detail ? ride.spokenDetail || ride.spoken : ride.spoken);
     const route = said || (ride.checked && ride.from && ride.to && ride.from !== ride.to ? `מ${ride.from} ל${ride.to}` : '');
-    const price = ride.checked && ride.price ? `. ${ride.price} שקלים` : '';
+    // מחיר רק כשהנהג ביקש בהגדרות, בדיוק כמו בהקראה האוטומטית
+    const price = info.speakPrice && ride.checked && ride.price ? `. ${ride.price} שקלים` : '';
     if (route) return route + price;
     return plainText(ride.text).split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 2).join('. ').slice(0, 120);
   }
@@ -1032,13 +1051,24 @@
     }
   }
 
+  // השרת לוחץ על הכפתור או הקישור בשמך. לא הצליח: פותחים את הקישור בטלפון
+  async function claimViaServer(ride) {
+    try {
+      await claim(ride);
+    } catch (err) {
+      if (!native.openClaimLink) throw err;
+      await claimByLink(ride);
+    }
+  }
+
   // נסיעה עם קישור: פותחים את הקישור (וואטסאפ או טלגרם של הבוט), ומסמנים שביקשת
   async function claimByLink(ride) {
+    if (!native.openClaimLink) return claim(ride);
     if (busyRides.has(ride.id)) return;
     busyRides.add(ride.id);
     try {
       native.stopSpeaking();
-      native.openClaimLink(ride.claimLink);
+      native.openClaimLink(ride.claimLink || ride.claimPage);
       await api('POST', '/rides/claim', { id: ride.id, viaLink: true });
       closeSheet();
       native.dismiss(ride.id);
@@ -1627,7 +1657,7 @@
 
   const shared = {
     h, icon, button, toggle, segments, toast, sheet, closeSheet, native, api, secure, local, clock, device, savedMark,
-    pref, setPref, applySize, render, load, layout, toggleSpeech, voiceHelp, speak, rideCard,
+    pref, setPref, applySize, render, load, layout, toggleSpeech, voiceHelp, speak, composeSpeech, rideCard,
     chatList: () => chats.list(),
     secure: (op, args) => secure(op, args),
     sendFile: (chat, caption, onProgress, source) => sendFile(chat, caption, onProgress, source),

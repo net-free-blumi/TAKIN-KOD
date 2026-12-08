@@ -5,7 +5,7 @@ import { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { claimLinkOf, describeRoute } from "./driver-app-route.js";
+import { claimLinkOf, claimPageOf, composeSpeech, describeRoute } from "./driver-app-route.js";
 import { createDriverApp } from "./driver-app.js";
 import { buildReport, cleanDeviceInfo } from "./driver-app-report.js";
 import { looksLikeStation, readFilters } from "./driver-app-filters.js";
@@ -30,7 +30,7 @@ test("ריש לקיש = רמה ד, ולא מרכז העיר ליד נעימי", 
   const naimi = BEIT_SHEMESH_ZONES["קניון נעימי"];
   const { km } = calculateDistanceKm(naimi.lat, naimi.lng, r.pickup.lat, r.pickup.lng);
   assert.ok(km > 4, `צריך להיות רחוק מנעימי, יצא ${km}`);
-  assert.equal(r.spokenDetail, "פנימי בית שמש. מריש לקיש 12, רמה דלת, לרמה בית");
+  assert.equal(r.spokenDetail, "מריש לקיש 12, רמה דלת, לרמה בית");
 });
 
 test("בלי כתובת מזוהה: מרכז העיר מסומן approx", () => {
@@ -47,15 +47,15 @@ test("בין-עירוני: הכתובת גם בשורה שאחרי היעד", ()
 });
 
 test("הקראה עם פרטים: מאיפה לאן, כתובת, שכונה, יעד וזמן", () => {
-  assert.equal(describeRoute("שמש פנימי ריש לקיש לנעימי 40").spokenDetail, "פנימי בית שמש. מריש לקיש, רמה דלת, לנעימי");
-  assert.equal(describeRoute("פ שמש מ ג ל ד 40").spokenDetail, "פנימי בית שמש. מרמה גימל לרמה דלת");
-  assert.equal(describeRoute("נסיעה עכשיו מהקריה לרמה ג").spokenDetail, "פנימי בית שמש. מהקריה לרמה גימל. מיידי");
-  assert.equal(describeRoute("ירושלים פנימי רמות לגילה 60").spokenDetail, "פנימי ירושלים. מרמות לגילה");
+  assert.equal(describeRoute("שמש פנימי ריש לקיש לנעימי 40").spokenDetail, "מריש לקיש, רמה דלת, לנעימי");
+  assert.equal(describeRoute("פ שמש מ ג ל ד 40").spokenDetail, "מרמה גימל לרמה דלת");
+  assert.equal(describeRoute("נסיעה עכשיו מהקריה לרמה ג").spokenDetail, "מהקריה לרמה גימל");
+  assert.equal(describeRoute("ירושלים פנימי רמות לגילה 60").spokenDetail, "מרמות לגילה");
   assert.equal(describeRoute("בית שמש לירושלים גאולה 200").spokenDetail, "מבית שמש לירושלים, גאולה");
   // בלי פרטים חשובים: רק הערים
   assert.equal(describeRoute("שמש לבב").spokenDetail, "מבית שמש לבני ברק");
   // בלי פרטים: רק מאיפה לאן
-  assert.equal(describeRoute("שמש פנימי ריש לקיש לנעימי 40").spoken, "פנימי בית שמש, מריש לקיש לנעימי");
+  assert.equal(describeRoute("שמש פנימי ריש לקיש לנעימי 40").spoken, "מריש לקיש לנעימי");
   assert.equal(describeRoute("שמש ים 180\nריש לקיש").spoken, "מבית שמש לירושלים");
 });
 
@@ -64,13 +64,13 @@ test("הקראה: זמן, רכב ונהגת. בלי תחנה, סדרן ו'לבק
   assert.equal(r.spokenDetail, "מירושלים לבית שמש. איסוף מבקעה. בשעה 8:30. רכב 7 מקומות. נהגת בלבד");
   // "6 קטן" של הנסיעה השנייה באותה הודעה לא שייך לראשונה
   const two = describeRoute("ים ביתר 170\nסלונים זמנים\nשמש ים 300\n6 קטן");
-  assert.equal(two.spokenDetail, "מירושלים לביתר עילית. איסוף מסלונים. מבקש זמן הגעה");
+  assert.equal(two.spokenDetail, "מירושלים לביתר עילית. איסוף מסלונים");
   assert.equal(describeRoute("שמש שדה 220").spoken, "מבית שמש לנמל התעופה");
 });
 
 test("שם תחנה בשורה הראשונה לא נקרא ולא נחשב למקום", () => {
   const r = describeRoute("💪ביג דרייבר💪\nשמש פנימי\nחולדה הנביאה לנחל לכיש\nwa.me/972500000000");
-  assert.equal(r.spokenDetail, "פנימי בית שמש. מחולדה הנביאה, רמה גימל, לנחל לכיש, רמה אלף");
+  assert.equal(r.spokenDetail, "מחולדה הנביאה, רמה גימל, לנחל לכיש, רמה אלף");
   assert.ok(!r.spokenFull.includes("דרייבר"), r.spokenFull);
   const gimel = BEIT_SHEMESH_ZONES["רמה ג"];
   assert.ok(calculateDistanceKm(gimel.lat, gimel.lng, r.pickup.lat, r.pickup.lng).km < 1.5, JSON.stringify(r.pickup));
@@ -100,7 +100,7 @@ function makeApp(overrides = {}) {
     getProfile: () => ({ name: "נהג בדיקה", whatsappLinked: true }),
     isBotOnline: () => true,
     sendCode: async (phone, code) => sent.codes.push(code),
-    describeRide: (data) => ({ text: data.cleanedText, ...describeRoute(data.cleanedText), claimLink: claimLinkOf(data.rawText || data.cleanedText), group: data.groupName, source: data.isTelegram ? "telegram" : "whatsapp" }),
+    describeRide: (data) => ({ text: data.cleanedText, ...describeRoute(data.cleanedText), claimLink: claimLinkOf(data.rawText || data.cleanedText), claimPage: claimLinkOf(data.rawText || data.cleanedText) ? null : claimPageOf(data.rawText || data.cleanedText), group: data.groupName, source: data.isTelegram ? "telegram" : "whatsapp" }),
     claimRide: async () => { sent.claims = (sent.claims || 0) + 1; return { success: true }; },
     getSearch: () => ({ get: (phone) => searches.get(phone) || { active: false } }),
     listGroups: async () => [{ id: "111-222@g.us", name: "קבוצת וואטסאפ", size: 5 }],
@@ -253,6 +253,50 @@ test("חיבור טלגרם מהאפליקציה: מצב בלי סודות, מד
     assert.equal(off.status, 200);
     const after = await call(env.app, "GET", "/api/app/telegram", null, token);
     assert.equal(after.body.connected, false);
+  } finally {
+    cleanup(env);
+  }
+});
+
+test("הגדרות הקראה: כותרת, זמן, מבקש זמן הגעה ופרטים לפי בחירת הנהג", () => {
+  const inside = describeRoute("פנימי שמש 50\nרמה ד נהר הירדן לרמה ב").speech;
+  assert.equal(composeSpeech(inside), "מנהר הירדן, רמה דלת, לרמה בית");
+  assert.equal(composeSpeech(inside, { title: true }), "פנימי בית שמש. מנהר הירדן, רמה דלת, לרמה בית");
+  assert.equal(composeSpeech(inside, { detail: false }), "מנהר הירדן לרמה בית");
+  // בלי כתובת: הכותרת היא כל המסלול, גם כשהיא כבויה
+  assert.equal(composeSpeech(describeRoute("פ שמש 50").speech), "פנימי בית שמש");
+  const eta = describeRoute("שמש ים 170\nבן צבי זמן\n7 מקומות").speech;
+  assert.equal(composeSpeech(eta), "מבית שמש לירושלים. איסוף מבן צבי. רכב 7 מקומות");
+  assert.equal(composeSpeech(eta, { eta: true, extras: false }), "מבית שמש לירושלים. איסוף מבן צבי. מבקש זמן הגעה");
+  const at = describeRoute("8:30\nים שמש 200\nבקעה").speech;
+  assert.equal(composeSpeech(at), "מירושלים לבית שמש. איסוף מבקעה. בשעה 8:30");
+  assert.equal(composeSpeech(at, { time: false }), "מירושלים לבית שמש. איסוף מבקעה");
+  assert.equal(composeSpeech(at, { pickup: false }), "מירושלים לבית שמש. בשעה 8:30");
+  // "מד' לב' נהר הירדן": משכונה לשכונה, הרחוב בתוך רמה ב'
+  assert.equal(describeRoute("מד' לב' נהר הירדן 30", { group: "פנימי שמש" }).speech.route, "מרמה דלת לנהר הירדן, רמה בית");
+});
+
+test("קישורי תפיסה: דף תחנה, ובלי קישור רדאר", () => {
+  const panel = "*שדה בב 140ש*\n👇 *לחצו כאן לבקשת הנסיעה* 👇\nhttps://bot.station-management-panel.com/r/3nR8-b5-bb41\n\nhttps://bot.station-management-panel.com/telerider/\nhttps://t.me/rider_group";
+  assert.equal(claimLinkOf(panel), null);
+  assert.equal(claimPageOf(panel), "https://bot.station-management-panel.com/r/3nR8-b5-bb41");
+  assert.equal(claimPageOf("https://bot.station-management-panel.com/telerider/"), null);
+  assert.equal(claimLinkOf("לבקשה wa.me/972543909825?text=ת+45a33\nרדאר wa.me/972543909825?text=רדאר"), "https://wa.me/972543909825?text=ת+45a33");
+  assert.equal(claimLinkOf("התראות: wa.me/972543909825?text=רדאר"), null);
+});
+
+test("נסיעה עם דף בקשה של תחנה: ת אחד, מסמן שביקשת", async () => {
+  const env = makeApp();
+  try {
+    const token = await login(env);
+    const handle = env.app.addRide("972501234567", { cleanedText: "שדה בב 140", rawText: "שדה בב 140\nhttps://bot.station-management-panel.com/r/3nR8-b5-bb41", groupName: "קבוצה" });
+    const list = await call(env.app, "GET", "/api/app/rides", null, token);
+    const ride = list.body.rides.find((r) => r.id === handle.id);
+    assert.equal(ride.claimLink, null);
+    assert.equal(ride.claimPage, "https://bot.station-management-panel.com/r/3nR8-b5-bb41");
+    const claim = await call(env.app, "POST", "/api/app/rides/claim", { id: handle.id, viaLink: true }, token);
+    assert.equal(claim.status, 200);
+    assert.equal(claim.body.ride.status, "requested");
   } finally {
     cleanup(env);
   }
