@@ -1,4 +1,4 @@
-// 10 הצ'אטים הפרטיים האחרונים מהוואטסאפ המקושר של הנהג.
+// 30 הצ'אטים הפרטיים האחרונים מהוואטסאפ המקושר של הנהג.
 //
 // כללים שאסור לשבור:
 // 1. רק סשן שהחשבון המחובר בו הוא בדיוק המספר של הנהג מהטוקן.
@@ -12,8 +12,12 @@ import { AppError } from "./driver-app-auth.js";
 import { CONFIRM_RE, agree, open, seal } from "./driver-app-secure.js";
 import { repackOpus } from "./ogg-opus.js";
 
-export const MAX_CHATS = 10;
-export const MAX_MESSAGES = 80;
+export const MAX_CHATS = 30;
+// נשמרות עד 300 הודעות לצ'אט. בכל סנכרון יוצאות רק 80 האחרונות, והישנות נטענות בלחיצה ("older")
+export const MAX_MESSAGES = 300;
+export const PAGE_MESSAGES = 80;
+// תמונה קטנה רק ל-100 ההודעות האחרונות, כדי שהקובץ בשרת לא יגדל. הישנות נטענות מוואטסאפ בלחיצה
+const THUMB_MESSAGES = 100;
 const MAX_TEXT = 4000;
 const MAX_WAIT_SEC = 18;
 const PAIR_TTL = 10 * 60 * 1000;
@@ -390,6 +394,16 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
     delete d.chats[lid];
   }
 
+  function dropOldThumbs(chat) {
+    const end = chat.messages.length - THUMB_MESSAGES;
+    for (let i = 0; i < end; i++) {
+      const media = chat.messages[i].media;
+      if (media?.thumb) delete media.thumb;
+    }
+  }
+
+  const forPhone = (list) => list.map(({ jid, src, ...message }) => message);
+
   function chatOf(d, id) {
     return (d.chats[id] ||= { id, name: "", at: now(), unread: 0, messages: [] });
   }
@@ -492,6 +506,7 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
     chat.messages.push(entry);
     chat.messages.sort((a, b) => a.at - b.at);
     chat.messages.splice(0, chat.messages.length - MAX_MESSAGES);
+    dropOldThumbs(chat);
     chat.at = Math.max(chat.messages.at(-1)?.at || 0, at);
     if (me && live) chat.unread = 0;
     else if (!me) chat.unread += 1;
@@ -684,8 +699,21 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
         rev: d.rev,
         connected: Boolean(ownSock(phone)),
         chats: summary(phone),
-        chat: chat && { id: chat.id, messages: chat.messages.map(({ jid, src, ...message }) => message) },
+        chat: chat && { id: chat.id, messages: forPhone(chat.messages.slice(-PAGE_MESSAGES)), more: chat.messages.length > PAGE_MESSAGES },
       };
+    },
+
+    // הודעות ישנות יותר בצ'אט: עד 80 לפני ההודעה before (מזהה)
+    async older({ device, args }) {
+      const d = data(device.phone);
+      let id = String(args.chat || "");
+      id = d.aliases[id] || id;
+      const chat = Object.hasOwn(d.chats, id) ? d.chats[id] : null;
+      if (!chat) throw new AppError(404, "הצ'אט לא נמצא");
+      const index = chat.messages.findIndex((m) => m.id === String(args.before || ""));
+      const end = index < 0 ? Math.max(0, chat.messages.length - PAGE_MESSAGES) : index;
+      const start = Math.max(0, end - PAGE_MESSAGES);
+      return { messages: forPhone(chat.messages.slice(start, end)), more: start > 0 };
     },
 
     // פתיחת צ'אט עם הסדרן של נסיעה של הנהג עצמו

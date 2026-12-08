@@ -656,7 +656,7 @@
     const at = ride.status === 'new' ? age(ride.at) : clock(ride.doneAt || ride.requestedAt || ride.at);
     // במצב צפוף שורת הכלים נפתחת בכפתור, כדי שייכנסו יותר נסיעות
     const folded = !opts.full && pref('density', 'compact') === 'compact' && actions.length > 0;
-    const tools = rideTools(ride, tool, live, checked, folded);
+    const tools = rideTools(ride, tool, live, checked, folded, opts.full);
 
     const telegram = ride.source === 'telegram';
     const card = h('article', { className: `ride${opts.full ? ' full' : ''}${telegram ? ' tg' : ''}` },
@@ -681,6 +681,7 @@
       ride.fee && (ride.status === 'got' || ride.status === 'done') ? h('p', { className: 'note fee-note' }, `✂️ ${log.feeText(ride)}`) : null,
       STATUS[ride.status] ? h('div', { className: `state ${ride.status}` }, ride.approvedAt && ride.status === 'got' ? '✅ הסדרן אישר לך' : STATUS[ride.status]) : null,
       customer ? button([icon('phone'), h('span', null, `חייג ללקוח ${customer}`)], () => native.dial(customer), 'call') : null,
+      opts.full ? rideDetails(ride) : null,
       ride.status === 'new' && !ride.canClaim ? h('p', { className: 'muted' }, 'עבר הזמן לבקש את הנסיעה') : null,
       actions.length ? h('div', { className: 'actions' }, actions, folded
         ? button(icon('more'), (event) => tools.classList.toggle('show'), 'more', 'עוד פעולות') : null) : null,
@@ -694,7 +695,40 @@
     return card;
   }
 
-  function rideTools(ride, tool, live, checked, folded) {
+  // פרטים מלאים בחלון של הנסיעה: מי הסדרן ומה המספר שלו, מתי ביקשת, אושרת וסיימת, וכמה נשאר לך
+  const fullClock = (ms) => new Date(ms).toLocaleString('he-IL', { day: 'numeric', month: 'numeric', year: '2-digit', hour: '2-digit', minute: '2-digit' });
+  function rideDetails(ride) {
+    if (ride.status === 'new') return null;
+    const row = (label, ...value) => h('div', { className: 'detail-row' }, h('span', { className: 'muted' }, label), h('span', null, ...value));
+    const rows = [];
+    const name = dispatcherName(ride);
+    if (!ride.manual) {
+      rows.push(row('סדרן', name || 'לא ידוע', savedName(ride) ? savedMark() : null));
+      rows.push(row('טלפון', ride.contact ? h('strong', { className: 'detail-phone' }, local(String(ride.contact))) : 'אין מספר בנסיעה'));
+      rows.push(row('קבוצה', `${ride.group || '—'}${ride.source === 'telegram' ? ' (טלגרם)' : ''}`));
+      rows.push(row('פורסמה', fullClock(ride.at)));
+      if (ride.requestedAt) rows.push(row('ביקשתי', fullClock(ride.requestedAt)));
+      if (ride.approvedAt) rows.push(row('הסדרן אישר', fullClock(ride.approvedAt)));
+    }
+    if (ride.doneAt) rows.push(row(ride.manual ? 'תאריך' : 'סיימתי', fullClock(ride.doneAt)));
+    if (ride.from || ride.to) rows.push(row('מסלול', [ride.from, ride.to].filter(Boolean).join(' ← ')));
+    if (ride.price) rows.push(row('מחיר', `₪${ride.price}`));
+    if (ride.fee) rows.push(row('תותים', log.feeText(ride)));
+    if (ride.price && ride.feeAmount) rows.push(row('נשאר לך', `₪${Math.round((ride.price - ride.feeAmount) * 100) / 100}`));
+    const phone = ride.contact ? String(ride.contact) : '';
+    return h('div', { className: 'ride-details' },
+      h('h3', null, 'פרטי הנסיעה'),
+      rows,
+      phone ? h('div', { className: 'detail-actions' },
+        button([icon('phone'), ' חייג לסדרן'], () => native.dial(local(phone)), 'call'),
+        button([icon('chat'), ' וואטסאפ'], () => native.whatsapp(phone)),
+        button([icon('copy'), ' העתק מספר'], () => {
+          native.copy(local(phone));
+          toast('המספר הועתק');
+        })) : null);
+  }
+
+  function rideTools(ride, tool, live, checked, folded, full) {
     return h('div', { className: folded ? 'tools folded' : 'tools' },
         ride.canChat ? tool('chat', 'צ\'אט', () => {
           closeSheet();
@@ -703,6 +737,7 @@
         }) : null,
         live && ride.pickup ? tool('route', 'מרחק אמיתי', () => realRoute(ride)) : null,
         checked && ride.waze ? tool('nav', 'Waze', () => native.navigate(ride.waze)) : null,
+        ride.status !== 'new' && !full ? tool('more', 'פרטים מלאים', () => openRide(ride)) : null,
         ride.status !== 'new' && ride.status !== 'done' ? tool('edit', 'עריכה', () => log.editSheet(ride)) : null,
         // "הנסיעות שלי": מחיקה ישר מהנסיעה, בלי להיכנס לעריכה
         ride.status !== 'new' ? tool('trash', 'מחק', () => log.removeSheet(ride)) : null,
@@ -1368,6 +1403,9 @@
   window.onNativeResume = () => {
     state.hidden = false;
     applySize();
+    // אולי שמר איש קשר חדש, או אישר הרשאה בהגדרות של הטלפון: השמות נקראים מחדש
+    contactName.clear();
+    if (window.onNativeContacts) window.onNativeContacts();
     if (device().loggedIn) {
       chats.setActive(state.tab === 'chats' && Boolean(root.querySelector('.shell')));
       load();

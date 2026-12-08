@@ -693,3 +693,13 @@ button.voice-play .icon { width: 22px; height: 22px; fill: currentColor; }
 .fee-preview { margin-top: 6px; }
 .fee-line { display: block; margin-top: 2px; font-size: .8rem; }
 .actions > button.fee-btn.unset { outline: 2px dashed var(--taxi, #f5c542); outline-offset: -2px; }
+/* פרטי נסיעה מלאים (בחלון של הנסיעה) */
+.ride-details { margin-top: 12px; padding: 10px 12px; border-radius: 14px; background: var(--taxi-soft); }
+.ride-details h3 { margin: 0 0 6px; font-size: 1rem; }
+.detail-row { display: flex; justify-content: space-between; gap: 10px; padding: 4px 0; font-size: .95rem; }
+.detail-row > span:last-child { text-align: end; overflow-wrap: anywhere; }
+.detail-phone { direction: ltr; unicode-bidi: isolate; font-size: 1.1rem; letter-spacing: .5px; }
+.detail-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.detail-actions > button { flex: 1 1 auto; }
+.detail-actions .call { margin-top: 0; }
+.older-messages { display: block; margin: 4px auto 10px; }
