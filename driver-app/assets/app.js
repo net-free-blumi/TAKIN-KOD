@@ -665,7 +665,7 @@
     sheet(rideCard(ride, { full: true }), button('סגור', closeSheet, 'link wide'));
   }
 
-  const WHEN_ICON = { at: '⏰', now: '⚡', soon: '⏳', in: '⏳', time: '🕐', later: '📅' };
+  const WHEN_ICON = { at: '⏰', now: '⚡', eta: '⚡', soon: '⏳', in: '⏳', time: '🕐', later: '📅' };
 
   // הכותרת: "פנימי שמש" קטן, ומתחת בגדול מאיפה לאן. בין ערים: הערים בגדול והכתובות מתחת
   function headlineOf(ride) {
