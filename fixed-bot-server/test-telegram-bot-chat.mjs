@@ -86,5 +86,58 @@ events.length = 0;
 await handle(client({ 55: BOT }), pm(55, "✅ הסדרן התחיל איתך שיחה בפרטי", { entities: [{ url: "https://wa.me/972521112222" }] }));
 check("האישור עובר לאפליקציה עם המספר של הסדרן", events[0]?.wa === "972521112222");
 
+// 6. "תן" בקבוצת טלגרם: תגובה בקבוצה וגם בפרטי לסדרן עם ציטוט, והצ'אט נפתח באפליקציה
+{
+  events.length = 0;
+  const sent = [];
+  const DISPATCHER = { className: "User", id: 4242, firstName: "יוסי", lastName: "סדרן", bot: false };
+  const groupMsg = (sender) => ({
+    id: 77, message: "פנימי שמש\nרמה ג לרמה א 40", replyMarkup: null,
+    getSender: async () => sender,
+    getInputSender: async () => ({ inputUser: sender.id }),
+  });
+  let current = groupMsg(DISPATCHER);
+  const fake = {
+    connected: true,
+    getMessages: async () => [current],
+    sendMessage: async (to, opts) => { sent.push({ to, ...opts }); return { id: 900 + sent.length, date: Math.floor(Date.now() / 1000) }; },
+  };
+  tm.__tgTest.setClient(A, fake);
+  const info = { telegramChatId: -100555, telegramMsgId: 77, rideData: { cleanedText: "פנימי שמש\nרמה ג לרמה א 40 <מיידי>" } };
+  const r = await tm.claimTelegramRide(A, info);
+  check("נשלח תן בקבוצה כתגובה להודעה", sent[0]?.to === -100555 && sent[0].message === "תן" && sent[0].replyTo === 77);
+  check("ונשלח תן בפרטי לסדרן עם הנסיעה מצוטטת", sent[1]?.to?.inputUser === 4242 && sent[1].parseMode === "html" && sent[1].message.startsWith("תן\n\n<blockquote>") && sent[1].message.includes("&lt;מיידי&gt;"));
+  check("התשובה לנהג אומרת שנשלח גם בפרטי", r.ok && r.sentPrivate && r.sentGroup && r.message.includes("בפרטי ליוסי סדרן"));
+  check("הצ'אט בפרטי נפתח באפליקציה", events[0]?.kind === "start" && events[0].bot === "u4242" && events[0].name === "יוסי סדרן" && events[0].id === 902);
+
+  // "לא לבקש באישי": רק בקבוצה
+  sent.length = 0; events.length = 0;
+  await tm.claimTelegramRide(A, info, { groupOnly: true });
+  check("לא לבקש באישי: רק בקבוצה", sent.length === 1 && sent[0].to === -100555 && events.length === 0);
+
+  // "רק בפרטי": רק בפרטי
+  sent.length = 0;
+  await tm.claimTelegramRide(A, info, { privateFirst: true });
+  check("רק בפרטי: בלי תגובה בקבוצה", sent.length === 1 && sent[0].to?.inputUser === 4242);
+
+  // נסיעה מבוט או מערוץ: רק בקבוצה
+  for (const who of [{ className: "User", id: 1, bot: true, username: "PostBot" }, { className: "Channel", id: 2 }]) {
+    sent.length = 0;
+    current = groupMsg(who);
+    const rr = await tm.claimTelegramRide(A, info);
+    check(`שולח שהוא ${who.className === "Channel" ? "ערוץ" : "בוט"}: בלי פרטי`, sent.length === 1 && rr.sentPrivate === false);
+  }
+
+  // הסדרן עונה בפרטי: נכנס לצ'אט רק כשהוא פעיל באפליקציה
+  events.length = 0;
+  active = new Set(["u4242"]);
+  await handle(client({ 4242: DISPATCHER }), pm(4242, "סגור, תגיע לרמה ג 12"));
+  check("תשובה של הסדרן בפרטי נכנסת לצ'אט", events[0]?.bot === "u4242" && events[0].text === "סגור, תגיע לרמה ג 12");
+  active = new Set();
+  events.length = 0;
+  await handle(client({ 4242: DISPATCHER }), pm(4242, "עוד משהו"));
+  check("אדם בלי צ'אט פעיל: לא נשמר כלום", events.length === 0);
+}
+
 console.log(failed ? `\n❌ ${failed} נכשלו` : "\n✅ הכול עבר");
 process.exit(failed ? 1 : 0);

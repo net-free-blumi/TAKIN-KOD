@@ -755,25 +755,28 @@ function botChatText(message) {
   return "";
 }
 
-async function botEntityOf(client, message) {
+async function botEntityOf(client, message, driverPhone) {
   const peer = message?.peerId;
   try {
     const user = await client.getEntity(peer);
-    if (user?.bot && user.username) return user;
+    if (!user || user.self || !telegramPeerKey(user)) return null;
+    // אדם: רק אם יש איתו צ'אט פעיל באפליקציה (נפתח מ"ת" על נסיעה שלו). אחרת לא יוצא כלום מהטלגרם הפרטי של הנהג
+    if (!user.bot && !systemCallbacks.botChatActive(cleanPhone(driverPhone), telegramPeerKey(user))) return null;
+    return user;
   } catch {}
   return null;
 }
 
 async function handleBotChatMessage(client, driverPhone, message, kind) {
   try {
-    const bot = await botEntityOf(client, message);
+    const bot = await botEntityOf(client, message, driverPhone);
     if (!bot) return;
     const msgDateSec = Number(message.date) || 0;
     if (kind === "message" && msgDateSec && Date.now() / 1000 - msgDateSec > 3 * 60 * 60) return;
     systemCallbacks.botChat(cleanPhone(driverPhone), {
       kind,
-      bot: bot.username,
-      name: [bot.firstName, bot.lastName].filter(Boolean).join(" ") || bot.username,
+      bot: telegramPeerKey(bot),
+      name: [bot.firstName, bot.lastName].filter(Boolean).join(" ") || bot.username || "",
       id: message.id,
       me: Boolean(message.out),
       at: msgDateSec ? msgDateSec * 1000 : Date.now(),
@@ -795,7 +798,7 @@ function connectedClient(driverPhone) {
 export async function sendTelegramBotText(driverPhone, botUsername, text) {
   const client = connectedClient(driverPhone);
   if (!client) return { ok: false, reason: "הטלגרם שלך לא מחובר כרגע" };
-  const sent = await client.sendMessage(botUsername, { message: String(text) });
+  const sent = await client.sendMessage(await telegramPeerOf(client, botUsername), { message: String(text) });
   return { ok: true, id: sent?.id, at: (Number(sent?.date) || 0) * 1000 || Date.now() };
 }
 
@@ -803,18 +806,19 @@ export async function sendTelegramBotText(driverPhone, botUsername, text) {
 export async function pressTelegramBotButton(driverPhone, botUsername, msgId, row, col) {
   const client = connectedClient(driverPhone);
   if (!client) return { ok: false, reason: "הטלגרם שלך לא מחובר כרגע" };
-  const msgs = await client.getMessages(botUsername, { ids: [Number(msgId)] });
+  const peer = await telegramPeerOf(client, botUsername);
+  const msgs = await client.getMessages(peer, { ids: [Number(msgId)] });
   const msg = msgs?.[0];
   const btn = msg?.replyMarkup?.rows?.[row]?.buttons?.[col];
   const allowed = telegramButtonsOf(msg?.replyMarkup)?.flat().find((b) => b.r === row && b.c === col);
   if (!btn || !allowed) return { ok: false, reason: "הכפתור כבר לא קיים בהודעה" };
   if (allowed.k === "k") {
-    const sent = await client.sendMessage(botUsername, { message: allowed.t });
+    const sent = await client.sendMessage(peer, { message: allowed.t });
     return { ok: true, id: sent?.id, at: (Number(sent?.date) || 0) * 1000 || Date.now(), text: allowed.t };
   }
   const { Api } = await import("telegram");
   try {
-    const answer = await client.invoke(new Api.messages.GetBotCallbackAnswer({ peer: botUsername, msgId: msg.id, data: btn.data }));
+    const answer = await client.invoke(new Api.messages.GetBotCallbackAnswer({ peer, msgId: msg.id, data: btn.data }));
     return { ok: true, answer: answer?.message || "" };
   } catch (e) {
     // הבוט לא ענה על הלחיצה עצמה (רק עדכן את ההודעה): הלחיצה עברה
@@ -823,9 +827,61 @@ export async function pressTelegramBotButton(driverPhone, botUsername, msgId, ro
   }
 }
 
+// מפתח של צ'אט פרטי בטלגרם באפליקציה: בוט לפי שם המשתמש שלו, אדם לפי המזהה (u<id>)
+export function telegramPeerKey(user) {
+  if (!user || user.deleted) return null;
+  if (user.bot) return user.username ? String(user.username) : null;
+  const id = String(user.id ?? "").replace(/\D/g, "");
+  return id ? `u${id}` : null;
+}
+
+// לאן שולחים בטלגרם: שם משתמש כמו שהוא, u<id> לפי המזהה (אם לא במטמון, טוענים את רשימת הצ'אטים פעם אחת)
+async function telegramPeerOf(client, key) {
+  const m = /^u(\d+)$/.exec(String(key));
+  if (!m) return key;
+  try {
+    return await client.getInputEntity(Number(m[1]));
+  } catch {
+    await client.getDialogs({ limit: 100 }).catch(() => null);
+    return client.getInputEntity(Number(m[1]));
+  }
+}
+
+const escapeHtml = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+// "תן" בפרטי למי ששלח את הנסיעה בקבוצת טלגרם, עם הנסיעה מצוטטת. מחזיר את השם שלו, או null כשאין לאן
+export async function sendTelegramPrivateClaim(client, driverPhone, groupMsg, claimText, rideText) {
+  let sender = null;
+  try {
+    sender = await groupMsg.getSender();
+  } catch {}
+  // רק אדם: לא בוט, לא ערוץ ששולח בשם עצמו, ולא הנהג עצמו
+  if (!sender || sender.className !== "User" || sender.bot || sender.self || sender.deleted) return null;
+  const key = telegramPeerKey(sender);
+  let peer = null;
+  try {
+    peer = await groupMsg.getInputSender();
+  } catch {}
+  if (!peer) peer = await telegramPeerOf(client, key);
+  const quote = rideText ? `\n\n<blockquote>${escapeHtml(rideText)}</blockquote>` : "";
+  const sent = await client.sendMessage(peer, { message: `${escapeHtml(claimText)}${quote}`, parseMode: "html" });
+  const name = [sender.firstName, sender.lastName].filter(Boolean).join(" ") || (sender.username ? `@${sender.username}` : "הסדרן");
+  try {
+    systemCallbacks.botChat(cleanPhone(driverPhone), {
+      kind: "start",
+      bot: key,
+      name,
+      id: sent?.id,
+      at: (Number(sent?.date) || 0) * 1000 || Date.now(),
+      text: `${claimText}${rideText ? `\n\n${rideText}` : ""}`,
+    });
+  } catch {}
+  return name;
+}
+
 export async function markTelegramBotRead(driverPhone, botUsername) {
   const client = connectedClient(driverPhone);
-  if (client) await client.markAsRead(botUsername).catch(() => {});
+  if (client) await Promise.resolve().then(async () => client.markAsRead(await telegramPeerOf(client, botUsername))).catch(() => {});
 }
 
 function extractMessagesFromTelegramUpdate(update) {
@@ -932,7 +988,7 @@ export async function pollTelegramOnce(client, driverPhone, st) {
   let fetched = 0;
   for (const d of dialogs || []) {
     // צ'אט פרטי עם בוט של תחנה שהנהג פעיל בו באפליקציה: גם הוא נסרק, אם push פספס
-    const botName = d?.isUser && d.entity?.bot ? d.entity.username : null;
+    const botName = d?.isUser ? telegramPeerKey(d.entity) : null;
     if (botName && !systemCallbacks.botChatActive(p, botName)) continue;
     if (!botName && !(d?.isGroup || d?.isChannel)) continue;
     const key = botName ? `bot:${botName.toLowerCase()}` : telegramGroupKey(d.id);
@@ -1206,7 +1262,7 @@ export async function sendRideAlertToTelegram(driverPhone, rideData, originalMsg
 // ==========================================
 // 7. תפיסת נסיעה בטלגרם (לחיצה על כפתור Inline, קישורי דרייבוט או מענה)
 // ==========================================
-export async function claimTelegramRide(driverPhone, alertInfo) {
+export async function claimTelegramRide(driverPhone, alertInfo, { claimText = "תן", groupOnly = false, privateFirst = false } = {}) {
   const p = cleanPhone(driverPhone);
   const client = activeTelegramClients.get(p);
 
@@ -1319,14 +1375,35 @@ export async function claimTelegramRide(driverPhone, alertInfo) {
       }
     }
 
-    // 3. אם אין כפתורי Inline, או שזו קבוצה רגילה (מענה "תן" / "ת")
+    // 3. אם אין כפתורי Inline, או שזו קבוצה רגילה (מענה "תן" / "ת"): תגובה בקבוצה,
+    // וכמו בוואטסאפ גם הודעה בפרטי למי ששלח את הנסיעה (רק לאדם, לא לבוט או לערוץ), עם ציטוט של הנסיעה.
+    // השיחה בפרטי נפתחת גם בצ'אטים באפליקציה
     if (targetMsg) {
-      console.log(`🎯 [תפיסת טלגרם נהג ${p}] שולח מענה 'תן' להודעה ${msgId} בקבוצה...`);
-      await client.sendMessage(chatId, { message: "תן", replyTo: targetMsg.id });
+      const rideText = String(alertInfo.rideData?.cleanedText || alertInfo.rawText || alertInfo.rideData?.rawText || targetMsg.message || "").slice(0, 600).trim();
+      let sentGroup = false;
+      let privateTo = null;
+      const sendPrivate = async () => {
+        if (groupOnly) return;
+        try {
+          privateTo = await sendTelegramPrivateClaim(client, p, targetMsg, claimText, rideText);
+        } catch (e) {
+          console.log(`⚠️ [תפיסת טלגרם נהג ${p}] הודעה בפרטי לסדרן נכשלה: ${e?.message}`);
+        }
+      };
+      if (privateFirst) await sendPrivate();
+      if (!privateFirst || !privateTo) {
+        console.log(`🎯 [תפיסת טלגרם נהג ${p}] שולח מענה '${claimText}' להודעה ${msgId} בקבוצה...`);
+        await client.sendMessage(chatId, { message: claimText, replyTo: targetMsg.id });
+        sentGroup = true;
+      }
+      if (!privateFirst) await sendPrivate();
+      const where = [sentGroup ? "בקבוצת הטלגרם" : "", privateTo ? `ובפרטי ל${privateTo}` : ""].filter(Boolean).join(" ");
       return {
         ok: true,
         action: "replied",
-        message: "✅ נשלחה תגובת 'תן' להודעה בקבוצת הטלגרם! 🚕",
+        sentGroup,
+        sentPrivate: Boolean(privateTo),
+        message: `✅ נשלח '${claimText}' ${where}! 🚕`,
       };
     }
 
@@ -1366,7 +1443,7 @@ setInterval(async () => {
   } catch (e) {}
 }, 60 * 1000);
 // לשימוש בבדיקות בלבד
-export const __tgTest = { handleIncomingTelegramMessage };
+export const __tgTest = { handleIncomingTelegramMessage, setClient: (phone, client) => activeTelegramClients.set(cleanPhone(phone), client) };
 
 // לחיצה על קישור t.me/<bot>?start=<payload> בשם הנהג: אותה פקודה בדיוק (/start payload) מהטלגרם שלו
 export async function sendTelegramBotStart(driverPhone, botUsername, payload) {

@@ -162,6 +162,23 @@ test("טלגרם: הבוט עדכן את ההודעה (עברה לנהג אחר)
   }
 });
 
+test("טלגרם: \"תן\" בפרטי לסדרן בקבוצת טלגרם פותח צ'אט איתו, והתשובה שלו נכנסת", async () => {
+  const telegram = telegramFake();
+  const env = pairChats({ telegram, acceptPrivate: () => false });
+  try {
+    assert.equal(env.chats.telegramEvent(PHONE, { kind: "start", bot: "u4242", name: "יוסי סדרן", id: 900, text: "תן\n\nרמה ג לרמה א" }), true);
+    assert.equal(env.chats.telegramActive(PHONE, "u4242"), true);
+    env.chats.telegramEvent(PHONE, { kind: "message", bot: "u4242", id: 901, text: "סגור, תגיע" });
+    const sync = await env.op("sync", { rev: 0, chat: "tg:u4242" });
+    const row = sync.body.chats[0];
+    assert.deepEqual([row.telegram, row.tgUser, row.bot, row.name], [true, "4242", undefined, "✈️ טלגרם · יוסי סדרן"]);
+    assert.equal((await env.op("send", { chat: "tg:u4242", text: "5 דקות" })).status, 200);
+    assert.deepEqual(telegram.calls.at(-1), ["send", PHONE, "u4242", "5 דקות"]);
+  } finally {
+    env.done();
+  }
+});
+
 for (const [name, fn] of tests) {
   try {
     await fn();
