@@ -497,6 +497,16 @@ final class Bridge {
         if (text != null) Speech.get(activity).say(text);
     }
 
+    /** A ride from the list, read exactly as its alert would be read now. */
+    @JavascriptInterface
+    public void speakRide(String json) {
+        try {
+            Speech.get(activity).sayRide(new JSONObject(json));
+        } catch (JSONException ignored) {
+            // not a ride
+        }
+    }
+
     @JavascriptInterface
     public void stopSpeaking() {
         Speech.get(activity).stop();

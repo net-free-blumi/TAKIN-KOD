@@ -226,6 +226,20 @@ final class Speech {
             tok(false);
             return;
         }
+        Line line = new Line(rideText(ride), false);
+        main.post(() -> add(line));
+    }
+
+    /** The ride button reads exactly what the alert reads, with the driver's current settings. */
+    void sayRide(JSONObject ride) {
+        Line line = new Line(rideText(ride), true);
+        main.post(() -> {
+            halt();
+            add(line);
+        });
+    }
+
+    private String rideText(JSONObject ride) {
         boolean checked = ride.optBoolean("checked");
         String mode = settings.speechMode();
         double price = checked && settings.speakPrice() ? ride.optDouble("price", 0) : 0;
@@ -234,13 +248,11 @@ final class Speech {
         boolean detail = !"short".equals(mode);
         String parts = SpeechText.parts(ride.optJSONArray("speechParts"), settings.speechSkip(), detail);
         String spoken = parts != null ? parts : ride.optString(detail ? "spokenDetail" : "spoken");
-        String text = !spoken.isEmpty()
+        return !spoken.isEmpty()
                 ? SpeechText.summary(spoken, price, detail ? 24 : 12)
                 : SpeechText.announcement(ride.optString("text"),
                         checked ? ride.optString("from") : "", checked ? ride.optString("to") : "",
                         price, true);
-        Line line = new Line(text, false);
-        main.post(() -> add(line));
     }
 
     void say(String text) {

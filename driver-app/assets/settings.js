@@ -230,7 +230,18 @@ window.createSettings = function createSettings(ctx) {
     return save({ blockedGroups: [...others, ...ids] });
   }
 
-  // נשמר כשמשחררים, ומשמיע דוגמה בעוצמה החדשה
+  // דוגמה בדיוק לפי ההגדרות של הנהג: מה לשמוע, עם/בלי פרטים, ומחיר רק אם ביקש
+  function speechSample(state = ctx.device()) {
+    const sample = [
+      { k: 'head', t: 'פנימי בית שמש' }, { k: 'route', t: 'מנהר הירדן, רמה דלת, לרמה בית' },
+      { k: 'time', t: 'בשעה 8:30' }, { k: 'urgency', t: 'מבקש זמן הגעה' }, { k: 'extra', t: 'רכב 7 מקומות' },
+    ];
+    const text = ctx.speechFromParts ? ctx.speechFromParts(sample, state)
+      : state.speechMode === 'short' ? 'מבני ברק לירושלים' : 'מבני ברק לירושלים, גאולה. איסוף מרבי עקיבא. בשעה 8:30';
+    return state.speakPrice ? `${text}. 50 שקלים` : text;
+  }
+
+  // נשמר כשמשחררים, ומשמיע דוגמה בעוצמה החדשה (בטוק: את הטוק)
   function volumeSlider(value) {
     const slider = h('input', { id: 'volume', type: 'range', min: 10, max: 100, step: 10, value });
     slider.setAttribute('aria-label', 'עוצמת ההקראה');
@@ -239,7 +250,9 @@ window.createSettings = function createSettings(ctx) {
     };
     slider.onchange = () => {
       native.setSpeechVolume(Number(slider.value));
-      ctx.speak('בב ים 180 ש"ח');
+      const state = ctx.device();
+      if (state.alertSound === 'tok' && native.playTok) native.playTok();
+      else ctx.speak(speechSample(state));
     };
     return slider;
   }
@@ -593,14 +606,6 @@ window.createSettings = function createSettings(ctx) {
           h('p', { className: 'muted' }, 'מאיפה לאן תמיד מוקרא.'),
         ];
       };
-      const speechSample = (state) => {
-        const sample = [
-          { k: 'head', t: 'פנימי בית שמש' }, { k: 'route', t: 'מנהר הירדן, רמה דלת, לרמה בית' },
-          { k: 'urgency', t: 'מבקש זמן הגעה' }, { k: 'extra', t: 'רכב 7 מקומות' },
-        ];
-        const text = ctx.speechFromParts ? ctx.speechFromParts(sample, state) : sample.map((p) => p.t).join('. ');
-        return state.speakPrice ? `${text}. 50 שקלים` : text;
-      };
       // גרסת אפליקציה ישנה בלי "טוק": המסך הקודם
       const canTok = Boolean(native.setAlertSound);
       const tok = canTok && info.alertSound === 'tok';
@@ -653,7 +658,7 @@ window.createSettings = function createSettings(ctx) {
         h('p', { className: 'sub' }, 'מהירות'),
         segments([['slow', 'איטי'], ['normal', 'רגיל'], ['fast', 'מהיר']], info.speechRate,
           (value) => { native.setSpeechRate(value); ctx.render(); }),
-        button('השמע דוגמה', () => ctx.speak(speechSample(info)), 'wide'),
+        button('השמע דוגמה', () => ctx.speak(speechSample()), 'wide'),
         h('p', { className: 'muted' }, 'העוצמה היא חלק מעוצמת המדיה של הטלפון.'))];
     },
 

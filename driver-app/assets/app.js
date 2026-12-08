@@ -587,6 +587,13 @@
     native.speak(text);
   }
 
+  // כפתור ההקראה בנסיעה: בדיוק מה שההתראה מקריאה, לפי ההגדרות של עכשיו (מחיר, פרטים, מה לדלג)
+  function speakRide(ride) {
+    if (device().voice === 'missing') return voiceHelp();
+    if (native.speakRide) native.speakRide(JSON.stringify(ride));
+    else native.speak(shortSpeech(ride));
+  }
+
   // נסיעות
   const clock = (ms) => {
     const date = new Date(ms);
@@ -889,7 +896,7 @@
         ride.status !== 'new' && ride.status !== 'done' ? tool('edit', 'עריכה', () => log.editSheet(ride)) : null,
         // "הנסיעות שלי": מחיקה ישר מהנסיעה, בלי להיכנס לעריכה
         ride.status !== 'new' ? tool('trash', 'מחק', () => log.removeSheet(ride)) : null,
-        ride.manual ? null : tool('speak', 'הקרא', () => speak(shortSpeech(ride))),
+        ride.manual ? null : tool('speak', 'הקרא', () => speakRide(ride)),
         ride.manual ? null : tool('copy', 'העתק', () => {
           native.copy(ride.text);
           toast('הנסיעה הועתקה');
@@ -973,7 +980,6 @@
       button('ביטול', closeSheet, 'link wide'));
   }
 
-  // הקראה מהכפתור: כמו בהתראה, לפי המצב שנבחר (עם פרטים / בלי פרטים), והמחיר
   // ההקראה בחלקים מהשרת, בלי מה שהנהג כיבה בהגדרות. בלי פרטים: רק "פנימי ..." ומאיפה לאן
   function speechFromParts(parts, info = device()) {
     if (!Array.isArray(parts) || !parts.length) return '';
@@ -985,10 +991,15 @@
       .join('. ');
   }
 
+  // בדיוק כמו ההתראה (Speech.announce): אותם חלקים, אותו אורך, ומחיר רק כשהנהג ביקש בהגדרות
   function shortSpeech(ride) {
-    const said = speechFromParts(ride.speechParts) || (device().speechMode === 'short' ? ride.spoken : ride.spokenDetail || ride.spoken);
-    const route = said || (ride.checked && ride.from && ride.to && ride.from !== ride.to ? `מ${ride.from} ל${ride.to}` : '');
-    const price = ride.checked && ride.price ? `. ${ride.price} שקלים` : '';
+    const info = device();
+    const detail = info.speechMode !== 'short';
+    const said = speechFromParts(ride.speechParts, info) || (detail ? ride.spokenDetail || ride.spoken : ride.spoken);
+    const route = said
+      ? said.split(/\s+/).filter(Boolean).slice(0, detail ? 24 : 12).join(' ')
+      : ride.checked && ride.from && ride.to && ride.from !== ride.to ? `מ${ride.from} ל${ride.to}` : '';
+    const price = info.speakPrice && ride.checked && Number(ride.price) > 0 ? `. ${Math.round(Number(ride.price))} שקלים` : '';
     if (route) return route + price;
     return plainText(ride.text).split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 2).join('. ').slice(0, 120);
   }
