@@ -1044,13 +1044,14 @@ window.createSettings = function createSettings(ctx) {
   const SAMPLE = { title: 'פנימי בית שמש', route: 'מנהר הירדן, רמה דלת, לרמה בית', short: 'מנהר הירדן לרמה בית', pickup: '', when: 'בשעה 8:30', whenGroup: 'time', extras: ['רכב 7 מקומות'] };
   function sampleSpeech(info) {
     const detail = info.speechMode !== 'short';
-    const line = (ctx.composeSpeech && ctx.composeSpeech(SAMPLE, detail, info.speakParts || { time: true, extras: true })) || SAMPLE.route;
+    const line = (ctx.composeSpeech && ctx.composeSpeech(SAMPLE, detail, info.speakParts || { pickup: true, time: true, extras: true })) || SAMPLE.route;
     return info.speakPrice ? `${line}. 50 שקלים` : line;
   }
 
   // מה עוד מוקרא חוץ ממאיפה לאיפה. כל נהג בוחר לעצמו
   const SPEECH_PARTS = [
     ['title', 'כותרת "פנימי בית שמש"', 'כבוי: "מנהר הירדן, רמה דלת, לרמה בית" בלי "פנימי בית שמש" לפני'],
+    ['pickup', 'כתובת איסוף בין עירוני', '"איסוף מבן צבי" אחרי "מבית שמש לירושלים"'],
     ['time', 'שעה ותזמון', '"בשעה 8:30", "בעוד 20 דקות", "יש זמן", "מחר"'],
     ['eta', '"מבקש זמן הגעה" ו"מיידי"', 'כשהסדרן כתב "זמן" או "מיידי"'],
     ['extras', 'פרטי רכב ונסיעה', '"רכב 7 מקומות", "נהגת בלבד", "משלוח", "עם מטען"'],

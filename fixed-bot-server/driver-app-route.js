@@ -330,7 +330,7 @@ function speechParts(addr, text) {
 }
 
 // ברירת המחדל של ההגדרות: בלי כותרת "פנימי" (כשיש כתובות), בלי "מבקש זמן הגעה", עם שעה ופרטי רכב
-export const SPEECH_DEFAULTS = { title: false, time: true, eta: false, extras: true };
+export const SPEECH_DEFAULTS = { title: false, pickup: true, time: true, eta: false, extras: true };
 
 /** ההקראה לפי ההגדרות. אותו חישוב גם באפליקציה (Speech.java), לאפליקציה שלא מקבלת את החלקים */
 export function composeSpeech(parts, { detail = true, ...prefs } = {}) {
@@ -341,7 +341,7 @@ export function composeSpeech(parts, { detail = true, ...prefs } = {}) {
   const head = parts.title && (on.title || !route) ? parts.title : "";
   const list = [head, route];
   if (detail) {
-    list.push(parts.pickup);
+    if (on.pickup) list.push(parts.pickup);
     if (parts.when && on[parts.whenGroup]) list.push(parts.when);
     if (on.extras) list.push(...parts.extras);
   }

@@ -980,7 +980,7 @@
     const route = detail ? parts.route : parts.short;
     const list = [parts.title && (on.title || !route) ? parts.title : '', route];
     if (detail) {
-      list.push(parts.pickup);
+      if (on.pickup !== false) list.push(parts.pickup);
       if (parts.when && on[parts.whenGroup]) list.push(parts.when);
       if (on.extras) list.push(...(parts.extras || []));
     }

@@ -102,13 +102,13 @@ final class Settings {
     }
 
     /**
-     * What the voice reads, besides from-where-to-where. title = "פנימי בית שמש", time = "בשעה 8:30" / "יש זמן",
+     * What the voice reads, besides from-where-to-where. title = "פנימי בית שמש", pickup = "איסוף מבן צבי" (between cities), time = "בשעה 8:30" / "יש זמן",
      * eta = "מבקש זמן הגעה" / "מיידי", extras = car size, driver-woman only, delivery. The defaults keep it short.
      */
-    static final String[] SPEECH_PARTS = {"title", "time", "eta", "extras"};
+    static final String[] SPEECH_PARTS = {"title", "pickup", "time", "eta", "extras"};
 
     boolean speakPart(String part) {
-        return prefs.getBoolean("speak_" + part, "time".equals(part) || "extras".equals(part));
+        return prefs.getBoolean("speak_" + part, "pickup".equals(part) || "time".equals(part) || "extras".equals(part));
     }
 
     void setSpeakPart(String part, boolean on) {

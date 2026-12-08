@@ -271,6 +271,9 @@ test("הגדרות הקראה: כותרת, זמן, מבקש זמן הגעה ופ
   const at = describeRoute("8:30\nים שמש 200\nבקעה").speech;
   assert.equal(composeSpeech(at), "מירושלים לבית שמש. איסוף מבקעה. בשעה 8:30");
   assert.equal(composeSpeech(at, { time: false }), "מירושלים לבית שמש. איסוף מבקעה");
+  assert.equal(composeSpeech(at, { pickup: false }), "מירושלים לבית שמש. בשעה 8:30");
+  // "מד' לב' נהר הירדן": משכונה לשכונה, הרחוב בתוך רמה ב'
+  assert.equal(describeRoute("מד' לב' נהר הירדן 30", { group: "פנימי שמש" }).speech.route, "מרמה דלת לנהר הירדן, רמה בית");
 });
 
 test("קישורי תפיסה: דף תחנה, ובלי קישור רדאר", () => {

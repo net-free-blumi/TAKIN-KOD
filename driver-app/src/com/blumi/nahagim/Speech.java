@@ -254,7 +254,7 @@ final class Speech {
         if (!title.isEmpty() && (settings.speakPart("title") || route.isEmpty())) list.add(title);
         list.add(route);
         if (detail) {
-            list.add(parts.optString("pickup"));
+            if (settings.speakPart("pickup")) list.add(parts.optString("pickup"));
             String when = parts.optString("when");
             String group = parts.optString("whenGroup");
             if (!when.isEmpty() && !group.isEmpty() && settings.speakPart(group)) list.add(when);
