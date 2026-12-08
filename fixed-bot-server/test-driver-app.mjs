@@ -5,7 +5,7 @@ import { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describeRoute } from "./driver-app-route.js";
+import { claimLinkOf, describeRoute } from "./driver-app-route.js";
 import { createDriverApp } from "./driver-app.js";
 import { buildReport, cleanDeviceInfo } from "./driver-app-report.js";
 import { looksLikeStation, readFilters } from "./driver-app-filters.js";
@@ -100,8 +100,8 @@ function makeApp(overrides = {}) {
     getProfile: () => ({ name: "נהג בדיקה", whatsappLinked: true }),
     isBotOnline: () => true,
     sendCode: async (phone, code) => sent.codes.push(code),
-    describeRide: (data) => ({ text: data.cleanedText, ...describeRoute(data.cleanedText), group: data.groupName, source: data.isTelegram ? "telegram" : "whatsapp" }),
-    claimRide: async () => ({ success: true }),
+    describeRide: (data) => ({ text: data.cleanedText, ...describeRoute(data.cleanedText), claimLink: claimLinkOf(data.rawText || data.cleanedText), group: data.groupName, source: data.isTelegram ? "telegram" : "whatsapp" }),
+    claimRide: async () => { sent.claims = (sent.claims || 0) + 1; return { success: true }; },
     getSearch: () => ({ get: (phone) => searches.get(phone) || { active: false } }),
     listGroups: async () => [{ id: "111-222@g.us", name: "קבוצת וואטסאפ", size: 5 }],
     listTelegramGroups: async () => (telegramConnected ? [{ id: "tg:777", name: "נסיעות שמש", size: 0, channel: true }] : null),
@@ -253,6 +253,27 @@ test("חיבור טלגרם מהאפליקציה: מצב בלי סודות, מד
     assert.equal(off.status, 200);
     const after = await call(env.app, "GET", "/api/app/telegram", null, token);
     assert.equal(after.body.connected, false);
+  } finally {
+    cleanup(env);
+  }
+});
+
+test("נסיעה עם קישור תפיסה: ת אחד, מסמן שביקשת בלי לשלוח כלום", async () => {
+  const env = makeApp();
+  try {
+    const token = await login(env);
+    const handle = env.app.addRide("972501234567", { cleanedText: "שמש ים 180", rawText: "שמש ים 180\nt.me/prod_drivebot?start=t-908172129-gd66wp", groupName: "קבוצה" });
+    const list = await call(env.app, "GET", "/api/app/rides", null, token);
+    const ride = list.body.rides.find((r) => r.id === handle.id);
+    assert.equal(ride.claimLink, "https://t.me/prod_drivebot?start=t-908172129-gd66wp");
+    const claim = await call(env.app, "POST", "/api/app/rides/claim", { id: handle.id, viaLink: true }, token);
+    assert.equal(claim.status, 200);
+    assert.equal(claim.body.ride.status, "requested");
+    assert.equal(env.sent.claims || 0, 0);
+    // נסיעה בלי קישור: viaLink נדחה
+    const plain = env.app.addRide("972501234567", { cleanedText: "שמש ים 150", groupName: "קבוצה" });
+    const bad = await call(env.app, "POST", "/api/app/rides/claim", { id: plain.id, viaLink: true }, token);
+    assert.equal(bad.status, 400);
   } finally {
     cleanup(env);
   }

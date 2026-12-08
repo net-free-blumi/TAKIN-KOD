@@ -334,6 +334,19 @@ function wazeFor(addr) {
   return generateWazeUrl(label.replace(/['׳]/g, ""), addr.fromCity || "");
 }
 
+/**
+ * קישור שדרכו תופסים את הנסיעה (בוט של תחנה): wa.me/<מספר>?text=... או t.me/<בוט>?start=...
+ * בנסיעה כזו לא כותבים "ת" בקבוצה או בפרטי, אלא לוחצים על הקישור
+ */
+export function claimLinkOf(rawText) {
+  const text = String(rawText || "");
+  const wa = text.match(/(?:https?:\/\/)?(?:api\.)?wa\.me\/(\d{9,15})\?text=([^\s]+)/i);
+  if (wa) return `https://wa.me/${wa[1]}?text=${wa[2]}`;
+  const tg = text.match(/(?:https?:\/\/)?t\.me\/([A-Za-z0-9_]{3,64}bot)\?start=([A-Za-z0-9_-]{1,64})/i);
+  if (tg) return `https://t.me/${tg[1]}?start=${tg[2]}`;
+  return null;
+}
+
 export function describeRoute(fullText, { group = "" } = {}) {
   const base = describeRouteBase(fullText);
   let addr = null;

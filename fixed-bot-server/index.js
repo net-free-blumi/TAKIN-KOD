@@ -131,7 +131,7 @@ import {
 } from "./telegram-manager.js";
 import { startTelegramBot, getBotLinkStatus, getTelegramBotInfo } from "./telegram-bot.js";
 import { runBroadcast, runStatus } from "./broadcast-media.js";
-import { describeRoute } from "./driver-app-route.js";
+import { claimLinkOf, describeRoute } from "./driver-app-route.js";
 import { CONFIRM_RE } from "./driver-app-secure.js";
 import { createDriverApp } from "./driver-app.js";
 import { normalizeMobile } from "./driver-app-auth.js";
@@ -4070,6 +4070,8 @@ const driverApp = createDriverApp({
     return {
       text,
       ...describeRoute(text, { group: data.groupName || "" }),
+      // תפיסה דרך קישור של בוט: באפליקציה כפתור "ת" אחד שפותח אותו
+      claimLink: claimLinkOf(data.rawText || text),
       group: data.groupName || "",
       source: data.isTelegram ? "telegram" : "whatsapp",
       // מזהה הקבוצה לחלון ההודעות האחרונות: וואטסאפ (@g.us) או טלגרם (tg:...)

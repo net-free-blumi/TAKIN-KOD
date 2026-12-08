@@ -690,7 +690,10 @@
 
   function rideCard(ride, opts = {}) {
     const actions = [];
-    if (ride.status === 'new' && ride.canClaim) {
+    if (ride.status === 'new' && ride.canClaim && ride.claimLink && native.openClaimLink) {
+      // תופסים דרך הקישור של התחנה: כפתור אחד, בלי "לפרטי" ובלי זמן הגעה
+      actions.push(button('ת', () => claimByLink(ride), 'primary main', 'תפיסה דרך הקישור'));
+    } else if (ride.status === 'new' && ride.canClaim) {
       const text = state.me?.filters?.claimText;
       actions.push(
         button(text && text !== 'תן' ? text : 'ת', () => claim(ride), 'primary main'),
@@ -953,6 +956,23 @@
       closeSheet();
       native.dismiss(ride.id);
       toast('הבקשה נשלחה. היא ב"הנסיעות שלי".');
+      await load();
+    } finally {
+      busyRides.delete(ride.id);
+    }
+  }
+
+  // נסיעה עם קישור: פותחים את הקישור (וואטסאפ או טלגרם של הבוט), ומסמנים שביקשת
+  async function claimByLink(ride) {
+    if (busyRides.has(ride.id)) return;
+    busyRides.add(ride.id);
+    try {
+      native.stopSpeaking();
+      native.openClaimLink(ride.claimLink);
+      await api('POST', '/rides/claim', { id: ride.id, viaLink: true });
+      closeSheet();
+      native.dismiss(ride.id);
+      toast('נפתח הקישור לתפיסה. הנסיעה ב"הנסיעות שלי".');
       await load();
     } finally {
       busyRides.delete(ride.id);
