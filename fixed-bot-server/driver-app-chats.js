@@ -790,6 +790,8 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
   async function sendTelegram(device, id, text) {
     telegramGuard(device);
     const bot = id.slice(TG_PREFIX.length);
+    // בטלגרם זמן הגעה נשלח כמספר בלבד (בוטים של תחנות מבינים רק מספר): "15 דקות" יוצא "15", גם מאפליקציה ישנה
+    text = String(text).replace(/^\s*(\d{1,3})\s*(?:דקות|דק['׳]?|ד['׳])\s*$/, "$1");
     let sent;
     try {
       sent = await telegram.send(device.phone, bot, text);

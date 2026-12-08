@@ -1008,7 +1008,8 @@ window.createChats = function createChats(ctx) {
     };
     // טלגרם: זמן הגעה בלחיצה אחת. נשלח רק כשהנהג לוחץ
     const etaKey = (minutes) => {
-      const text = `${minutes} דקות`;
+      // לבוט נשלח רק המספר: בוטים של תחנות מבינים מספר, לא "דקות"
+      const text = String(minutes);
       const el = button([h('b', null, String(minutes)), h('span', null, 'דק\'')], async () => {
         try {
           await sendText(text, false);
