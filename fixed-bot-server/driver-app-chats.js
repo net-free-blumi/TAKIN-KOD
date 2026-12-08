@@ -380,6 +380,34 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
     return d.aliases[jid] || jid;
   }
 
+  // צ'אט שנשמר עם מזהה מוסתר (@lid), למשל מלפני שוואטסאפ שלח את המספר: מחפשים את המספר
+  // במיפוי של וואטסאפ, כדי שבטלפון יופיע השם מאנשי הקשר. כל מזהה נבדק פעם ב-10 דקות לכל היותר
+  const lidTried = new Map(); // lid -> זמן הבדיקה האחרונה
+  async function resolveLids(phone) {
+    const d = data(phone);
+    const sock = ownSock(phone);
+    const lookup = sock?.signalRepository?.lidMapping?.getPNForLID;
+    if (!lookup) return;
+    const me = accountOf(sock);
+    const lids = Object.keys(d.chats)
+      .filter((id) => id.endsWith("@lid") && now() - (lidTried.get(id) || 0) > 10 * 60 * 1000)
+      .slice(0, 30);
+    let any = false;
+    for (const lid of lids) {
+      lidTried.set(lid, now());
+      try {
+        const pn = privateJid(await sock.signalRepository.lidMapping.getPNForLID(lid));
+        if (!pn?.endsWith("@s.whatsapp.net") || pn.startsWith(`${me}@`)) continue;
+        link(d, lid, pn);
+        any = true;
+      } catch {
+        // נשאר כמו שהוא: בלי מספר
+      }
+    }
+    if (lidTried.size > 2000) lidTried.clear();
+    if (any) changed(phone);
+  }
+
   function link(d, lid, pn) {
     d.aliases[lid] = pn;
     const aliases = Object.entries(d.aliases);
@@ -675,6 +703,7 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
   const operations = {
     async sync({ device, args, res }) {
       const { phone } = device;
+      await resolveLids(phone).catch(() => {});
       if (Number(args.rev) === data(phone).rev && args.wait) {
         waiters.get(device.id)?.finish();
         await new Promise((resolve) => {

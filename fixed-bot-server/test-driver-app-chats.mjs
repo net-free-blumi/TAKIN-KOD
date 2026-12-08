@@ -143,6 +143,28 @@ test("תמונה מגיעה לטלפון בחלקים, מוצפנת, ומורד�
   }
 });
 
+test("צ'אט ישן עם מזהה מוסתר (@lid): המספר נמצא במיפוי של וואטסאפ, ואז יש שם מאנשי הקשר", async () => {
+  const env = pairChats({});
+  try {
+    const lid = "123456789012345@lid";
+    env.chats.ingest(env.sock, { type: "notify", messages: [{ key: { id: "L1", remoteJid: lid, fromMe: false }, message: { conversation: "שלום" }, pushName: "אהרון", messageTimestamp: Math.floor(Date.now() / 1000) }] }, PHONE);
+    let sync = await env.op("sync", { rev: 0 });
+    assert.equal(sync.body.chats.find((c) => c.id === lid)?.phone, null);
+    env.sock.signalRepository = { lidMapping: { getPNForLID: async (j) => (j === lid ? `${DISPATCHER}:0@s.whatsapp.net` : null) } };
+    // בדיקה אחת ב-10 דקות לכל מזהה: הבדיקה הראשונה הייתה בלי מיפוי, ולכן מזהה חדש
+    const lid2 = "223456789012345@lid";
+    env.sock.signalRepository.lidMapping.getPNForLID = async (j) => (j === lid2 ? `${DISPATCHER}:0@s.whatsapp.net` : null);
+    env.chats.ingest(env.sock, { type: "notify", messages: [{ key: { id: "L2", remoteJid: lid2, fromMe: false }, message: { conversation: "שוב" }, pushName: "אהרון", messageTimestamp: Math.floor(Date.now() / 1000) }] }, PHONE);
+    sync = await env.op("sync", { rev: 0 });
+    const chat = sync.body.chats.find((c) => c.phone === DISPATCHER);
+    assert.ok(chat, JSON.stringify(sync.body.chats));
+    assert.equal(chat.id, `${DISPATCHER}@s.whatsapp.net`);
+    assert.equal(sync.body.chats.some((c) => c.id === lid2), false);
+  } finally {
+    env.done();
+  }
+});
+
 test("הורדה שנכשלה: שגיאה ברורה, ונסיון נוסף מוריד שוב", async () => {
   let calls = 0;
   const env = pairChats({
