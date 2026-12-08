@@ -4048,6 +4048,8 @@ const driverApp = createDriverApp({
     botSend: (phone, bot, text) => sendTelegramBotText(phone, bot, text),
     botPress: (phone, bot, msgId, row, col) => pressTelegramBotButton(phone, bot, msgId, row, col),
     botRead: (phone, bot) => markTelegramBotRead(phone, bot),
+    // שיחה עם בוט של תחנה (אחרי "ת" על נסיעה עם קישור טלגרם) נכנסת לצ'אטים באפליקציה
+    attachBotChat: (handlers) => setTelegramSystemCallbacks(handlers),
   },
   // מדריך הטלגרם עם הקישור האישי לבוט, ישירות למספר של הנהג
   sendTelegramGuide: async (phone) => {
@@ -4437,9 +4439,6 @@ async function boot() {
     filterRide: driverApp.filterRide,
     // חלון הקבוצה באפליקציה: גם הודעות מקבוצות טלגרם
     groupMessage: driverApp.groupMessage,
-    // שיחה עם בוט של תחנה (אחרי "ת" על נסיעה עם קישור טלגרם): לצ'אטים באפליקציה
-    botChat: driverApp.botChat,
-    botChatActive: driverApp.botChatActive,
     deliverRideAlert,
     cleanSpamFromRide,
     detectNonRide,
