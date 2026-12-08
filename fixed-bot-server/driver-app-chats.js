@@ -403,6 +403,7 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
     const mapping = sock?.signalRepository?.lidMapping;
     if (typeof mapping?.getPNForLID !== "function") return;
     const d = data(phone);
+    if (lidTried.size > 2000) lidTried.clear();
     for (const lid of Object.keys(d.chats)) {
       if (!lid.endsWith("@lid") || d.aliases[lid]) continue;
       const k = `${phone}|${lid}`;
