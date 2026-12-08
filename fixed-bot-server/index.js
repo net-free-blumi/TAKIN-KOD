@@ -415,6 +415,8 @@ export async function claimRideFromWeb(rideId, driverPhone, claimText = "תן", 
   }
 }
 
+const isTelegramStart = (url) => /^(?:https?:\/\/)?t\.me\/[A-Za-z0-9_]{3,64}bot\?start=[A-Za-z0-9_-]{1,64}/i.test(String(url || ""));
+
 // נסיעה שתופסים רק דרך קישור או כפתור של בוט.
 // claimVia "server": השרת לוחץ בעצמו (כפתור Inline בטלגרם, או קישור וואטסאפ של דרייבוט).
 // claimVia "phone": האפליקציה פותחת את הקישור בטלפון (קישור בטקסט של הודעת טלגרם, שהשרת לא יכול ללחוץ עליו)
@@ -428,8 +430,9 @@ function claimByLinkOf(data, text) {
   let url = null;
   let via = "phone";
   if (data.isTelegram && button) [url, via] = [button.url, "server"];
-  else if ((url = claimLinkOf(raw))) via = data.isTelegram ? "phone" : "server";
-  else if (data.isTelegram && inText) url = inText.url;
+  // קישור לבוט טלגרם (t.me/<בוט>?start=): השרת שולח /start מהטלגרם של הנהג, והשיחה עם הבוט נפתחת בצ'אטים באפליקציה
+  else if ((url = claimLinkOf(raw))) via = data.isTelegram && !isTelegramStart(url) ? "phone" : "server";
+  else if (data.isTelegram && inText) [url, via] = [inText.url, isTelegramStart(inText.url) ? "server" : "phone"];
   else url = claimPageOf(raw);
   // כפתור Inline בלי קישור (callback): השרת לוחץ עליו. אם לא הצליח, האפליקציה פותחת את ההודעה בטלגרם
   const callback = data.isTelegram && !url && (Array.isArray(data.buttonsList) ? data.buttonsList : []).some((b) => b?.hasCallback && !b.url);

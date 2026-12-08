@@ -692,7 +692,8 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
       if (!phone || !id || !enabled(phone)) return false;
       const d = data(phone);
       const kind = event.kind;
-      const msgId = `t${Math.trunc(Number(event.id) || 0)}`;
+      // פתיחה בלי הודעה משלנו (לחיצה על כפתור בקבוצה): מזהה מקומי לפי הזמן
+      const msgId = kind === "start" && !event.id ? `ts${Math.trunc(Number(event.at) || now())}` : `t${Math.trunc(Number(event.id) || 0)}`;
       if (msgId === "t0") return false;
       const text = String(event.text ?? "").slice(0, MAX_TEXT);
       const buttons = cleanTelegramButtons(event.buttons);
@@ -706,7 +707,7 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
         chat.at = now();
         chat.opened = now();
         if (!chat.messages.some((x) => x.id === msgId)) {
-          chat.messages.push({ id: msgId, me: true, at, text: text || "🚕 ביקשת את הנסיעה", status: 1 });
+          chat.messages.push({ id: msgId, me: true, at, text: !text || /^\/start\b/.test(text) ? "🚕 ביקשת את הנסיעה" : text, status: 1 });
           chat.messages.splice(0, chat.messages.length - MAX_MESSAGES);
         }
         trim(d);

@@ -139,5 +139,47 @@ check("האישור עובר לאפליקציה עם המספר של הסדרן"
   check("אדם בלי צ'אט פעיל: לא נשמר כלום", events.length === 0);
 }
 
+// 7. נסיעה עם קישור / כפתור לבוט: "ת" שולח /start מהטלגרם של הנהג, והשיחה עם הבוט נפתחת באפליקציה
+{
+  const sent = [];
+  const RIDER = { id: 88, bot: true, username: "riderbot_il_bot", firstName: "ריידר" };
+  let current;
+  const fake = {
+    connected: true,
+    getMessages: async () => [current],
+    getEntity: async (who) => (who === "riderbot_il_bot" || who?.userId === 88 ? RIDER : null),
+    sendMessage: async (to, opts) => { sent.push({ to, ...opts }); return { id: 700 + sent.length, date: Math.floor(Date.now() / 1000) }; },
+  };
+  tm.__tgTest.setClient(A, fake);
+
+  // כפתור URL לבוט (כמו בלוג: "זוהה כפתור URL ... שולח /start ... לבוט @riderbot_il_bot")
+  events.length = 0; sent.length = 0;
+  current = { id: 50, message: "פנימי שמש 60", replyMarkup: { rows: [{ buttons: [{ text: "בקשת הנסיעה ↗️", url: "https://t.me/riderbot_il_bot?start=r_842482_7089_d7bf" }] }] } };
+  let r = await tm.claimTelegramRide(A, { telegramChatId: -1001, telegramMsgId: 50 });
+  check("כפתור קישור: /start בדיוק עם הקוד", r.ok && sent.length === 1 && sent[0].to === "riderbot_il_bot" && sent[0].message === "/start r_842482_7089_d7bf");
+  check("כפתור קישור: הצ'אט עם הבוט נפתח באפליקציה", events[0]?.kind === "start" && events[0].bot === "riderbot_il_bot" && events[0].id === 701);
+
+  // קישור בטקסט של הנסיעה (בלי כפתור): /start, ולא "תן" בקבוצה
+  events.length = 0; sent.length = 0;
+  current = { id: 51, message: "*שמש פנימי 70ש*\nבקישור ☚ t.me/prod_drivebot?start=t-828493905-0pen3d**", replyMarkup: null, getSender: async () => ({ className: "User", id: 5, firstName: "x" }) };
+  r = await tm.claimTelegramRide(A, { telegramChatId: -1001, telegramMsgId: 51, rawText: current.message });
+  check("קישור בטקסט: /start בלי תווים שנדבקו, בלי תן בקבוצה", r.ok && r.action === "bot_start_sent" && sent.length === 1 && sent[0].to === "prod_drivebot" && sent[0].message === "/start t-828493905-0pen3d");
+  check("קישור בטקסט: הצ'אט נפתח", events[0]?.kind === "start" && events[0].bot === "prod_drivebot");
+
+  // קישור מוסתר ("לחצו כאן")
+  events.length = 0; sent.length = 0;
+  current = { id: 52, message: "לחצו כאן לבקשת הנסיעה", entities: [{ url: "https://t.me/riderbot_il_bot?start=abc_1" }], replyMarkup: null };
+  r = await tm.claimTelegramRide(A, { telegramChatId: -1001, telegramMsgId: 52 });
+  check("קישור מוסתר: /start", r.ok && sent[0]?.message === "/start abc_1" && events[0]?.kind === "start");
+
+  // הנהג לחץ על הקישור בטלפון בעצמו: ה-/start שלו נראה בשרת, והצ'אט נפתח
+  events.length = 0;
+  await handle(client({ 88: RIDER }), pm(88, "/start r_999", { out: true }));
+  check("לחיצה בטלפון: הצ'אט עם הבוט נפתח", events[0]?.kind === "start" && events[0].bot === "riderbot_il_bot");
+  events.length = 0;
+  await handle(client({ 88: RIDER }), pm(88, "/start", { out: true }));
+  check("/start בלי קוד: לא נפתח", events[0]?.kind !== "start");
+}
+
 console.log(failed ? `\n❌ ${failed} נכשלו` : "\n✅ הכול עבר");
 process.exit(failed ? 1 : 0);

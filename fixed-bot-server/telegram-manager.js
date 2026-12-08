@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 let TelegramClientClass = null;
 let StringSessionClass = null;
 let NewMessageClass = null;
-import { sendRideViaBot } from "./telegram-bot.js";
+import { getTelegramBotInfo, sendRideViaBot } from "./telegram-bot.js";
 
 async function getTelegramModules() {
   if (TelegramClientClass && StringSessionClass && NewMessageClass) {
@@ -773,6 +773,13 @@ async function handleBotChatMessage(client, driverPhone, message, kind) {
     if (!bot) return;
     const msgDateSec = Number(message.date) || 0;
     if (kind === "message" && msgDateSec && Date.now() / 1000 - msgDateSec > 3 * 60 * 60) return;
+    // הנהג לחץ בעצמו על קישור של בוט (t.me/<בוט>?start=<קוד>) בטלפון: גם אז השיחה נפתחת באפליקציה.
+    // רק /start עם קוד (קישור של נסיעה), ולא הבוט שלנו
+    const own = String(getTelegramBotInfo?.()?.username || "").toLowerCase();
+    if (kind === "message" && message.out && bot.bot && /^\/start\s+\S/.test(botChatText(message)) && String(bot.username).toLowerCase() !== own) {
+      if (msgDateSec && Date.now() / 1000 - msgDateSec > 10 * 60) return;
+      kind = "start";
+    }
     systemCallbacks.botChat(cleanPhone(driverPhone), {
       kind,
       bot: telegramPeerKey(bot),
@@ -825,6 +832,19 @@ export async function pressTelegramBotButton(driverPhone, botUsername, msgId, ro
     if (/BOT_RESPONSE_TIMEOUT|timeout/i.test(String(e?.errorMessage || e?.message))) return { ok: true, answer: "" };
     throw e;
   }
+}
+
+// קישור t.me/<בוט>?start=<קוד> בנסיעה: בטקסט, או בקישור מוסתר ("לחצו כאן"). רק בתווים שטלגרם מרשה בקוד
+const START_LINK_RE = /(?:https?:\/\/)?t\.me\/([A-Za-z0-9_]{3,64}bot)\?start=([A-Za-z0-9_-]{1,64})/i;
+export function telegramStartLinkOf(alertInfo, msg = null) {
+  const texts = [alertInfo?.rawText, alertInfo?.rideData?.rawText, msg?.message];
+  for (const b of [...(alertInfo?.buttonsList || []), ...(alertInfo?.rideData?.buttonsList || [])]) if (b?.inText && b.url) texts.push(b.url);
+  for (const e of msg?.entities || []) if (e?.url) texts.push(e.url);
+  for (const t of texts) {
+    const m = START_LINK_RE.exec(String(t || ""));
+    if (m) return { bot: m[1], payload: m[2] };
+  }
+  return null;
 }
 
 // מפתח של צ'אט פרטי בטלגרם באפליקציה: בוט לפי שם המשתמש שלו, אדם לפי המזהה (u<id>)
@@ -1292,6 +1312,10 @@ export async function claimTelegramRide(driverPhone, alertInfo, { claimText = "�
       } catch (e) {}
     }
 
+    // קישור לבוט של תחנה בטקסט של הנסיעה (t.me/<בוט>?start=..., גם קישור מוסתר): כמו לחיצה עליו,
+    // נשלח מהטלגרם של הנהג בדיוק /start <הקוד שבקישור>, והשיחה עם הבוט נפתחת בצ'אטים באפליקציה
+    const textStart = telegramStartLinkOf(alertInfo, targetMsg);
+
     // 2. בדיקה האם קיימים כפתורי Inline (למשל של דרייבוט, ריידרבוט, בוטים וכו')
     if (targetMsg?.replyMarkup?.rows?.length) {
       let chosenBtn = null;
@@ -1313,8 +1337,8 @@ export async function claimTelegramRide(driverPhone, alertInfo, { claimText = "�
         if (chosenBtn) break;
       }
 
-      // אם לא נמצא כפתור עם מילת מפתח, ניקח את הכפתור הראשון
-      if (!chosenBtn && targetMsg.replyMarkup.rows[0]?.buttons?.[0]) {
+      // אם לא נמצא כפתור עם מילת מפתח, ניקח את הכפתור הראשון (אלא אם יש קישור לבוט בטקסט)
+      if (!chosenBtn && !textStart && targetMsg.replyMarkup.rows[0]?.buttons?.[0]) {
         chosenBtn = targetMsg.replyMarkup.rows[0].buttons[0];
         chosenRow = 0;
         chosenCol = 0;
@@ -1332,7 +1356,8 @@ export async function claimTelegramRide(driverPhone, alertInfo, { claimText = "�
             const botUsername = botStartMatch[1];
             const startPayload = botStartMatch[2];
             console.log(`🎯 [תפיסת טלגרם נהג ${p}] שולח /start ${startPayload} ישירות לבוט @${botUsername}...`);
-            await client.sendMessage(botUsername, { message: `/start ${startPayload}` });
+            const started = await sendTelegramBotStart(p, botUsername, startPayload);
+            if (!started?.ok) return { ok: false, reason: started?.reason || "הבקשה לבוט לא נשלחה" };
             return {
               ok: true,
               action: "bot_start_sent",
@@ -1366,6 +1391,13 @@ export async function claimTelegramRide(driverPhone, alertInfo, { claimText = "�
               })
             );
           }
+          // הבוט ששלח את הנסיעה ממשיך בפרטי (למשל שואל זמן): השיחה איתו נפתחת בצ'אטים באפליקציה
+          try {
+            const owner = await targetMsg.getSender?.();
+            if (owner?.bot && owner.username) {
+              systemCallbacks.botChat(p, { kind: "start", bot: owner.username, name: [owner.firstName, owner.lastName].filter(Boolean).join(" ") || owner.username, at: Date.now(), text: `🚕 לחצת "${chosenBtn.text || "בקשת הנסיעה"}"` });
+            }
+          } catch {}
           return {
             ok: true,
             action: "button_clicked",
@@ -1373,6 +1405,13 @@ export async function claimTelegramRide(driverPhone, alertInfo, { claimText = "�
           };
         }
       }
+    }
+
+    if (textStart) {
+      console.log(`🎯 [תפיסת טלגרם נהג ${p}] קישור לבוט בנסיעה: שולח /start ${textStart.payload} לבוט @${textStart.bot}...`);
+      const started = await sendTelegramBotStart(p, textStart.bot, textStart.payload);
+      if (!started?.ok) return { ok: false, reason: started?.reason || "הבקשה לבוט לא נשלחה" };
+      return { ok: true, action: "bot_start_sent", message: `✅ נשלחה בקשה לבוט @${textStart.bot}. התשובה שלו בצ'אטים באפליקציה 🚕` };
     }
 
     // 3. אם אין כפתורי Inline, או שזו קבוצה רגילה (מענה "תן" / "ת"): תגובה בקבוצה,
