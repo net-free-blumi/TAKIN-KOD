@@ -749,7 +749,7 @@
         : distance ? h('div', { className: 'distance' }, icon('pin'), distance)
           : live && ride.pickup && locationWaiting() ? h('div', { className: 'distance waiting' }, icon('pin'), 'מחפש את המיקום שלך...') : null,
       real && !real.exact && ride.pickup?.precision !== 'zone' ? h('p', { className: 'distance-note' }, 'עד מרכז השכונה. הכתובת המדויקת לא נמצאה') : null,
-      ride.manual ? null : opts.full ? h('p', { className: 'ride-text' }, ride.text) : rideText(ride.text),
+      ride.manual ? null : opts.full ? h('p', { className: 'ride-text' }, plainText(ride.text)) : rideText(ride.text),
       ride.note ? h('p', { className: 'note' }, ride.note) : null,
       ride.fee && (ride.status === 'got' || ride.status === 'done') ? h('p', { className: 'note fee-note' }, `✂️ ${log.feeText(ride)}`) : null,
       STATUS[ride.status] ? h('div', { className: `state ${ride.status}` }, ride.approvedAt && ride.status === 'got' ? '✅ הסדרן אישר לך' : STATUS[ride.status]) : null,
@@ -903,7 +903,7 @@
     const route = said || (ride.checked && ride.from && ride.to && ride.from !== ride.to ? `מ${ride.from} ל${ride.to}` : '');
     const price = ride.checked && ride.price ? `. ${ride.price} שקלים` : '';
     if (route) return route + price;
-    return String(ride.text || '').split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 2).join('. ').slice(0, 120);
+    return plainText(ride.text).split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 2).join('. ').slice(0, 120);
   }
 
   function reportRideSheet(ride) {
@@ -934,9 +934,12 @@
     render();
   }
 
+  // סימני הדגשה של טלגרם ווואטסאפ (**מודגש**, __נטוי__, ~~מחוק~~) לא מוצגים ככוכביות
+  const plainText = (text) => String(text || '').replace(/(\*\*|__|~~)(.+?)\1/g, '$2').replace(/\*\*|__/g, '');
+
   // טקסט מקוצר לפי ההגדרות. לחיצה פותחת את כולו
   function rideText(text) {
-    const el = h('p', { className: 'ride-text clamp' }, text);
+    const el = h('p', { className: 'ride-text clamp' }, plainText(text));
     el.onclick = () => el.classList.toggle('open');
     return el;
   }

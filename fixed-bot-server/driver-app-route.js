@@ -302,7 +302,8 @@ function addressShort(addr) {
 function addressSpoken(addr, text) {
   const p = addr.pickup;
   const d = addr.drop;
-  const when = addr.when && WHEN_SPOKEN[addr.when.kind] ? WHEN_SPOKEN[addr.when.kind](addr.when) : "";
+  // "מיידי" שלא נכתב (ברירת המחדל) מוצג בכרטיס אבל לא מוקרא
+  const when = addr.when && !addr.when.implied && WHEN_SPOKEN[addr.when.kind] ? WHEN_SPOKEN[addr.when.kind](addr.when) : "";
   const extras = rideExtras(text);
   let parts;
   if (addr.kind === "internal") {
