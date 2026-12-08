@@ -24,7 +24,7 @@ final class Bridge {
     private final ChatLink chats;
     // every key the page saves must be here, or it is silently not saved (the "קיבלת" window came back on every refresh)
     private static final String PREFS = "saved|last|size|compact|theme|showKm|showEta|askBusy|logRange|colors|density|lines"
-            + "|approvalSeen|updateSkipped|hiddenChats|contactsDismissed|replies|usage";
+            + "|approvalSeen|updateSkipped|hiddenChats|contactsDismissed|replies|usage|setupDone";
 
     Bridge(MainActivity activity) {
         this.activity = activity;

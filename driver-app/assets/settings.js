@@ -1072,6 +1072,10 @@ window.createSettings = function createSettings(ctx) {
       link('colors', 'צבע לכל כפתור ולנסיעות טלגרם'),
       me?.features?.style ? link('style', 'איך נראות ההתראות והנסיעות שאתה מפיץ') : null,
       head('חיבורים וחשבון'),
+      button([
+        h('div', null, h('strong', null, 'אישורים לאפליקציה'), h('p', { className: 'muted' }, 'התראות, סוללה, מיקום, מיקרופון, אנשי קשר וצ\'אטים')),
+        icon('forward'),
+      ], ctx.openSetup, 'menu-row'),
       link('telegram', ctx.me()?.telegram?.connected ? 'מחובר · קבוצות, בוט וניתוק' : 'חיבור הקבוצות והבוט מכאן'),
       me?.billing?.enabled ? link('subscription', me.billing.blocked ? '⚠️ המנוי הסתיים. לחידוש'
         : me.billing.status === 'exempt' ? 'פטור' : `${me.billing.label} עד ${me.billing.endText} · ${me.billing.price} ₪ לחודש`) : null,

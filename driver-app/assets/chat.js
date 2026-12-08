@@ -295,6 +295,16 @@ window.createChats = function createChats(ctx) {
           h('p', { className: 'confirm-note' }, 'נשאר צעד אחד: בוואטסאפ שנפתח לוחצים "שלח", וחוזרים לכאן. ההודעה חייבת לצאת מהמספר שלך.'),
           h('p', { className: 'confirm-code' }, s.pairing.text),
           button('פתח שוב את וואטסאפ', () => native.confirmInWhatsApp(s.pairing.botPhone, s.pairing.text), 'green wide'),
+          // הקישור לא נפתח? מעתיקים את ההודעה ושולחים אותה לבוט ידנית
+          h('div', { className: 'confirm-manual' },
+            h('p', { className: 'muted' }, s.pairing.botPhone
+              ? `וואטסאפ לא נפתח? העתק את ההודעה ושלח אותה לבוט (${local(s.pairing.botPhone)}) מהוואטסאפ שלך.`
+              : 'וואטסאפ לא נפתח? העתק את ההודעה ושלח אותה לבוט מהוואטסאפ שלך.'),
+            button([icon('copy'), ' העתק את ההודעה'], () => {
+              native.copy(s.pairing.text);
+              toast('ההודעה הועתקה. הדבק אותה בצ\'אט עם הבוט ושלח.');
+            }, 'wide'),
+            s.pairing.botPhone ? button('פתח צ\'אט עם הבוט (בלי טקסט)', () => native.whatsapp(s.pairing.botPhone), 'wide') : null),
           button('התחל מחדש', startPairing, 'link wide'),
         ]
         : [
@@ -1118,5 +1128,14 @@ window.createChats = function createChats(ctx) {
     unread: () => visible().filter((c) => c.unread).length,
     list: () => visible(),
     isPaired: () => paired(),
+    // ממסך הפתיחה: מתחילים את החיבור ישר
+    async startPairing() {
+      try {
+        await startPairing();
+      } catch (err) {
+        s.error = err.message;
+        update();
+      }
+    },
   };
 };
