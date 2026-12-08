@@ -324,6 +324,7 @@ final class Bridge {
                 .put("speechMode", settings.speechMode())
                 .put("alertSound", settings.alertSound())
                 .put("speakPrice", settings.speakPrice())
+                .put("speakParts", speakParts())
                 .put("speakScreenOff", settings.speakScreenOff())
                 .put("speechRate", settings.speechRate())
                 .put("voice", Speech.get(activity).voice())
@@ -434,6 +435,17 @@ final class Bridge {
     @JavascriptInterface
     public void setDark(boolean dark) {
         activity.runOnUiThread(() -> activity.setDark(dark));
+    }
+
+    private JSONObject speakParts() throws JSONException {
+        JSONObject parts = new JSONObject();
+        for (String part : Settings.SPEECH_PARTS) parts.put(part, settings.speakPart(part));
+        return parts;
+    }
+
+    @JavascriptInterface
+    public void setSpeakPart(String part, boolean on) {
+        for (String known : Settings.SPEECH_PARTS) if (known.equals(part)) settings.setSpeakPart(part, on);
     }
 
     @JavascriptInterface

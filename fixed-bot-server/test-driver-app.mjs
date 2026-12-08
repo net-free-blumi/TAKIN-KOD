@@ -5,7 +5,7 @@ import { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { claimLinkOf, claimPageOf, describeRoute } from "./driver-app-route.js";
+import { claimLinkOf, claimPageOf, composeSpeech, describeRoute } from "./driver-app-route.js";
 import { createDriverApp } from "./driver-app.js";
 import { buildReport, cleanDeviceInfo } from "./driver-app-report.js";
 import { looksLikeStation, readFilters } from "./driver-app-filters.js";
@@ -30,7 +30,7 @@ test("ריש לקיש = רמה ד, ולא מרכז העיר ליד נעימי", 
   const naimi = BEIT_SHEMESH_ZONES["קניון נעימי"];
   const { km } = calculateDistanceKm(naimi.lat, naimi.lng, r.pickup.lat, r.pickup.lng);
   assert.ok(km > 4, `צריך להיות רחוק מנעימי, יצא ${km}`);
-  assert.equal(r.spokenDetail, "פנימי בית שמש. מריש לקיש 12, רמה דלת, לרמה בית");
+  assert.equal(r.spokenDetail, "מריש לקיש 12, רמה דלת, לרמה בית");
 });
 
 test("בלי כתובת מזוהה: מרכז העיר מסומן approx", () => {
@@ -47,15 +47,15 @@ test("בין-עירוני: הכתובת גם בשורה שאחרי היעד", ()
 });
 
 test("הקראה עם פרטים: מאיפה לאן, כתובת, שכונה, יעד וזמן", () => {
-  assert.equal(describeRoute("שמש פנימי ריש לקיש לנעימי 40").spokenDetail, "פנימי בית שמש. מריש לקיש, רמה דלת, לנעימי");
-  assert.equal(describeRoute("פ שמש מ ג ל ד 40").spokenDetail, "פנימי בית שמש. מרמה גימל לרמה דלת");
-  assert.equal(describeRoute("נסיעה עכשיו מהקריה לרמה ג").spokenDetail, "פנימי בית שמש. מהקריה לרמה גימל. מיידי");
-  assert.equal(describeRoute("ירושלים פנימי רמות לגילה 60").spokenDetail, "פנימי ירושלים. מרמות לגילה");
+  assert.equal(describeRoute("שמש פנימי ריש לקיש לנעימי 40").spokenDetail, "מריש לקיש, רמה דלת, לנעימי");
+  assert.equal(describeRoute("פ שמש מ ג ל ד 40").spokenDetail, "מרמה גימל לרמה דלת");
+  assert.equal(describeRoute("נסיעה עכשיו מהקריה לרמה ג").spokenDetail, "מהקריה לרמה גימל");
+  assert.equal(describeRoute("ירושלים פנימי רמות לגילה 60").spokenDetail, "מרמות לגילה");
   assert.equal(describeRoute("בית שמש לירושלים גאולה 200").spokenDetail, "מבית שמש לירושלים, גאולה");
   // בלי פרטים חשובים: רק הערים
   assert.equal(describeRoute("שמש לבב").spokenDetail, "מבית שמש לבני ברק");
   // בלי פרטים: רק מאיפה לאן
-  assert.equal(describeRoute("שמש פנימי ריש לקיש לנעימי 40").spoken, "פנימי בית שמש, מריש לקיש לנעימי");
+  assert.equal(describeRoute("שמש פנימי ריש לקיש לנעימי 40").spoken, "מריש לקיש לנעימי");
   assert.equal(describeRoute("שמש ים 180\nריש לקיש").spoken, "מבית שמש לירושלים");
 });
 
@@ -64,13 +64,13 @@ test("הקראה: זמן, רכב ונהגת. בלי תחנה, סדרן ו'לבק
   assert.equal(r.spokenDetail, "מירושלים לבית שמש. איסוף מבקעה. בשעה 8:30. רכב 7 מקומות. נהגת בלבד");
   // "6 קטן" של הנסיעה השנייה באותה הודעה לא שייך לראשונה
   const two = describeRoute("ים ביתר 170\nסלונים זמנים\nשמש ים 300\n6 קטן");
-  assert.equal(two.spokenDetail, "מירושלים לביתר עילית. איסוף מסלונים. מבקש זמן הגעה");
+  assert.equal(two.spokenDetail, "מירושלים לביתר עילית. איסוף מסלונים");
   assert.equal(describeRoute("שמש שדה 220").spoken, "מבית שמש לנמל התעופה");
 });
 
 test("שם תחנה בשורה הראשונה לא נקרא ולא נחשב למקום", () => {
   const r = describeRoute("💪ביג דרייבר💪\nשמש פנימי\nחולדה הנביאה לנחל לכיש\nwa.me/972500000000");
-  assert.equal(r.spokenDetail, "פנימי בית שמש. מחולדה הנביאה, רמה גימל, לנחל לכיש, רמה אלף");
+  assert.equal(r.spokenDetail, "מחולדה הנביאה, רמה גימל, לנחל לכיש, רמה אלף");
   assert.ok(!r.spokenFull.includes("דרייבר"), r.spokenFull);
   const gimel = BEIT_SHEMESH_ZONES["רמה ג"];
   assert.ok(calculateDistanceKm(gimel.lat, gimel.lng, r.pickup.lat, r.pickup.lng).km < 1.5, JSON.stringify(r.pickup));
@@ -256,6 +256,21 @@ test("חיבור טלגרם מהאפליקציה: מצב בלי סודות, מד
   } finally {
     cleanup(env);
   }
+});
+
+test("הגדרות הקראה: כותרת, זמן, מבקש זמן הגעה ופרטים לפי בחירת הנהג", () => {
+  const inside = describeRoute("פנימי שמש 50\nרמה ד נהר הירדן לרמה ב").speech;
+  assert.equal(composeSpeech(inside), "מנהר הירדן, רמה דלת, לרמה בית");
+  assert.equal(composeSpeech(inside, { title: true }), "פנימי בית שמש. מנהר הירדן, רמה דלת, לרמה בית");
+  assert.equal(composeSpeech(inside, { detail: false }), "מנהר הירדן לרמה בית");
+  // בלי כתובת: הכותרת היא כל המסלול, גם כשהיא כבויה
+  assert.equal(composeSpeech(describeRoute("פ שמש 50").speech), "פנימי בית שמש");
+  const eta = describeRoute("שמש ים 170\nבן צבי זמן\n7 מקומות").speech;
+  assert.equal(composeSpeech(eta), "מבית שמש לירושלים. איסוף מבן צבי. רכב 7 מקומות");
+  assert.equal(composeSpeech(eta, { eta: true, extras: false }), "מבית שמש לירושלים. איסוף מבן צבי. מבקש זמן הגעה");
+  const at = describeRoute("8:30\nים שמש 200\nבקעה").speech;
+  assert.equal(composeSpeech(at), "מירושלים לבית שמש. איסוף מבקעה. בשעה 8:30");
+  assert.equal(composeSpeech(at, { time: false }), "מירושלים לבית שמש. איסוף מבקעה");
 });
 
 test("קישורי תפיסה: דף תחנה, ובלי קישור רדאר", () => {

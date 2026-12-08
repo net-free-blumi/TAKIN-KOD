@@ -232,7 +232,9 @@ final class Speech {
         // Only where from and where to, as the server summarised it
         // Two modes: "detail" (pickup, drop, time, car) and "short" (only where from and where to)
         boolean detail = !"short".equals(mode);
-        String spoken = ride.optString(detail ? "spokenDetail" : "spoken");
+        // The server sends the parts; what is read follows the driver's choices in the settings
+        String composed = compose(ride.optJSONObject("speech"), detail);
+        String spoken = composed != null ? composed : ride.optString(detail ? "spokenDetail" : "spoken");
         String text = !spoken.isEmpty()
                 ? SpeechText.summary(spoken, price, detail ? 24 : 12)
                 : SpeechText.announcement(ride.optString("text"),
@@ -240,6 +242,32 @@ final class Speech {
                         price, true);
         Line line = new Line(text, false);
         main.post(() -> add(line));
+    }
+
+    /** Same as composeSpeech on the server. null = an older server without parts. */
+    String compose(JSONObject parts, boolean detail) {
+        if (parts == null) return null;
+        String route = parts.optString(detail ? "route" : "short");
+        String title = parts.optString("title");
+        java.util.List<String> list = new java.util.ArrayList<>();
+        // An internal ride without an address: the title is the whole route
+        if (!title.isEmpty() && (settings.speakPart("title") || route.isEmpty())) list.add(title);
+        list.add(route);
+        if (detail) {
+            list.add(parts.optString("pickup"));
+            String when = parts.optString("when");
+            String group = parts.optString("whenGroup");
+            if (!when.isEmpty() && !group.isEmpty() && settings.speakPart(group)) list.add(when);
+            org.json.JSONArray extras = parts.optJSONArray("extras");
+            if (extras != null && settings.speakPart("extras")) for (int i = 0; i < extras.length(); i++) list.add(extras.optString(i));
+        }
+        StringBuilder line = new StringBuilder();
+        for (String piece : list) {
+            if (piece == null || piece.trim().isEmpty()) continue;
+            if (line.length() > 0) line.append(". ");
+            line.append(piece.trim());
+        }
+        return line.toString();
     }
 
     void say(String text) {
