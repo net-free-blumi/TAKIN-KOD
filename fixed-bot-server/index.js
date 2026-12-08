@@ -409,6 +409,15 @@ export async function claimRideFromWeb(rideId, driverPhone, claimText = "תן", 
   try {
     const result = await performWebClaim(targetAlertInfo, phone, claimText, privateOnly);
     if (result.success) markClaimed(targetAlertInfo, phone);
+    // נסיעת טלגרם שנתפסה מהאפליקציה: אותו אישור בבוט כמו בוואטסאפ ("בקשת הנסיעה נשלחה" עם קיבלתי / לא קיבלתי)
+    if (result.success && targetAlertInfo.isTelegram) {
+      const sock = getMainBotSock();
+      const jid = getDestinationJid(phone);
+      if (sock && jid) {
+        const text = `✋ *בקשת הנסיעה נשלחה בטלגרם. בהצלחה!*\n\n📍 *קבוצה:* ${targetAlertInfo.groupName || "טלגרם"}\n👤 *סדרן:* ${targetAlertInfo.senderName || "סדרן"}`;
+        sendCard(sock, jid, ui.claimSentCard(text, targetAlertInfo.msgId)).catch(() => {});
+      }
+    }
     return result;
   } finally {
     endClaim(targetAlertInfo, phone);
@@ -1119,16 +1128,7 @@ async function preferGroupForDuplicate(sock, driverPhone, ref, dupMsg) {
   persistAlertsCacheSoon();
   driverApp.moveRideGroup(driverPhone, ref.alertId, { group: groupName, groupJid: jid });
   recordEvent("preferred_group", `נהג ${driverPhone}: הנסיעה עברה לקבוצה המועדפת ${groupName}`);
-  // הודעה קצרה בציטוט של ההתראה, כדי שהנהג ידע לאן ת יישלח
-  try {
-    const mainSock = getMainBotSock();
-    const driverJid = getDestinationJid(driverPhone);
-    if (mainSock && driverJid && !String(ref.alertId).includes("-")) {
-      await mainSock.sendMessage(driverJid, { text: `⭐ אותה נסיעה גם ב*${groupName}* (קבוצה מועדפת). *ת* יישלח שם.` }, {
-        quoted: { key: { remoteJid: driverJid, id: ref.alertId, fromMe: true }, message: { conversation: info.rideData?.cleanedText || "נסיעה" } },
-      });
-    }
-  } catch (e) {}
+  // בלי הודעה נוספת לנהג (בקשת הנהג): ההעברה שקטה, ות פשוט יישלח בקבוצה המועדפת
   return true;
 }
 
@@ -4136,7 +4136,8 @@ const driverApp = createDriverApp({
   describeRide: (data) => {
     const text = data.cleanedText || data.rawText || "";
     const route = parseRideRoute(text, data.senderPhone);
-    const contact = [extractRequestPhone(data.rawText || text), route.dispatcherPhone, data.senderPhone].map(normalizeMobile).find(Boolean);
+    const requestPhone = extractRequestPhone(data.rawText || text);
+    const contact = [requestPhone, route.dispatcherPhone, data.senderPhone].map(normalizeMobile).find(Boolean);
     return {
       text,
       ...describeRoute(text, { group: data.groupName || "" }),
@@ -4148,6 +4149,12 @@ const driverApp = createDriverApp({
       groupJid: String(data.groupJid || "").endsWith("@g.us") ? data.groupJid : data.isTelegram ? telegramGroupKey(data.telegramChatId) : null,
       dispatcher: data.senderName || "",
       contact: contact || null,
+      // "לבקש במספר הזה בלבד" / "לבקש פה 05...": תופסים רק במספר הזה. באפליקציה רק "ת", בלי "לפרטי" ובלי קבוצה
+      ...(() => {
+        const raw = data.rawText || text;
+        const groupOnly = noPrivateRequest(raw, data.senderName || "");
+        return { requestOnly: !groupOnly && (Boolean(requestPhone) || privateRequestOnly(raw, data.senderName || "")), groupOnly };
+      })(),
       chatJid: data.senderJid && !String(data.senderJid).endsWith("@g.us") ? data.senderJid : null,
       contactIsSender: Boolean(contact) && contact === normalizeMobile(data.senderPhone),
       // למעקב באתר: איזה חיפוש תפס את הנסיעה ולמה
