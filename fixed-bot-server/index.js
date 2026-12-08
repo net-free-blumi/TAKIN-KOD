@@ -135,7 +135,7 @@ import { claimLinkOf, describeRoute } from "./driver-app-route.js";
 import { CONFIRM_RE } from "./driver-app-secure.js";
 import { createDriverApp } from "./driver-app.js";
 import { normalizeMobile } from "./driver-app-auth.js";
-import { looksLikeStation, sameStation } from "./driver-app-filters.js";
+import { looksLikeStation, parseVehicleCommand, sameStation, VEHICLE_LABELS } from "./driver-app-filters.js";
 import { SPEEDS as PUBLISH_SPEEDS } from "./ride-publisher.js";
 import { createRidePublisher, PublishError, splitCustomerPhone, quotedIdOf, listNoForLetter, LIMITS as PUBLISH_LIMITS } from "./ride-publisher.js";
 import { createBilling, BillingError, normalizePhone as billingPhone, localPhone as billingLocal, METHODS as PAY_METHOD_LABELS } from "./billing.js";
@@ -2267,6 +2267,8 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
       if (await handleListTools(sock, jid, senderPhone, norm, m)) continue;
       // חסימת סדרן / תחנה (גם מהתפריט של התראה על נסיעה)
       if (await handleDispatcherBlock(sock, jid, senderPhone, text, norm, m)) continue;
+      // סוג רכב: "בלי מיניק", "רק רכב רגיל", "כל הרכבים", "רכב"
+      if (await handleVehicleFilter(sock, jid, senderPhone, norm)) continue;
 
       // 0. מענה על כפתור תפיסת נסיעה / תגובה "תן" / "ת" על הודעת נסיעה
       const quotedStanzaId =
@@ -3863,6 +3865,28 @@ async function handleDispatcherBlock(sock, jid, rawPhone, text, norm, m) {
     return true;
   }
 }
+async function handleVehicleFilter(sock, jid, rawPhone, norm) {
+  const command = parseVehicleCommand(norm);
+  if (!command) return false;
+  const phone = cleanPhone(rawPhone);
+  try {
+    const hidden = command.show ? driverApp.hiddenVehiclesOf(phone) : driverApp.setHiddenVehicles(phone, command);
+    if (!command.show) recordEvent("command", `נהג ${phone} שינה סוג רכב`);
+    await sendCard(sock, jid, { text: vehicleStatusText(hidden, !command.show) });
+  } catch (err) {
+    await sendCard(sock, jid, { text: `⚠️ ${err.message || "לא הצלחתי לשמור"}` });
+  }
+  return true;
+}
+
+function vehicleStatusText(hidden, changed) {
+  const lines = Object.entries(VEHICLE_LABELS).map(([key, label]) => `${hidden.includes(key) ? "🚫" : "✅"} ${label}`);
+  return `🚐 *${changed ? "עודכן. " : ""}סוגי רכב שמגיעים אליך*\n\n${lines.join("\n")}\n\n` +
+    "🚫 = נסיעות שמבקשות רכב כזה לא יגיעו, לא כאן ולא באפליקציה.\n\n" +
+    "לשינוי כתוב:\n*רק רכב רגיל* · *בלי מיניק* · *בלי 8* · *בלי 12* · *בלי סטיישן*\n*עם מיניק* · *כל הרכבים*\n" +
+    "באפליקציה: הגדרות > נסיעות וסינון > סוג רכב";
+}
+
 function blockedListText(phone) {
   const { phones, stations } = driverApp.dispatcherBlocksOf(phone);
   if (!phones.length && !stations.length) {
