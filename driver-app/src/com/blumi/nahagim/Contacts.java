@@ -18,7 +18,15 @@ final class Contacts {
     /** The saved name for an international number (972...), or "" when not saved or not allowed. */
     static String name(Context context, String number) {
         if (number == null || !number.matches("[1-9][0-9]{7,14}") || !allowed(context)) return "";
-        Uri uri = Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode("+" + number));
+        String found = lookup(context, "+" + number);
+        // Some phones don't match "+972..." to a contact saved as "05...": try the local form too
+        if (found.isEmpty() && number.startsWith("972")) found = lookup(context, "0" + number.substring(3));
+        if (found.isEmpty()) found = lookup(context, number);
+        return found;
+    }
+
+    private static String lookup(Context context, String number) {
+        Uri uri = Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(number));
         try (Cursor c = context.getContentResolver().query(uri,
                 new String[] {ContactsContract.PhoneLookup.DISPLAY_NAME}, null, null, null)) {
             return c != null && c.moveToFirst() && !c.isNull(0) ? c.getString(0) : "";
