@@ -200,7 +200,7 @@
     log.reset();
     settings.reset();
     Object.assign(state, {
-      tab: 'rides', view: 'new', me: null, rides: [], mine: [], loaded: false, challenge: null,
+      tab: 'rides', view: 'new', me: null, rides: [], mine: [], loaded: false, challenge: null, setup: false,
       searchDraft: '', builder: { mode: 'city_all', origin: '', destination: '' },
     });
   }
@@ -299,6 +299,76 @@
     }
     root.replaceChildren(h('div', { className: 'login' },
       h('div', { className: 'mark' }, icon('car')), h('h1', null, 'תפסתי בוט'), content, error));
+  }
+
+  // מסך פתיחה: כל האישורים שהאפליקציה תצטרך, במקום אחד. הכול אפשר לדלג, ואפשר לחזור לזה מההגדרות
+  function setupItems() {
+    const info = device();
+    const has = (fn) => typeof native[fn] === 'function';
+    return [
+      {
+        key: 'notifications', glyph: '🔔', title: 'התראות על נסיעות',
+        why: 'בלי זה לא תדע שהגיעה נסיעה כשהאפליקציה סגורה.',
+        done: info.notifications, action: () => native.fixNotifications(),
+      },
+      {
+        key: 'battery', glyph: '🔋', title: 'לעבוד גם כשהמסך כבוי',
+        why: 'מבטל את הגבלת הסוללה, כדי שהטלפון לא ירדים את ההתראות.',
+        done: info.battery, action: () => native.fixBattery(),
+      },
+      {
+        key: 'location', glyph: '📍', title: 'מיקום, למרחק עד הנסיעה',
+        why: 'מציג כמה רחוקה כל נסיעה. המיקום לא נשמר בשרת.',
+        done: info.location && info.locationAllowed, action: () => native.setLocation(true),
+      },
+      has('micAllowed') ? {
+        key: 'mic', glyph: '🎤', title: 'מיקרופון, להודעות קוליות',
+        why: 'מקליט רק כשאתה מחזיק את כפתור ההקלטה בצ\'אט.',
+        done: native.micAllowed(), action: () => native.askMic(),
+      } : null,
+      has('contactsAllowed') ? {
+        key: 'contacts', glyph: '👤', title: 'אנשי קשר, לשמות בצ\'אטים',
+        why: 'מציג שמות כמו שהם שמורים אצלך. השמות לא יוצאים מהטלפון.',
+        done: native.contactsAllowed(), action: () => native.askContacts(),
+      } : null,
+      {
+        key: 'chats', glyph: '💬', title: 'הצ\'אטים מהוואטסאפ באפליקציה',
+        why: 'לקרוא ולענות לסדרנים מתוך האפליקציה. צריך לשלוח הודעת אישור אחת מהוואטסאפ שלך.',
+        done: chats.isPaired(), action: () => finishSetup(true), label: 'חבר',
+      },
+    ].filter(Boolean);
+  }
+
+  function finishSetup(pairChats = false) {
+    setPref('setupDone', true);
+    state.setup = false;
+    if (pairChats) {
+      state.tab = 'chats';
+      render();
+      return chats.startPairing();
+    }
+    render();
+    load();
+  }
+
+  function renderSetup() {
+    const items = setupItems();
+    const left = items.filter((item) => !item.done).length;
+    root.replaceChildren(h('div', { className: 'setup' },
+      // דילוג קטן למעלה, בלי לגלול עד הסוף
+      left ? button('דלג', () => finishSetup(), 'link setup-skip') : null,
+      h('div', { className: 'mark' }, icon('car')),
+      h('h1', null, left ? 'כמה אישורים, ומתחילים' : 'הכול מוכן!'),
+      h('p', { className: 'muted' }, left
+        ? 'כדי שהכול יעבוד חלק אחר כך. כל אחד אפשר לדלג, ואפשר לחזור לזה מההגדרות.'
+        : 'אפשר להתחיל לקבל נסיעות.'),
+      h('div', { className: 'setup-list' }, items.map((item) => h('div', { className: `setup-item${item.done ? ' done' : ''}` },
+        h('span', { className: 'setup-glyph' }, item.glyph),
+        h('div', null, h('strong', null, item.title), h('p', { className: 'muted' }, item.why)),
+        item.done ? h('span', { className: 'ok setup-ok' }, '✓')
+          : button(item.label || 'אשר', item.action, item.key === 'chats' ? 'green' : 'primary')))),
+      button(left ? 'המשך לאפליקציה' : 'סיום', () => finishSetup(), 'primary wide'),
+      left ? h('p', { className: 'muted setup-later' }, 'מה שלא אישרת ישאל שוב רק כשתצטרך אותו.') : null));
   }
 
   // חיפושים
@@ -1363,6 +1433,10 @@
       chats.setActive(false);
       return renderLogin();
     }
+    if (state.setup) {
+      chats.setActive(false);
+      return renderSetup();
+    }
     const key = state.tab === 'rides' ? `rides:${state.view}` : state.tab === 'settings' ? `settings:${settings.page()}`
       : state.tab === 'publish' ? `publish:${publish.page()}` : state.tab;
     const old = root.querySelector('main');
@@ -1419,6 +1493,7 @@
     }
     // לא מוחקים לנהג את מה שהוא מקליד
     if (!typing()) render();
+    if (state.setup) return;
     if (!state.offline) openFromNotification();
     if (!state.offline) announceApproval();
     if (!state.offline) offerUpdate();
@@ -1481,6 +1556,11 @@
   async function start() {
     applySize();
     if (!device().loggedIn) return renderLogin();
+    // פעם אחת אחרי ההתקנה (או אחרי העדכון שהוסיף את המסך), ורק אם משהו עוד לא מאושר
+    if (!pref('setupDone', false)) {
+      if (setupItems().some((item) => !item.done)) state.setup = true;
+      else setPref('setupDone', true);
+    }
     render();
     await load();
   }
@@ -1491,7 +1571,7 @@
   };
   // הקול בעברית נבדק ברקע, ומעדכן את המסך כשהתשובה מגיעה
   window.onNativeVoice = () => {
-    if (device().loggedIn && !typing() && root.querySelector('.shell')) render();
+    if (device().loggedIn && !typing() && (root.querySelector('.shell') || state.setup)) render();
   };
   window.onNativePause = () => {
     state.hidden = true;
@@ -1516,6 +1596,10 @@
   window.onNativeBack = () => {
     if (document.querySelector('.overlay')) {
       closeSheet();
+      return true;
+    }
+    if (state.setup) {
+      finishSetup();
       return true;
     }
     if (root.querySelector('.shell')) {
@@ -1610,6 +1694,11 @@
       state.tab = 'chats';
       render();
     },
+    // הגדרות > אישורים: מסך הפתיחה שוב
+    openSetup() {
+      state.setup = true;
+      render();
+    },
     chatsOff: () => chats.confirmOff(),
     async logout() {
       await api('POST', '/logout');
@@ -1622,6 +1711,18 @@
   const settings = window.createSettings(shared);
   const log = window.createLog(shared);
   const publish = window.createPublish(shared);
+
+  // תשובה מחלון האישור של המערכת: מסך הפתיחה מתעדכן מיד
+  const afterMic = window.onNativeMic;
+  window.onNativeMic = (allowed) => {
+    if (afterMic) afterMic(allowed);
+    if (state.setup) render();
+  };
+  const afterContacts = window.onNativeContacts;
+  window.onNativeContacts = () => {
+    if (afterContacts) afterContacts();
+    if (state.setup) render();
+  };
 
   start();
 })();

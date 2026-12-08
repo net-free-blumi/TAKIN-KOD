@@ -1007,6 +1007,33 @@ window.createSettings = function createSettings(ctx) {
 
   const head = (text) => h('h3', { className: 'menu-head' }, text);
 
+  // מה חדש בגרסאות האחרונות. נכתב עם כל שחרור (וגם ב-public/app-version.json)
+  const WHATS_NEW = [
+    ['1.9.14', [
+      '✅ מסך פתיחה עם כל האישורים במקום אחד: התראות, סוללה, מיקום, מיקרופון, אנשי קשר וצ\'אטים. אפשר לדלג',
+      '📋 חיבור הצ\'אטים: כפתור להעתקת הודעת האישור, אם וואטסאפ לא נפתח',
+      '⏱️ נסיעה שכתוב בה רק "זמן" מסומנת "שלח זמן הגעה": הסדרן מחכה שתגיד לו תוך כמה זמן אתה מגיע',
+      '🆕 בהגדרות: "מה חדש" בגרסאות האחרונות',
+    ]],
+    ['1.9.13', [
+      '🔊 הקראה בקול בשני מצבים: עם פרטים או בלי פרטים, בלי מילים מיותרות',
+      '🕐 זמן מוצג רק כשהסדרן כתב זמן',
+      '📍 זיהוי כתובות מדויק יותר',
+      '🔗 נסיעה עם קישור: כפתור אחד, "ת", שפותח את הקישור',
+      '✨ טקסט הנסיעות מטלגרם נקי, בלי כוכביות',
+      '🗺️ מפת רחובות אמיתית בעוד 23 ערים',
+    ]],
+  ];
+  function whatsNew() {
+    sheet(
+      h('h2', null, 'מה חדש באפליקציה'),
+      WHATS_NEW.map(([version, notes]) => [
+        h('h3', { className: 'menu-head' }, `גרסה ${version}`),
+        h('ul', { className: 'update-notes' }, notes.map((n) => h('li', null, n))),
+      ]),
+      button('סגור', closeSheet, 'link wide'));
+  }
+
   // ההתראות עלולות להתפספס ברקע: שורה אחת בולטת שמובילה לתיקון
   function alertsHealthRow(info) {
     if (!info.alerts) return null;
@@ -1072,6 +1099,10 @@ window.createSettings = function createSettings(ctx) {
       link('colors', 'צבע לכל כפתור ולנסיעות טלגרם'),
       me?.features?.style ? link('style', 'איך נראות ההתראות והנסיעות שאתה מפיץ') : null,
       head('חיבורים וחשבון'),
+      button([
+        h('div', null, h('strong', null, 'אישורים לאפליקציה'), h('p', { className: 'muted' }, 'התראות, סוללה, מיקום, מיקרופון, אנשי קשר וצ\'אטים')),
+        icon('forward'),
+      ], ctx.openSetup, 'menu-row'),
       link('telegram', ctx.me()?.telegram?.connected ? 'מחובר · קבוצות, בוט וניתוק' : 'חיבור הקבוצות והבוט מכאן'),
       me?.billing?.enabled ? link('subscription', me.billing.blocked ? '⚠️ המנוי הסתיים. לחידוש'
         : me.billing.status === 'exempt' ? 'פטור' : `${me.billing.label} עד ${me.billing.endText} · ${me.billing.price} ₪ לחודש`) : null,
@@ -1080,7 +1111,8 @@ window.createSettings = function createSettings(ctx) {
       adminCard(),
       info.chatKey ? button('ניתוק הצ\'אטים מהטלפון הזה', ctx.chatsOff, 'wide') : null,
       button('התנתק', ctx.logout, 'danger wide'),
-      h('p', { className: 'muted version' }, `גרסה ${info.version}`),
+      h('p', { className: 'muted version' }, `גרסה ${info.version} · `,
+        h('button', { type: 'button', className: 'link whats-new', onclick: whatsNew }, 'מה חדש')),
     ];
   }
 
