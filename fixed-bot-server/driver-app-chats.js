@@ -404,6 +404,40 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
 
   const forPhone = (list) => list.map(({ jid, src, ...message }) => message);
 
+  // צ'אט שנשמר עם מספר מוסתר (@lid), למשל מלפני שוואטסאפ שלח את המספר האמיתי: בלי מספר אין שם מאנשי הקשר,
+  // אין חיוג ואין סימן "שמור". שואלים את הסשן מה המספר, ומאחדים לצ'אט הרגיל. כל צ'אט לכל היותר פעם ב-10 דקות
+  const lidTried = new Map(); // phone|lid -> זמן
+  const resolving = new Set();
+  async function resolveLids(phone) {
+    if (resolving.has(phone)) return;
+    const lookup = ownSock(phone)?.signalRepository?.lidMapping;
+    if (typeof lookup?.getPNForLID !== "function") return;
+    const d = data(phone);
+    const pending = Object.keys(d.chats).filter((id) => id.endsWith("@lid") && now() - (lidTried.get(`${phone}|${id}`) || 0) > 10 * 60 * 1000);
+    if (!pending.length) return;
+    resolving.add(phone);
+    try {
+      let any = false;
+      for (const lid of pending) {
+        lidTried.set(`${phone}|${lid}`, now());
+        let pn = null;
+        try {
+          pn = privateJid(await lookup.getPNForLID(lid));
+        } catch {
+          pn = null;
+        }
+        if (!pn?.endsWith("@s.whatsapp.net") || pn.startsWith(`${phone}@`) || !Object.hasOwn(d.chats, lid)) continue;
+        link(d, lid, pn);
+        any = true;
+      }
+      if (any) changed(phone);
+    } catch (err) {
+      onError(new Error(`chat lid lookup failed: ${err.name}`));
+    } finally {
+      resolving.delete(phone);
+    }
+  }
+
   function chatOf(d, id) {
     return (d.chats[id] ||= { id, name: "", at: now(), unread: 0, messages: [] });
   }
@@ -691,6 +725,7 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
         });
       }
       if (!keys.has(device.id)) throw new AppError(410, "החיבור לצ'אטים בוטל");
+      resolveLids(phone); // ברקע. כשנמצא מספר, הסנכרון הבא כבר מראה אותו
       const d = data(phone);
       let id = String(args.chat || "");
       id = d.aliases[id] || id;

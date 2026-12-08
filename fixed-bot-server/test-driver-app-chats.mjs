@@ -701,6 +701,34 @@ test("30 צ'אטים, 300 הודעות בצ'אט, והישנות נטענות ב
   }
 });
 
+test("צ'אט עם מספר מוסתר (lid) מקבל את המספר האמיתי מהסשן, ואז שם מאנשי הקשר", async () => {
+  const env = pairChats({});
+  try {
+    const lid = "123456789012345@lid";
+    const at = Math.floor(Date.now() / 1000);
+    env.chats.ingest(env.sock, { type: "notify", messages: [{ key: { id: "L1", remoteJid: lid }, message: { conversation: "שלום" }, pushName: "אהרון", messageTimestamp: at }] }, PHONE);
+    let sync = await env.op("sync", { rev: 0 });
+    assert.equal(sync.body.chats[0].phone, null);
+    // הסשן יודע את המספר רק עכשיו
+    let asked = 0;
+    env.sock.signalRepository = { lidMapping: { getPNForLID: async (j) => { asked++; return j === lid ? "972521112233:0@s.whatsapp.net" : null; } } };
+    await env.op("sync", { rev: 0 });
+    await new Promise((r) => setTimeout(r, 10));
+    sync = await env.op("sync", { rev: 0 });
+    assert.equal(sync.body.chats.length, 1);
+    assert.equal(sync.body.chats[0].phone, "972521112233");
+    assert.equal(sync.body.chats[0].name, "אהרון");
+    // הודעה חדשה מאותו lid נכנסת לאותו צ'אט
+    env.chats.ingest(env.sock, { type: "notify", messages: [{ key: { id: "L2", remoteJid: lid }, message: { conversation: "עוד" }, messageTimestamp: at + 1 }] }, PHONE);
+    sync = await env.op("sync", { rev: 0, chat: "972521112233@s.whatsapp.net" });
+    assert.equal(sync.body.chats.length, 1);
+    assert.equal(sync.body.chat.messages.length, 2);
+    assert.equal(asked, 1);
+  } finally {
+    env.done();
+  }
+});
+
 for (const [name, fn] of tests) {
   try {
     await fn();
