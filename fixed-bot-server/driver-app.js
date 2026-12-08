@@ -177,8 +177,22 @@ export function createDriverApp({
     // הודעות פרטיות רק בזמן חיפוש או הפצה, אלא אם הנהג ביקש לקבל תמיד
     acceptPrivate: (phone) => store.driver(phone).chatsAnytime === true || Boolean(getSearch().get(phone)?.active) || publishActive(phone),
     extraOps: telegramOps,
+    // צ'אט עם בוט של תחנה בטלגרם: שליחה ולחיצה מהטלגרם של הנהג, רק כשהנהג שולח
+    telegram: telegram?.botSend ? { send: telegram.botSend, press: telegram.botPress, read: telegram.botRead } : null,
     onError,
     now,
+  });
+
+  // מטלגרם: הודעה מבוט של תחנה / האם לקלוט ממנו עכשיו
+  telegram?.attachBotChat?.({
+    botChat: (p, event) => {
+      const phone = normalizeMobile(p);
+      return phone ? chats.telegramEvent(phone, event) : false;
+    },
+    botChatActive: (p, bot) => {
+      const phone = normalizeMobile(p);
+      return phone ? chats.telegramActive(phone, bot) : false;
+    },
   });
 
   const log = createDriverLog({ store, publicRide: (ride) => publicRide(ride), now });

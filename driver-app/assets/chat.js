@@ -181,7 +181,12 @@ window.createChats = function createChats(ctx) {
       button('הצג שמות', () => native.askContacts(), 'chip'),
       button(icon('close'), () => { ctx.setPref('contactsDismissed', true); update(); }, 'plain', 'לא תודה'))
     : null);
-  const title = (chat) => (chat?.phone && saved.get(chat.phone)) || chat?.name || (chat?.phone ? local(chat.phone) : 'מספר מוסתר');
+  // צ'אט עם בוט של תחנה בטלגרם (אחרי ת על נסיעה עם קישור טלגרם)
+  const isTg = (chat) => Boolean(chat?.telegram);
+  const TG_NAME = /^✈️ טלגרם · /;
+  const title = (chat) => (isTg(chat) ? String(chat.name || '').replace(TG_NAME, '') || chat.bot || 'בוט טלגרם' : null)
+    || (chat?.phone && saved.get(chat.phone)) || chat?.name || (chat?.phone ? local(chat.phone) : 'מספר מוסתר');
+  const tgTag = () => h('span', { className: 'tg-tag' }, '✈️ טלגרם');
   // שמור אצל הנהג באנשי הקשר (ואז השם בכותרת הוא השם ששמר)
   const isSaved = (chat) => Boolean(chat?.phone && saved.get(chat.phone));
 
@@ -587,7 +592,7 @@ window.createChats = function createChats(ctx) {
   function sendOrMic() {
     if (!parts.send || !parts.mic) return;
     const empty = !parts.input?.value.trim();
-    const canRecord = Boolean(native.startRecording);
+    const canRecord = Boolean(native.startRecording) && !isTg(current());
     parts.send.hidden = empty && canRecord;
     parts.mic.hidden = !(empty && canRecord);
   }
@@ -733,6 +738,13 @@ window.createChats = function createChats(ctx) {
 
   function reactSheet(message) {
     if (message.text === 'ההודעה נמחקה') return;
+    // בטלגרם אין כאן תגובות: רק העתקה
+    if (isTg(current())) {
+      if (!message.text || !native.copy) return;
+      native.copy(message.text);
+      toast('הועתק');
+      return;
+    }
     const mine = message.reactions?.me || '';
     const other = h('input', { className: 'react-other', placeholder: 'אימוג\'י אחר', maxLength: 16, autocomplete: 'off' });
     other.setAttribute('aria-label', 'אימוג\'י אחר');
@@ -798,7 +810,52 @@ window.createChats = function createChats(ctx) {
         ? button([icon('nav'), h('span', null, 'ניווט ב-Waze')],
           () => native.openPoint(message.location.lat, message.location.lng), 'call')
         : null,
-      h('div', { className: 'bubble-time' }, clock(message.at), message.me ? ticks(message.status || 0) : null));
+      h('div', { className: 'bubble-time' }, clock(message.at), message.me ? ticks(message.status || 0) : null),
+      message.buttons ? tgButtons(message) : null,
+      message.wa ? approvedBox(message.wa) : null);
+  }
+
+  // הבוט שלח קישור וואטסאפ לסדרן = הסדרן אישר. הסדרן פונה בוואטסאפ, והשיחה מגיעה לצ'אטים כאן
+  function approvedBox(phone) {
+    const open = () => {
+      const chat = s.list.find((c) => c.phone === phone);
+      if (chat) show(chat.id);
+      else native.whatsapp(phone);
+    };
+    return h('div', { className: 'tg-approved' },
+      h('strong', null, '🎉 הסדרן אישר לך'),
+      h('span', null, 'הוא פונה אליך בוואטסאפ, והשיחה תופיע כאן בצ\'אטים'),
+      button([icon('chat'), h('span', null, ' לצ\'אט עם הסדרן')], open, 'tg-approved-go'));
+  }
+
+  // הכפתורים של בוט הטלגרם, כמו בטלגרם. נשלח רק כשהנהג לוחץ
+  let pressing = false;
+  function tgButtons(message) {
+    return h('div', { className: 'tg-buttons' }, message.buttons.map((row) => h('div', { className: 'tg-row' },
+      row.map((b) => {
+        const el = button(b.t, async () => {
+          if (pressing) return;
+          pressing = true;
+          el.classList.add('busy');
+          const chat = s.open;
+          try {
+            const body = await secure('tgPress', { chat, id: message.id, r: b.r, c: b.c });
+            toast(body.answer || `נשלח: ${b.t}`);
+            if (s.open === chat) {
+              s.rev = 0;
+              run++;
+              loop();
+            }
+          } catch (err) {
+            toast(err.message || 'הלחיצה לא נשלחה');
+          } finally {
+            pressing = false;
+            el.classList.remove('busy');
+          }
+        }, 'tg-button');
+        el.onmousedown = (event) => event.preventDefault();
+        return el;
+      }))));
   }
 
   // הודעות פרטיות רק בזמן חיפוש, ואין עכשיו חיפוש: שורה שמסבירה למה לא מגיע כלום
@@ -816,18 +873,20 @@ window.createChats = function createChats(ctx) {
         query ? 'לא נמצא צ\'אט' : 'עוד אין הודעות. הודעות פרטיות חדשות יופיעו כאן, ואפשר לפתוח צ\'אט מכל נסיעה.'), query ? null : gateNote()].filter(Boolean);
     }
     const rows = found.map((chat) => {
+      const tg = isTg(chat);
       const row = button([
-      h('div', { className: 'avatar' }, title(chat).replace(/[^א-תA-Za-z]/g, '').slice(0, 1) || icon('person')),
+      tg ? h('div', { className: 'avatar tg' }, '✈️')
+        : h('div', { className: 'avatar' }, title(chat).replace(/[^א-תA-Za-z]/g, '').slice(0, 1) || icon('person')),
       h('div', { className: 'chat-body' },
         h('div', { className: 'chat-line' },
-          h('span', { className: 'chat-name' }, h('strong', null, title(chat)), isSaved(chat) ? savedMark() : null),
+          h('span', { className: 'chat-name' }, h('strong', null, title(chat)), isSaved(chat) ? savedMark() : null, tg ? tgTag() : null),
           h('span', { className: chat.unread ? 'chat-time unread' : 'chat-time' }, clock(chat.at))),
         h('div', { className: 'chat-line' },
           h('span', { className: 'chat-preview' },
             chat.last?.me ? ticks(chat.last.status) : null,
             chat.last?.text.replace(/\n/g, ' ') || ''),
           chat.unread ? h('span', { className: 'chat-count' }, chat.unread) : null)),
-      ], () => show(chat.id), 'chat-row');
+      ], () => show(chat.id), tg ? 'chat-row tg' : 'chat-row');
       // לחיצה ארוכה: מחיקה מהרשימה
       row.oncontextmenu = (event) => {
         event.preventDefault();
@@ -851,6 +910,7 @@ window.createChats = function createChats(ctx) {
   }
 
   function threadPage() {
+    const tg = isTg(current());
     parts.name = h('strong');
     parts.saved = h('span', { className: 'saved-slot' });
     parts.number = h('span');
@@ -931,7 +991,8 @@ window.createChats = function createChats(ctx) {
     mic.onmousedown = (event) => event.preventDefault();
     parts.mic = mic;
     parts.send = send;
-    parts.composer = h('div', { className: 'composer' }, input, attach, send, mic);
+    // בטלגרם: טקסט בלבד, יוצא מהטלגרם של הנהג
+    parts.composer = h('div', { className: 'composer' }, input, tg ? null : attach, send, mic);
     parts.recorder = h('div', { className: 'recorder', hidden: true });
 
     // ק / ס / מ: נשלח בלחיצה אחת, מהוואטסאפ של הנהג
@@ -945,6 +1006,21 @@ window.createChats = function createChats(ctx) {
       el.onmousedown = (event) => event.preventDefault();
       return el;
     };
+    // טלגרם: זמן הגעה בלחיצה אחת. נשלח רק כשהנהג לוחץ
+    const etaKey = (minutes) => {
+      const text = `${minutes} דקות`;
+      const el = button([h('b', null, String(minutes)), h('span', null, 'דק\'')], async () => {
+        try {
+          await sendText(text, false);
+          toast(`נשלח: ${text}`);
+        } catch (err) {
+          toast(err.message || 'לא נשלח');
+        }
+      }, 'quick-key eta', text);
+      el.onmousedown = (event) => event.preventDefault();
+      return el;
+    };
+    const etaKeys = h('div', { className: 'quick-keys tg-eta' }, [3, 5, 7, 10, 15].map(etaKey));
     // הסדר שביקשו: ק, מ, ס
     const quickKeys = h('div', { className: 'quick-keys' },
       quick('ק', 'קיבלתי'),
@@ -955,12 +1031,16 @@ window.createChats = function createChats(ctx) {
       }),
       quick('ס', 'סגרתי עם הלקוח'));
 
-    return h('div', { className: 'chat-page' },
-      h('div', { className: 'thread-head' },
+    if (tg) input.placeholder = 'תשובה לבוט (למשל זמן הגעה)';
+    return h('div', { className: tg ? 'chat-page tg' : 'chat-page' },
+      h('div', { className: tg ? 'thread-head tg' : 'thread-head' },
         button(icon('back'), back, 'plain', 'חזרה'),
-        h('div', { className: 'avatar small' }, icon('person')),
+        tg ? h('div', { className: 'avatar small tg' }, '✈️') : h('div', { className: 'avatar small' }, icon('person')),
         h('div', { className: 'thread-title' }, h('div', { className: 'thread-name' }, parts.name, parts.saved), parts.number),
-        button(icon('external'), () => {
+        tg ? button(icon('external'), () => {
+          const bot = current()?.bot;
+          if (bot && native.openTelegram) native.openTelegram(`https://t.me/${bot}`);
+        }, 'plain', 'פתח בטלגרם') : button(icon('external'), () => {
           const phone = current()?.phone;
           if (phone) native.whatsapp(phone);
           else toast('המספר מוסתר, אי אפשר לפתוח בוואטסאפ');
@@ -969,7 +1049,7 @@ window.createChats = function createChats(ctx) {
           const chat = current();
           if (chat) hideSheet(chat);
         }, 'plain', 'מחק מהרשימה')),
-      parts.note, parts.customer, parts.thread, parts.smart, parts.quote, quickKeys,
+      parts.note, parts.customer, parts.thread, parts.smart, parts.quote, tg ? etaKeys : quickKeys,
       parts.recorder, parts.composer);
   }
 
@@ -977,7 +1057,7 @@ window.createChats = function createChats(ctx) {
     if (!view) return;
     const page = !paired() || (!s.ready && s.pairing)
       ? 'setup'
-      : !s.ready ? 'loading' : s.open ? `thread:${s.open}` : 'list';
+      : !s.ready ? 'loading' : s.open ? `thread:${s.open}:${isTg(current()) ? 'tg' : ''}` : 'list';
 
     if (page === 'setup') {
       parts = {};
@@ -1000,7 +1080,7 @@ window.createChats = function createChats(ctx) {
       }
     }
 
-    parts.note.textContent = s.error || (s.connected ? '' : 'הוואטסאפ שלך לא מחובר לבוט כרגע');
+    parts.note.textContent = s.error || (s.connected || isTg(current()) ? '' : 'הוואטסאפ שלך לא מחובר לבוט כרגע');
     if (!s.open) {
       parts.rows.replaceChildren(...listRows());
       return;
@@ -1009,7 +1089,7 @@ window.createChats = function createChats(ctx) {
     const chat = current();
     parts.name.textContent = title(chat);
     parts.saved.replaceChildren(...(isSaved(chat) ? [savedMark()] : []));
-    parts.number.textContent = chat?.phone ? local(chat.phone) : '';
+    parts.number.textContent = isTg(chat) ? 'טלגרם · בוט התחנה' : chat?.phone ? local(chat.phone) : '';
     parts.customer.replaceChildren(...(chat?.customer ? [callButton(chat.customer.phone)] : []));
     parts.quote.replaceChildren(...(s.quote
       ? [h('span', null, `בתגובה לנסיעה: ${s.quote.text}`), button(icon('close'), () => { s.quote = null; update(); }, 'plain', 'בטל ציטוט')]
@@ -1028,7 +1108,7 @@ window.createChats = function createChats(ctx) {
       : null;
     thread.replaceChildren(...(s.messages.length
       ? [olderButton, ...s.messages.map(bubble)].filter(Boolean)
-      : [h('p', { className: 'bubble-system' }, 'כתוב הודעה. היא תישלח מהוואטסאפ שלך.')]));
+      : [h('p', { className: 'bubble-system' }, isTg(chat) ? 'כתוב הודעה. היא תישלח מהטלגרם שלך.' : 'כתוב הודעה. היא תישלח מהוואטסאפ שלך.')]));
     if (first || atEnd) thread.scrollTop = thread.scrollHeight;
   }
 

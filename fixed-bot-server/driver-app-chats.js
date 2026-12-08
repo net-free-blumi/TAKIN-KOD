@@ -272,7 +272,34 @@ function setReaction(message, who, emoji) {
 }
 
 // acceptPrivate(phone): האם לשמור עכשיו הודעות פרטיות (יש חיפוש פעיל, או שהנהג ביקש תמיד)
-export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone, getRide, quoteForRide, getPublishContact = () => null, onIncoming = () => {}, acceptPrivate = () => true, getSentText = () => null, extraOps = {}, onError, now = Date.now, downloadMedia = baileysDownload }) {
+// צ'אט עם בוט של תחנה בטלגרם (נסיעה עם קישור t.me/<בוט>?start=...): המזהה tg:<שם הבוט>
+export const TG_PREFIX = "tg:";
+export const telegramChatId = (bot) => {
+  const name = String(bot || "").replace(/^@/, "").toLowerCase();
+  return /^[a-z][a-z0-9_]{3,40}$/.test(name) ? `${TG_PREFIX}${name}` : null;
+};
+export const isTelegramChat = (id) => typeof id === "string" && id.startsWith(TG_PREFIX) && telegramChatId(id.slice(TG_PREFIX.length)) === id;
+const MAX_TG_BUTTONS = 12;
+
+// כפתורים של בוט טלגרם, כמו שהם נראים בטלגרם: [[{ t: טקסט, k: "c" (כפתור בהודעה) | "k" (מקלדת) }]]
+export function cleanTelegramButtons(rows) {
+  if (!Array.isArray(rows)) return undefined;
+  let count = 0;
+  const out = [];
+  for (const row of rows.slice(0, 6)) {
+    const list = [];
+    for (const b of Array.isArray(row) ? row : []) {
+      const t = String(b?.t || "").trim().slice(0, 40);
+      if (!t || !["c", "k"].includes(b?.k) || count >= MAX_TG_BUTTONS) continue;
+      list.push({ t, k: b.k, r: Math.trunc(Number(b.r) || 0), c: Math.trunc(Number(b.c) || 0) });
+      count++;
+    }
+    if (list.length) out.push(list);
+  }
+  return out.length ? out : undefined;
+}
+
+export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone, getRide, quoteForRide, getPublishContact = () => null, onIncoming = () => {}, acceptPrivate = () => true, getSentText = () => null, extraOps = {}, onError, now = Date.now, downloadMedia = baileysDownload, telegram = null }) {
   const pairings = new Map(); // device id -> { phone, key, code, expiresAt }
   const drivers = new Map();
   const dirty = new Set();
@@ -638,9 +665,12 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
       .map((chat) => {
         const last = chat.messages.at(-1);
         const withPhone = chat.messages.findLast((m) => !m.me && m.phones?.length);
+        const tg = isTelegramChat(chat.id);
         return {
           id: chat.id,
-          name: chat.name,
+          // הסימן בשם: גם באפליקציה ישנה רואים מיד שזה טלגרם ולא סדרן בוואטסאפ
+          name: tg ? `✈️ טלגרם · ${chat.name || chat.id.slice(TG_PREFIX.length)}` : chat.name,
+          ...(tg && { telegram: true, bot: chat.id.slice(TG_PREFIX.length) }),
           phone: /^(\d+)@s\.whatsapp\.net$/.exec(chat.id)?.[1] || null,
           at: chat.at,
           unread: chat.unread,
@@ -648,6 +678,122 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
           customer: withPhone ? { phone: withPhone.phones.at(-1), at: withPhone.at } : null,
         };
       });
+  }
+
+  // הודעה בצ'אט עם בוט של תחנה בטלגרם (מ-telegram-manager.js). נשמרת רק בצ'אט שנפתח מבקשת נסיעה
+  // באפליקציה ("start"), ורק בזמן שהנהג פעיל בו. שום דבר לא נשלח מכאן לבוט
+  function telegramEvent(phone, event) {
+    try {
+      const id = telegramChatId(event?.bot);
+      if (!phone || !id || !enabled(phone)) return false;
+      const d = data(phone);
+      const kind = event.kind;
+      const msgId = `t${Math.trunc(Number(event.id) || 0)}`;
+      if (msgId === "t0") return false;
+      const text = String(event.text ?? "").slice(0, MAX_TEXT);
+      const buttons = cleanTelegramButtons(event.buttons);
+      // קישור וואטסאפ לסדרן בהודעה של הבוט = הסדרן אישר ויפנה בוואטסאפ
+      const wa = /^\d{9,15}$/.test(String(event.wa || "")) ? String(event.wa) : undefined;
+      const at = Number(event.at) || now();
+
+      if (kind === "start") {
+        const chat = chatOf(d, id);
+        if (event.name) chat.name = String(event.name).slice(0, 60);
+        chat.at = now();
+        chat.opened = now();
+        if (!chat.messages.some((x) => x.id === msgId)) {
+          chat.messages.push({ id: msgId, me: true, at, text: text || "🚕 ביקשת את הנסיעה", status: 1 });
+          chat.messages.splice(0, chat.messages.length - MAX_MESSAGES);
+        }
+        trim(d);
+        changed(phone);
+        return true;
+      }
+
+      if (!Object.hasOwn(d.chats, id) || !recentlyActive(d, id)) return false;
+      const chat = d.chats[id];
+      if (event.name && !chat.name) chat.name = String(event.name).slice(0, 60);
+      const me = Boolean(event.me);
+      const existing = chat.messages.find((x) => x.id === msgId);
+
+      if (existing && kind !== "edit") return false; // אותה הודעה שוב (push וסריקה)
+      if (kind === "edit") {
+        if (!existing) return false;
+        const textChanged = Boolean(text) && existing.text !== text;
+        const before = JSON.stringify(existing.buttons || null);
+        if (text) existing.text = text;
+        if (buttons) existing.buttons = buttons;
+        else delete existing.buttons;
+        if (wa && !me) existing.wa = wa;
+        if (!textChanged && before === JSON.stringify(existing.buttons || null)) return false;
+        if (!me) existing.phones = findPhones(existing.text);
+        // הבוט עדכן את ההודעה (למשל "הנסיעה עברה לנהג אחר"): כמו הודעה חדשה
+        if (textChanged && !me) {
+          chat.at = now();
+          chat.unread = Math.max(1, chat.unread);
+          d.inSeq = Math.max(now(), (d.inSeq || 0) + 1);
+        }
+        changed(phone);
+        if (textChanged && !me) onIncoming(phone);
+        return true;
+      }
+
+      if (!text && !buttons) return false;
+      const entry = { id: msgId, me, at, text: text || "📎" };
+      if (me) entry.status = 1;
+      if (buttons) entry.buttons = buttons;
+      if (wa && !me) entry.wa = wa;
+      if (!me) {
+        const phones = findPhones(entry.text);
+        if (phones.length) entry.phones = phones;
+      }
+      chat.messages.push(entry);
+      chat.messages.sort((a, b) => a.at - b.at);
+      chat.messages.splice(0, chat.messages.length - MAX_MESSAGES);
+      chat.at = Math.max(chat.at, at);
+      if (me) chat.unread = 0;
+      else {
+        chat.unread += 1;
+        d.inSeq = Math.max(now(), (d.inSeq || 0) + 1);
+      }
+      trim(d);
+      changed(phone);
+      if (!me) onIncoming(phone);
+      return true;
+    } catch (err) {
+      onError(new Error(`telegram chat failed: ${err.name}`));
+      return false;
+    }
+  }
+
+  // האם לקלוט עכשיו הודעות מהבוט הזה (גם לסריקה התקופתית בטלגרם)
+  function telegramActive(phone, bot) {
+    const id = telegramChatId(bot);
+    if (!phone || !id || !keysFor(phone)) return false;
+    const d = data(phone);
+    return Object.hasOwn(d.chats, id) && recentlyActive(d, id);
+  }
+  const keysFor = (phone) => [...keys.values()].some((r) => r.phone === phone);
+
+  function telegramGuard(device) {
+    if (!telegram) throw new AppError(501, "טלגרם לא זמין בשרת");
+    const recent = (sendTimes.get(device.phone) || []).filter((t) => now() - t < 60000);
+    if (recent.length >= SENDS_PER_MINUTE) throw new AppError(429, "יותר מדי הודעות בדקה. נסה עוד רגע.");
+    sendTimes.set(device.phone, [...recent, now()]);
+  }
+
+  async function sendTelegram(device, id, text) {
+    telegramGuard(device);
+    const bot = id.slice(TG_PREFIX.length);
+    let sent;
+    try {
+      sent = await telegram.send(device.phone, bot, text);
+    } catch {
+      sent = null;
+    }
+    if (!sent?.ok) throw new AppError(502, sent?.reason || "ההודעה לא נשלחה בטלגרם. נסה שוב.");
+    if (sent.id) telegramEvent(device.phone, { kind: "message", bot, id: sent.id, me: true, at: sent.at || now(), text });
+    return { sent: true };
   }
 
   function cacheMedia(cacheKey, buffer) {
@@ -808,6 +954,8 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
       const d = data(device.phone);
       let id = String(args.chat || "");
       id = d.aliases[id] || id;
+      // צ'אט עם בוט של תחנה בטלגרם: נשלח מהטלגרם של הנהג
+      if (isTelegramChat(id) && Object.hasOwn(d.chats, id)) return sendTelegram(device, id, text);
       if (!privateJid(id) || !Object.hasOwn(d.chats, id)) throw new AppError(404, "הצ'אט לא נמצא");
       const sock = ownSock(device.phone);
       if (!sock) throw new AppError(409, "הוואטסאפ שלך לא מחובר כרגע");
@@ -927,6 +1075,28 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
       return { sent: true };
     },
 
+    // לחיצה של הנהג על כפתור של בוט הטלגרם (כמו לחיצה בטלגרם עצמו)
+    async tgPress({ device, args }) {
+      const d = data(device.phone);
+      const id = String(args.chat || "");
+      if (!isTelegramChat(id) || !Object.hasOwn(d.chats, id)) throw new AppError(404, "הצ'אט לא נמצא");
+      const message = d.chats[id].messages.find((x) => x.id === String(args.id || ""));
+      const r = Math.trunc(Number(args.r)), c = Math.trunc(Number(args.c));
+      const button = message?.buttons?.flat().find((b) => b.r === r && b.c === c);
+      if (!button) throw new AppError(404, "הכפתור כבר לא קיים");
+      telegramGuard(device);
+      const bot = id.slice(TG_PREFIX.length);
+      let result;
+      try {
+        result = await telegram.press(device.phone, bot, Number(message.id.slice(1)), r, c);
+      } catch {
+        result = null;
+      }
+      if (!result?.ok) throw new AppError(502, result?.reason || "הלחיצה לא נשלחה בטלגרם. נסה שוב.");
+      if (result.id) telegramEvent(device.phone, { kind: "message", bot, id: result.id, me: true, at: result.at || now(), text: result.text || button.t });
+      return { sent: true, answer: String(result.answer || "").slice(0, 200) };
+    },
+
     async read({ device, args }) {
       const d = data(device.phone);
       let id = String(args.chat || "");
@@ -936,6 +1106,10 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
       const unread = chat.messages.filter((m) => !m.me).slice(-chat.unread);
       chat.unread = 0;
       changed(device.phone);
+      if (isTelegramChat(id)) {
+        await Promise.resolve(telegram?.read?.(device.phone, id.slice(TG_PREFIX.length))).catch(() => {});
+        return {};
+      }
       const sock = ownSock(device.phone);
       if (sock?.readMessages && unread.length) {
         await sock.readMessages(unread.map((m) => ({ remoteJid: m.jid || id, id: m.id, fromMe: false }))).catch(() => {});
@@ -995,5 +1169,5 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
   // רק למכשיר שאישר צ'אטים. מספר, לא תוכן
   const incomingSeq = (deviceId, phone) => (keys.get(deviceId)?.phone === phone ? data(phone).inSeq || 0 : 0);
 
-  return { ingest, start, handle, forget, isReady: (id) => keys.has(id), incomingSeq, shutdown };
+  return { ingest, start, handle, forget, isReady: (id) => keys.has(id), incomingSeq, shutdown, telegramEvent, telegramActive };
 }
