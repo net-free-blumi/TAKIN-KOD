@@ -760,9 +760,10 @@
 
   function rideCard(ride, opts = {}) {
     const actions = [];
-    if (ride.status === 'new' && ride.canClaim && ride.claimLink && native.openClaimLink) {
-      // תופסים דרך הקישור של התחנה: כפתור אחד, בלי "לפרטי" ובלי זמן הגעה
-      actions.push(button('ת', () => claimByLink(ride), 'primary main', 'תפיסה דרך הקישור'));
+    if (ride.status === 'new' && ride.canClaim && ride.claimLink) {
+      // תופסים רק דרך הקישור או הכפתור של התחנה: כפתור אחד, בלי "לפרטי" ובלי זמן הגעה.
+      // השרת לוחץ בעצמו כשהוא יכול (כפתור בטלגרם, דרייבוט בוואטסאפ). אחרת הקישור נפתח בטלפון
+      actions.push(button('ת', () => (ride.claimVia === 'server' ? claimViaServer(ride) : claimByLink(ride)), 'primary main', 'תפיסה דרך הקישור'));
     } else if (ride.status === 'new' && ride.canClaim) {
       const text = state.me?.filters?.claimText;
       actions.push(
@@ -1032,8 +1033,19 @@
     }
   }
 
+  // השרת לוחץ על הכפתור או הקישור בשמך. לא הצליח: פותחים את הקישור בטלפון
+  async function claimViaServer(ride) {
+    try {
+      await claim(ride);
+    } catch (err) {
+      if (!native.openClaimLink) throw err;
+      await claimByLink(ride);
+    }
+  }
+
   // נסיעה עם קישור: פותחים את הקישור (וואטסאפ או טלגרם של הבוט), ומסמנים שביקשת
   async function claimByLink(ride) {
+    if (!native.openClaimLink) return claim(ride);
     if (busyRides.has(ride.id)) return;
     busyRides.add(ride.id);
     try {

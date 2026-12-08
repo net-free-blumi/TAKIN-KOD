@@ -412,6 +412,22 @@ export async function claimRideFromWeb(rideId, driverPhone, claimText = "תן", 
   }
 }
 
+// נסיעה שתופסים רק דרך קישור או כפתור של בוט.
+// claimVia "server": השרת לוחץ בעצמו (כפתור Inline בטלגרם, או קישור וואטסאפ של דרייבוט).
+// claimVia "phone": האפליקציה פותחת את הקישור בטלפון (קישור בטקסט של הודעת טלגרם, שהשרת לא יכול ללחוץ עליו)
+function claimByLinkOf(data, text) {
+  const list = (Array.isArray(data.buttonsList) ? data.buttonsList : []).filter((b) => b?.url);
+  const claimWord = (b) => /בקש|נסיעה|תפוס|קח|אישור|לחצ/i.test(b.text || "");
+  // כפתור Inline: השרת לוחץ עליו (claimTelegramRide). קישור בטקסט: רק אם כתוב שזה לבקשת הנסיעה
+  const button = list.find((b) => !b.inText && claimWord(b)) || list.find((b) => !b.inText);
+  if (data.isTelegram && button) return { claimLink: button.url, claimVia: "server" };
+  const inText = list.find((b) => b.inText && claimWord(b));
+  if (data.isTelegram && inText) return { claimLink: inText.url, claimVia: "phone" };
+  const link = claimLinkOf(data.rawText || text);
+  if (!link) return { claimLink: null };
+  return { claimLink: link, claimVia: data.isTelegram ? "phone" : "server" };
+}
+
 // ==========================================
 // יעדי התפיסה - נקבעים כאן בלבד (כפתור, הקלדה ואתר)
 // 1. "לבקש פה" + מספר -> רק למספר הזה
@@ -4070,8 +4086,8 @@ const driverApp = createDriverApp({
     return {
       text,
       ...describeRoute(text, { group: data.groupName || "" }),
-      // תפיסה דרך קישור של בוט: באפליקציה כפתור "ת" אחד שפותח אותו
-      claimLink: claimLinkOf(data.rawText || text),
+      // תפיסה דרך קישור (בוט של תחנה): באפליקציה כפתור "ת" אחד, בלי "לפרטי"
+      ...claimByLinkOf(data, text),
       group: data.groupName || "",
       source: data.isTelegram ? "telegram" : "whatsapp",
       // מזהה הקבוצה לחלון ההודעות האחרונות: וואטסאפ (@g.us) או טלגרם (tg:...)

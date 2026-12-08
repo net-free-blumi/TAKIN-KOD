@@ -562,13 +562,15 @@ final class Bridge {
         }
     }
 
-    /** A station bot's claim link: wa.me/<number>?text=... or t.me/<bot>?start=... Nothing else. */
+    /** A station's claim link: wa.me/<number>?text=..., t.me/..., or another https page. */
     @JavascriptInterface
     public void openClaimLink(String url) {
         if (url == null) return;
         boolean wa = url.matches("https://wa\\.me/[0-9]{9,15}\\?text=[^\\s<>\"']{1,300}");
-        boolean tg = url.matches("https://t\\.me/[A-Za-z0-9_]{3,64}bot\\?start=[A-Za-z0-9_-]{1,64}");
-        if (wa || tg) activity.runOnUiThread(() -> activity.openExternal(url));
+        boolean tg = url.matches("https://t\\.me/[A-Za-z0-9_/?=&%+-]{3,200}");
+        // קישור "לחצו כאן לבקשת הנסיעה" של תחנה: רק https, בלי רווחים ותווים מוזרים
+        boolean web = url.matches("https://[A-Za-z0-9.-]{3,100}(/[A-Za-z0-9._~:/?#\\[\\]@!$&'()*+,;=%-]{0,400})?");
+        if (wa || tg || web) activity.runOnUiThread(() -> activity.openExternal(url));
     }
 
     /** The latest app from our own site, never another address. */
