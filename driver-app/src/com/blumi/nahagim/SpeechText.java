@@ -28,6 +28,12 @@ final class SpeechText {
         {START + "([למבו]?)מו[\"״']?ע" + END, "$1מודיעין עילית"},
         {START + "([למבו]?)נתב[\"״']?ג" + END, "$1נמל התעופה"},
         {START + "([0-9]+)\\s*דק[׳']?" + END, "$1 דקות"},
+        // "רמה בית" is read "rama bayit" and "דלת" "delet": vowel marks make the voice say the letter names
+        {START + "([למבו]?)רמ[הת] אלף" + END, "$1רָמָה אָלֶף"},
+        {START + "([למבו]?)רמ[הת] בית" + END, "$1רָמָה בֵּית"},
+        {START + "([למבו]?)רמ[הת] גימל" + END, "$1רָמָה גִּימֶל"},
+        {START + "([למבו]?)רמ[הת] דלת" + END, "$1רָמָה דָּלֶת"},
+        {START + "([למבו]?)רמ[הת] הא" + END, "$1רָמָה הֵא"},
     };
 
     private SpeechText() {}
@@ -39,7 +45,7 @@ final class SpeechText {
         text = SHEKEL_FIRST.matcher(text).replaceAll("$1 שקלים");
         text = SHEKELS.matcher(text).replaceAll("$1 שקלים");
         for (String[] word : WORDS) text = text.replaceAll(word[0], word[1]);
-        text = text.replaceAll("[^א-תA-Za-z0-9\\s.,:?!'\"״׳/-]", " ") // emoji, stars, arrows
+        text = text.replaceAll("[^א-ת\\u05B0-\\u05C2A-Za-z0-9\\s.,:?!'\"״׳/-]", " ") // emoji, stars, arrows
                 .replaceAll("\\s*\\n\\s*", ", ")
                 .replaceAll("[ \\t\\r]+", " ")
                 .replaceAll(" +([.,])", "$1")

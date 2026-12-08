@@ -390,7 +390,10 @@ export function claimPageOf(rawText) {
 export const oldAppOpens = (url) => /^https:\/\/wa\.me\/\d{9,15}\?text=/.test(url || "") || /^https:\/\/t\.me\/[A-Za-z0-9_]{3,64}bot\?start=[A-Za-z0-9_-]{1,64}$/.test(url || "");
 
 export function describeRoute(fullText, { group = "" } = {}) {
-  const base = describeRouteBase(fullText);
+  const raw = describeRouteBase(fullText);
+  // "·" מפריד בכותרת, לא נקרא בקול: "מירושלים · הר נוף" -> "מירושלים, הר נוף"
+  const voice = (t) => (typeof t === "string" ? t.replace(/\s*·\s*/g, ", ") : t);
+  const base = { ...raw, spoken: voice(raw.spoken), spokenDetail: voice(raw.spokenDetail), spokenFull: voice(raw.spokenFull) };
   let addr = null;
   try {
     addr = rideAddress(fullText, { hint: groupCity(group) });
@@ -403,6 +406,7 @@ export function describeRoute(fullText, { group = "" } = {}) {
     ? { lat: point.lat, lng: point.lng, precision: addr.pickup.precision, ...(point.precision === "city" ? { approx: true } : {}) }
     : base.pickup;
   const parts = speechParts(addr, fullText);
+  for (const k of ["title", "route", "short", "pickup"]) if (parts) parts[k] = voice(parts[k]);
   const spoken = composeSpeech(parts, { detail: true });
   const short = composeSpeech(parts, { detail: false });
   return {
