@@ -54,12 +54,14 @@ const point = (el) => (el.center ? [el.center.lat, el.center.lon] : Number.isFin
 const names = (tags) => [...new Set([tags["name:he"], tags.name, tags.old_name, tags.alt_name].filter(Boolean).flatMap((n) => n.split(";")).map(clean))]
   .filter((n) => /[א-ת]/.test(n));
 
-function cityQuery(osmName, houses, around = 0) {
-  // גבול מוניציפלי, ובלעדיו (יישוב קטן) 2.5 ק"מ סביב הנקודה של היישוב
+function cityQuery(osmName, houses, around = 0, placeArea = false) {
+  // גבול מוניציפלי, או שטח של היישוב, ובלעדיהם (יישוב קטן) 2.5 ק"מ סביב הנקודה של היישוב
   const scope = around ? `(around.c:${around})` : "(area.a)";
   const head = around
     ? `node["place"~"^(city|town|village|hamlet)$"]["name"="${osmName}"]->.c;`
-    : `area["boundary"="administrative"]["name"="${osmName}"]->.a;`;
+    : placeArea
+      ? `way["place"~"^(city|town|village)$"]["name"="${osmName}"];map_to_area->.a;`
+      : `area["boundary"="administrative"]["name"="${osmName}"]->.a;`;
   return `[out:json][timeout:300];
 ${head}
 way${scope}["highway"]["name"];
@@ -71,7 +73,10 @@ out center tags;`;
 
 async function buildCity(city, osmName) {
   let data = await overpass(cityQuery(osmName, HOUSES.has(city)));
-  if (!(data.elements || []).some((e) => e.tags?.highway)) data = await overpass(cityQuery(osmName, HOUSES.has(city), 2500));
+  const hasStreets = (d) => (d.elements || []).some((e) => e.tags?.highway);
+  // מודיעין עילית: אין גבול מוניציפלי, רק שטח עם place=city
+  if (!hasStreets(data)) data = await overpass(cityQuery(osmName, HOUSES.has(city), 0, true));
+  if (!hasStreets(data)) data = await overpass(cityQuery(osmName, HOUSES.has(city), 2500));
   const segments = new Map(); // רחוב -> נקודות של קטעים
   const houses = new Map(); // רחוב -> מספר -> נקודה
   const poi = {};

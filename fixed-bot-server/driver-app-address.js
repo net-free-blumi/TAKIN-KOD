@@ -176,14 +176,9 @@ function pointOf(city, entry, number) {
     let rec = null;
     for (const k of keys) if ((rec = streets[k])) break;
     if (!rec) {
-      // לפי שם מנורמל
-      const want = new Set(keys.map((k) => loose(normalizeText(k))));
-      for (const [k, v] of Object.entries(streets)) {
-        if (want.has(loose(normalizeText(k)))) {
-          rec = v;
-          break;
-        }
-      }
+      // לפי שם מנורמל, גם בלי "שדרות"/"רחוב" ובסדר אחר ("שדרות נהר הירדן" = "נהר הירדן")
+      const byKey = streetKeys(city, streets);
+      for (const k of keys) if ((rec = byKey.get(loose(normalizeText(k))))) break;
     }
     if (rec) {
       const house = number && rec.h ? rec.h[number] || rec.h[String(parseInt(number, 10))] : null;
@@ -200,6 +195,22 @@ function pointOf(city, entry, number) {
     return { lat: z.lat, lng: z.lng, precision: "zone" };
   }
   return null;
+}
+
+const keyCache = new Map();
+function streetKeys(city, streets) {
+  if (keyCache.has(city)) return keyCache.get(city);
+  const map = new Map();
+  // שם מדויק קודם, וריאציות אחר כך
+  for (const [name, rec] of Object.entries(streets)) map.set(loose(normalizeText(name)), rec);
+  for (const [name, rec] of Object.entries(streets)) {
+    for (const v of variants(name)) {
+      const k = loose(normalizeText(v));
+      if (!map.has(k)) map.set(k, rec);
+    }
+  }
+  keyCache.set(city, map);
+  return map;
 }
 
 export function cityPoint(city) {
@@ -280,23 +291,31 @@ function matchAt(index, tokens, i) {
   return best;
 }
 
+// תתי שכונות ("ד3", "ג2"), לפי OpenStreetMap
+const SUB_ZONES = {
+  "רמה ד1": { lat: 31.707, lng: 34.9753 }, "רמה ד2": { lat: 31.712, lng: 34.9657 }, "רמה ד3": { lat: 31.6996, lng: 34.9743 },
+  "רמה ד4": { lat: 31.7075, lng: 34.9603 }, "רמה ד5": { lat: 31.7054, lng: 34.9538 },
+  "רמה ג1": { lat: 31.7068, lng: 34.9844 }, "רמה ג2": { lat: 31.7039, lng: 34.9947 },
+  "רמה ה1": { lat: 31.702, lng: 35.0035 }, "רמה ה2": { lat: 31.698, lng: 34.9914 },
+};
+
 // "רמה ד", "רמת ד'", "רמד", "ד3", "לד", "מב", "ד" לבד
 function zoneAt(tokens, i, afterSpot) {
   const t = tokens[i];
   const next = tokens[i + 1];
   const edge = (k) => k < 0 || k >= tokens.length || tokens[k] === SEP || /^(ל|מ|עד|אל)$/.test(tokens[k]);
   let m = t.match(/^([ומלב]{0,2})(רמה|רמת|אמה)$/);
-  if (m && next && /^[א-ה]\d?$/.test(next)) return { zone: `רמה ${next[0]}`, prefix: m[1], len: 2 };
+  if (m && next && /^[א-ה]\d?$/.test(next)) return { zone: `רמה ${next[0]}`, sub: next[1] || "", prefix: m[1], len: 2 };
   if (m && next === "בית" && tokens[i + 2] === "שמש" && /^[א-ה]\d?$/.test(tokens[i + 3] || "")) return { zone: `רמה ${tokens[i + 3][0]}`, prefix: m[1], len: 4 };
-  m = t.match(/^([ומלב]{0,2})רמ([א-ה])\d?$/);
-  if (m) return { zone: `רמה ${m[2]}`, prefix: m[1], len: 1 };
+  m = t.match(/^([ומלב]{0,2})רמ([א-ה])(\d?)$/);
+  if (m) return { zone: `רמה ${m[2]}`, sub: m[3], prefix: m[1], len: 1 };
   m = t.match(/^([מל]?)([א-ה])(\d?)$/);
   if (m) {
     // אות לבד היא שכונה רק כשהיא עומדת לבד: "ד ל ב", "ד/בן קסמא", "בתוך ד", "מב לד", "קריה ד 70"
     const alone = edge(i - 1) || afterSpot || tokens[i - 1] === "בתוך";
     const after = edge(i + 1) || zoneLike(tokens[i + 1]) || /^ל/.test(tokens[i + 1] || "") || /^\d+$/.test(tokens[i + 1] || "");
     if (m[1] && !m[3] && ["לא", "מה", "לה"].includes(t) && !edge(i + 1)) return null;
-    if ((alone && after) || (m[1] && after) || (m[3] && (alone || after))) return { zone: `רמה ${m[2]}`, prefix: m[1], len: 1 };
+    if ((alone && after) || (m[1] && after) || (m[3] && (alone || after))) return { zone: `רמה ${m[2]}`, sub: m[3], prefix: m[1], len: 1 };
   }
   return null;
 }
@@ -355,7 +374,7 @@ export function spotsIn(text, city, { price = null } = {}) {
         len: hit.len + (number ? 1 : 0),
       };
     } else if (zone) {
-      const z = BEIT_SHEMESH_ZONES[zone.zone];
+      const z = SUB_ZONES[`${zone.zone}${zone.sub || ""}`] || BEIT_SHEMESH_ZONES[zone.zone];
       spot = { kind: "zone", name: zone.zone, label: zoneLabel(zone.zone), zone: zone.zone, point: z ? { lat: z.lat, lng: z.lng, precision: "zone" } : null, prefix: zone.prefix, len: zone.len };
     }
     if (!spot) {
@@ -371,7 +390,8 @@ export function spotsIn(text, city, { price = null } = {}) {
     const role = /מ/.test(spot.prefix) ? "from" : /ל/.test(spot.prefix) ? "to" : pendingRole;
     // שכונה של רחוב בבית שמש, לתצוגה
     if (city === "בית שמש" && spot.kind !== "zone") {
-      const z = spot.zone && BEIT_SHEMESH_ZONES[spot.zone] ? spot.zone : zoneNear(spot.point && spot.point.precision !== "zone" ? spot.point : null);
+      // רק שכונה ידועה בוודאות (רשימת הרחובות של בית שמש). לפי קרבה למרכז השכונה זה מטעה בגבולות
+      const z = spot.zone && BEIT_SHEMESH_ZONES[spot.zone] ? spot.zone : null;
       spot.hood = z && spot.kind === "street" ? zoneLabel(z) : "";
     }
     spots.push({ ...spot, role, inside, at: i, seg });
