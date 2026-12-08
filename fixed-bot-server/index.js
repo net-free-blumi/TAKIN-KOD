@@ -131,7 +131,7 @@ import {
 } from "./telegram-manager.js";
 import { startTelegramBot, getBotLinkStatus, getTelegramBotInfo } from "./telegram-bot.js";
 import { runBroadcast, runStatus } from "./broadcast-media.js";
-import { claimLinkOf, describeRoute } from "./driver-app-route.js";
+import { claimLinkOf, claimPageOf, describeRoute, oldAppOpens } from "./driver-app-route.js";
 import { CONFIRM_RE } from "./driver-app-secure.js";
 import { createDriverApp } from "./driver-app.js";
 import { normalizeMobile } from "./driver-app-auth.js";
@@ -416,16 +416,21 @@ export async function claimRideFromWeb(rideId, driverPhone, claimText = "תן", 
 // claimVia "server": השרת לוחץ בעצמו (כפתור Inline בטלגרם, או קישור וואטסאפ של דרייבוט).
 // claimVia "phone": האפליקציה פותחת את הקישור בטלפון (קישור בטקסט של הודעת טלגרם, שהשרת לא יכול ללחוץ עליו)
 function claimByLinkOf(data, text) {
+  const raw = data.rawText || text;
   const list = (Array.isArray(data.buttonsList) ? data.buttonsList : []).filter((b) => b?.url);
   const claimWord = (b) => /בקש|נסיעה|תפוס|קח|אישור|לחצ/i.test(b.text || "");
   // כפתור Inline: השרת לוחץ עליו (claimTelegramRide). קישור בטקסט: רק אם כתוב שזה לבקשת הנסיעה
   const button = list.find((b) => !b.inText && claimWord(b)) || list.find((b) => !b.inText);
-  if (data.isTelegram && button) return { claimLink: button.url, claimVia: "server" };
   const inText = list.find((b) => b.inText && claimWord(b));
-  if (data.isTelegram && inText) return { claimLink: inText.url, claimVia: "phone" };
-  const link = claimLinkOf(data.rawText || text);
-  if (!link) return { claimLink: null };
-  return { claimLink: link, claimVia: data.isTelegram ? "phone" : "server" };
+  let url = null;
+  let via = "phone";
+  if (data.isTelegram && button) [url, via] = [button.url, "server"];
+  else if ((url = claimLinkOf(raw))) via = data.isTelegram ? "phone" : "server";
+  else if (data.isTelegram && inText) url = inText.url;
+  else url = claimPageOf(raw);
+  if (!url) return { claimLink: null, claimPage: null };
+  // claimLink רק לקישור שגם אפליקציה ישנה פותחת. דף אחר (תחנה, אתר) ב-claimPage, שאפליקציה ישנה מתעלמת ממנו
+  return oldAppOpens(url) ? { claimLink: url, claimPage: null, claimVia: via } : { claimLink: null, claimPage: url, claimVia: via };
 }
 
 // ==========================================

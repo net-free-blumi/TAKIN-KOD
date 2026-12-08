@@ -760,7 +760,7 @@
 
   function rideCard(ride, opts = {}) {
     const actions = [];
-    if (ride.status === 'new' && ride.canClaim && ride.claimLink) {
+    if (ride.status === 'new' && ride.canClaim && (ride.claimLink || ride.claimPage)) {
       // תופסים רק דרך הקישור או הכפתור של התחנה: כפתור אחד, בלי "לפרטי" ובלי זמן הגעה.
       // השרת לוחץ בעצמו כשהוא יכול (כפתור בטלגרם, דרייבוט בוואטסאפ). אחרת הקישור נפתח בטלפון
       actions.push(button('ת', () => (ride.claimVia === 'server' ? claimViaServer(ride) : claimByLink(ride)), 'primary main', 'תפיסה דרך הקישור'));
@@ -1050,7 +1050,7 @@
     busyRides.add(ride.id);
     try {
       native.stopSpeaking();
-      native.openClaimLink(ride.claimLink);
+      native.openClaimLink(ride.claimLink || ride.claimPage);
       await api('POST', '/rides/claim', { id: ride.id, viaLink: true });
       closeSheet();
       native.dismiss(ride.id);

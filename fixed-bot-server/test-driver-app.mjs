@@ -5,7 +5,7 @@ import { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { claimLinkOf, describeRoute } from "./driver-app-route.js";
+import { claimLinkOf, claimPageOf, describeRoute } from "./driver-app-route.js";
 import { createDriverApp } from "./driver-app.js";
 import { buildReport, cleanDeviceInfo } from "./driver-app-report.js";
 import { looksLikeStation, readFilters } from "./driver-app-filters.js";
@@ -100,7 +100,7 @@ function makeApp(overrides = {}) {
     getProfile: () => ({ name: "נהג בדיקה", whatsappLinked: true }),
     isBotOnline: () => true,
     sendCode: async (phone, code) => sent.codes.push(code),
-    describeRide: (data) => ({ text: data.cleanedText, ...describeRoute(data.cleanedText), claimLink: claimLinkOf(data.rawText || data.cleanedText), group: data.groupName, source: data.isTelegram ? "telegram" : "whatsapp" }),
+    describeRide: (data) => ({ text: data.cleanedText, ...describeRoute(data.cleanedText), claimLink: claimLinkOf(data.rawText || data.cleanedText), claimPage: claimLinkOf(data.rawText || data.cleanedText) ? null : claimPageOf(data.rawText || data.cleanedText), group: data.groupName, source: data.isTelegram ? "telegram" : "whatsapp" }),
     claimRide: async () => { sent.claims = (sent.claims || 0) + 1; return { success: true }; },
     getSearch: () => ({ get: (phone) => searches.get(phone) || { active: false } }),
     listGroups: async () => [{ id: "111-222@g.us", name: "קבוצת וואטסאפ", size: 5 }],
@@ -253,6 +253,32 @@ test("חיבור טלגרם מהאפליקציה: מצב בלי סודות, מד
     assert.equal(off.status, 200);
     const after = await call(env.app, "GET", "/api/app/telegram", null, token);
     assert.equal(after.body.connected, false);
+  } finally {
+    cleanup(env);
+  }
+});
+
+test("קישורי תפיסה: דף תחנה, ובלי קישור רדאר", () => {
+  const panel = "*שדה בב 140ש*\n👇 *לחצו כאן לבקשת הנסיעה* 👇\nhttps://bot.station-management-panel.com/r/3nR8-b5-bb41\n\nhttps://bot.station-management-panel.com/telerider/\nhttps://t.me/rider_group";
+  assert.equal(claimLinkOf(panel), null);
+  assert.equal(claimPageOf(panel), "https://bot.station-management-panel.com/r/3nR8-b5-bb41");
+  assert.equal(claimPageOf("https://bot.station-management-panel.com/telerider/"), null);
+  assert.equal(claimLinkOf("לבקשה wa.me/972543909825?text=ת+45a33\nרדאר wa.me/972543909825?text=רדאר"), "https://wa.me/972543909825?text=ת+45a33");
+  assert.equal(claimLinkOf("התראות: wa.me/972543909825?text=רדאר"), null);
+});
+
+test("נסיעה עם דף בקשה של תחנה: ת אחד, מסמן שביקשת", async () => {
+  const env = makeApp();
+  try {
+    const token = await login(env);
+    const handle = env.app.addRide("972501234567", { cleanedText: "שדה בב 140", rawText: "שדה בב 140\nhttps://bot.station-management-panel.com/r/3nR8-b5-bb41", groupName: "קבוצה" });
+    const list = await call(env.app, "GET", "/api/app/rides", null, token);
+    const ride = list.body.rides.find((r) => r.id === handle.id);
+    assert.equal(ride.claimLink, null);
+    assert.equal(ride.claimPage, "https://bot.station-management-panel.com/r/3nR8-b5-bb41");
+    const claim = await call(env.app, "POST", "/api/app/rides/claim", { id: handle.id, viaLink: true }, token);
+    assert.equal(claim.status, 200);
+    assert.equal(claim.body.ride.status, "requested");
   } finally {
     cleanup(env);
   }

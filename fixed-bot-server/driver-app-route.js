@@ -341,12 +341,30 @@ function wazeFor(addr) {
  */
 export function claimLinkOf(rawText) {
   const text = String(rawText || "");
-  const wa = text.match(/(?:https?:\/\/)?(?:api\.)?wa\.me\/(\d{9,15})\?text=([^\s]+)/i);
+  // קישור "רדאר" של תחנה הוא פרסומת להתראות, לא תפיסה
+  const wa = [...text.matchAll(/(?:https?:\/\/)?(?:api\.)?wa\.me\/(\d{9,15})\?text=([^\s]+)/gi)].find((m) => !/^(?:רדאר|radar)$/i.test(decodeText(m[2])));
   if (wa) return `https://wa.me/${wa[1]}?text=${wa[2]}`;
   const tg = text.match(/(?:https?:\/\/)?t\.me\/([A-Za-z0-9_]{3,64}bot)\?start=([A-Za-z0-9_-]{1,64})/i);
   if (tg) return `https://t.me/${tg[1]}?start=${tg[2]}`;
   return null;
 }
+
+function decodeText(value) {
+  try {
+    return decodeURIComponent(value.replace(/\+/g, " ")).trim();
+  } catch {
+    return value;
+  }
+}
+
+/** דף בקשת נסיעה של תחנה ("לחצו כאן לבקשת הנסיעה"): bot.station-management-panel.com/r/<קוד>. נפתח בדפדפן */
+export function claimPageOf(rawText) {
+  const m = String(rawText || "").match(/https:\/\/bot\.station-management-panel\.com\/r\/([A-Za-z0-9-]{3,40})(?![A-Za-z0-9\/-])/);
+  return m ? `https://bot.station-management-panel.com/r/${m[1]}` : null;
+}
+
+/** קישור שגם אפליקציה ישנה (1.9.13-1.9.14) יודעת לפתוח: וואטסאפ עם טקסט, או /start לבוט טלגרם */
+export const oldAppOpens = (url) => /^https:\/\/wa\.me\/\d{9,15}\?text=/.test(url || "") || /^https:\/\/t\.me\/[A-Za-z0-9_]{3,64}bot\?start=[A-Za-z0-9_-]{1,64}$/.test(url || "");
 
 export function describeRoute(fullText, { group = "" } = {}) {
   const base = describeRouteBase(fullText);
