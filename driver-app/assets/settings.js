@@ -20,7 +20,7 @@ window.createSettings = function createSettings(ctx) {
     tg: { path: '/telegram/groups', mine: isTelegramId, loading: 'טוען את הקבוצות והערוצים מהטלגרם שלך...', noun: 'קבוצות וערוצים' },
   };
   const VEHICLES = [
-    ['station', 'סטיישן'], ['van', 'מיניוואן, 6-7 מקומות'], ['eight', '8 מקומות'], ['minibus', 'מיניבוס, 10 ומעלה'],
+    ['station', 'סטיישן'], ['van', 'מיניוואן (מיניק), 6-7 מקומות'], ['eight', '8 מקומות'], ['minibus', 'מיניבוס, 10 ומעלה'],
   ];
 
   let page = null;

@@ -31,10 +31,40 @@ const CHILD_SEAT = word("בוסטר|סלקל|כסא תינוק|כיסא תינו
 const RECEIPT = new RegExp("(?<![א-ת0-9])(?<!(?:בלי|ללא) )[והב]?(?:קבלה|חשבונית)(?![א-ת0-9])");
 export const VEHICLES = {
   station: word("סטיישן"),
-  van: word("מיניוואן|מיניואן|מיני וואן|מיני ואן|[67] מקומות|[67] מק|[67] נוסעים"),
+  // "מיניק" / "מניק" = מיניוואן בעגה של הקבוצות
+  van: word("מיניוואן|מיניואן|מיני וואן|מיני ואן|מיניק|מניק|מינק|מיניקים|רכב גדול|[67] מקומות|[67] מק|[67] נוסעים|שבעה מקומות|שבע מקומות|שישה מקומות"),
   eight: word("8 מקומות|8 מק|8 נוסעים|שמונה מקומות|ויטו"),
-  minibus: word("מיניבוס|מיני בוס|(?:1\\d|20) מקומות|(?:1\\d|20) מק|(?:1\\d|20) נוסעים"),
+  minibus: word("מיניבוס|מיני בוס|טרנזיט|ספרינטר|(?:1\\d|20) מקומות|(?:1\\d|20) מק|(?:1\\d|20) נוסעים"),
 };
+export const VEHICLE_LABELS = { station: "סטיישן", van: "מיניוואן (6-7 מקומות)", eight: "8 מקומות", minibus: "מיניבוס (10 ומעלה)" };
+const VEHICLE_WORDS = {
+  station: ["סטיישן"],
+  van: ["מיניוואן", "מיניואן", "מיני וואן", "מיני ואן", "מיניק", "מניק", "מינק", "מיניקים", "וואן", "ואן", "6", "7", "6 מקומות", "7 מקומות"],
+  eight: ["8", "8 מקומות", "שמונה", "ויטו"],
+  minibus: ["מיניבוס", "מיני בוס", "מיניבוסים", "טרנזיט", "ספרינטר", "10", "12", "14", "15", "16", "20", "10 מקומות", "12 מקומות", "14 מקומות", "15 מקומות", "16 מקומות", "20 מקומות"],
+};
+const BIG_VEHICLES = ["van", "eight", "minibus"];
+
+// פקודת רכב מהבוט: "בלי מיניק", "עם 8", "רק רכב רגיל", "כל הרכבים", "רכב".
+// מחזיר { show: true } למצב, או { hide: [...], unhide: [...] }, או null כשזו לא פקודת רכב
+export function parseVehicleCommand(norm) {
+  const text = String(norm || "").trim();
+  if (["רכב", "רכבים", "סוג רכב", "סוגי רכב", "סוגי רכבים", "הרכב שלי"].includes(text)) return { show: true };
+  if (["רק רכב רגיל", "רכב רגיל", "יש לי רכב רגיל", "רק רגיל", "בלי רכבים גדולים", "בלי רכב גדול"].includes(text)) {
+    return { hide: BIG_VEHICLES, unhide: [] };
+  }
+  if (["כל הרכבים", "כל סוגי הרכב", "עם כל הרכבים", "כל סוגי הרכבים"].includes(text)) {
+    return { hide: [], unhide: Object.keys(VEHICLES) };
+  }
+  const m = /^(בלי|ללא|הסתר|עם|החזר|הצג)\s+(.+)$/.exec(text);
+  if (!m) return null;
+  const typeOf = (w) => Object.keys(VEHICLE_WORDS).find((k) => VEHICLE_WORDS[k].includes(w.replace(/^ה/, "").trim()) || VEHICLE_WORDS[k].includes(w.trim()));
+  let rest = m[2].replace(/^(?:רכב|רכבים)\s+/, "").replace(/\s+(?:מקומות|מק|נוסעים)(?=\s|$)/g, "");
+  let types = typeOf(rest) ? [typeOf(rest)] : rest.split(/\s+ו(?=\S)|\s*,\s*|\s+/).filter(Boolean).map(typeOf);
+  if (!types.length || types.some((t) => !t)) return null;
+  types = [...new Set(types)];
+  return ["בלי", "ללא", "הסתר"].includes(m[1]) ? { hide: types, unhide: [] } : { hide: [], unhide: types };
+}
 
 export class FilterError extends Error {}
 
