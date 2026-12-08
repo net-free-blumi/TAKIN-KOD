@@ -91,6 +91,18 @@ function variants(raw) {
   return [...out];
 }
 
+// שמות של ערים ושכונות בכל הארץ: לא ישמשו ככינוי של רחוב ("רמות", "ציון")
+let placeWordsCache = null;
+function placeWords() {
+  if (placeWordsCache) return placeWordsCache;
+  const set = new Set();
+  const put = (n) => { for (const w of normalizeText(n || "").split(" ")) if (w.length >= 3) set.add(w); };
+  for (const t of load().il.towns) { put(t.name); for (const n of t.neighborhoods || []) put(n); }
+  for (const c of load().cities.cities) { put(c.name); for (const n of c.neighborhoods || []) put(n); }
+  for (const n of Object.keys(towns())) put(n);
+  return (placeWordsCache = set);
+}
+
 function townOf(city) {
   const key = (s) => normalizeText(s).replace(/קריית/g, "קרית");
   return load().il.towns.find((t) => key(t.name) === key(city) || CITY_ALIASES[normalizeText(t.name)] === city);
@@ -109,7 +121,8 @@ function cityIndex(city) {
       // שם במילה אחת: רק 3 אותיות ומעלה
       if (!key.includes(" ") && key.length < 3) continue;
       const tokens = key.split(" ");
-      const entry = { key, tokens, kind, name: (extra.alias || String(raw)).trim(), display: (display || v).trim(), ...extra };
+      const shown = (display || v).trim().replace(new RegExp(`\\s+${city}$`), "") || (display || v).trim();
+      const entry = { key, tokens, kind, name: (extra.alias || String(raw)).trim(), display: shown, ...extra };
       const list = byFirst.get(tokens[0]) || [];
       // חזק קודם: מקום עם נקודה גובר על שם בלי נקודה
       const same = list.find((e) => e.key === key);
@@ -135,6 +148,21 @@ function cityIndex(city) {
     for (const [s, zone] of Object.entries(STREET_TO_ZONE_MAP)) if (!/\d/.test(s) && !/^רמ/.test(s)) add(s, BS_SPOTS[s] ? "hood" : "street", { zone });
     for (const [s, zone] of Object.entries(BS_SPOTS)) add(s, "hood", { zone });
   }
+  // שם משפחה לבד ("מוצפי", "בירנבוים", "מעזריטש"): רק כשהוא שייך לרחוב אחד בעיר
+  const last = new Map();
+  for (const list of byFirst.values()) for (const e of list) {
+    if (e.kind !== "street" || e.tokens.length < 2) continue;
+    let w = e.tokens[e.tokens.length - 1];
+    if (w.length < 4 || NOISE.has(w) || SURNAME_SKIP.test(w)) continue;
+    if (/^מ[א-ת]{4,}$/.test(w) && e.tokens[e.tokens.length - 2] && /^(ה?אדמו"?ר|ה?מגיד|ה?רבי?|ה?צדיק)$/.test(e.tokens[e.tokens.length - 2])) w = w.slice(1);
+    const s = last.get(w) || new Set();
+    s.add(e.name);
+    last.set(w, Object.assign(s, { e }));
+  }
+  for (const [w, s] of last) {
+    if (s.size !== 1 || byFirst.has(w) || placeWords().has(w)) continue;
+    add(w, "street", { alias: s.e.name }, s.e.name);
+  }
   // הארוך קודם
   for (const list of byFirst.values()) list.sort((a, b) => b.tokens.length - a.tokens.length);
   const index = { byFirst, byLoose, city };
@@ -143,6 +171,8 @@ function cityIndex(city) {
 }
 
 // מוקדים ושכונות בבית שמש, עם השכונה שלהם
+const SURNAME_SKIP = /^(ה?חדש|ה?גדול|ה?קטן|ה?ראשון|ה?שני|ה?ישן|ה?עליון|ה?תחתון|צפון|דרום|מזרח|מערב|ירושלים|שמש|ברק|ישראל|ה?עיר|ה?שלום|ה?זהב|ה?מלך|ה?נביא|ה?כהן|ה?לוי|יעקב|אברהם|יצחק|משה|דוד|יוסף|אהרן|שמואל|אליהו|הרצל)$/;
+
 const BS_SPOTS = {
   "חפציבה": "הקריה החרדית", "קריה": "הקריה החרדית", "הקריה": "הקריה החרדית", "קרייה": "הקריה החרדית", "הקרייה": "הקריה החרדית",
   "הקריה החרדית": "הקריה החרדית", "ביג": "מרכז ביג", "הביג": "מרכז ביג", "מרכז ביג": "מרכז ביג", "שער העיר": "מרכז ביג",
@@ -157,7 +187,7 @@ const CITY_ALIASES_SPOTS = {
   "ירושלים": {
     "עיכ": "עין כרם", "עי כ": "עין כרם", "הדסה": "הדסה עין כרם", "הדסה עכ": "הדסה עין כרם", "פסגז": "פסגת זאב", "פאגז": "פסגת זאב",
     "גבעש": "גבעת שאול", "רמש": "רמת שלמה", "מאש": "מאה שערים", "שוק": "מחנה יהודה", "השוק": "מחנה יהודה", "כותל": "הכותל",
-    "תחנה מרכזית": "תחנה מרכזית", "התחנה המרכזית": "תחנה מרכזית", "סנהדריה": "סנהדריה", "בעלזא": "קרית בעלז", "בעלז": "קרית בעלז",
+    "תחנה מרכזית": "תחנה מרכזית", "התחנה המרכזית": "תחנה מרכזית", "סנהדריה": "סנהדריה", "בעלזא": "קרית בעלז", "בעלז": "קרית בעלז", "ארנה": "פיס ארנה ירושלים", "פיס ארנה": "פיס ארנה ירושלים",
   },
   "בני ברק": { "חזוא": "חזון איש", "חזו א": "חזון איש", "רבי עקביא": "רבי עקיבא", "עקיבא": "רבי עקיבא" },
 };
