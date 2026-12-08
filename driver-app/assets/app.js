@@ -760,7 +760,7 @@
 
   function rideCard(ride, opts = {}) {
     const actions = [];
-    if (ride.status === 'new' && ride.canClaim && ride.claimLink && native.openClaimLink) {
+    if (ride.status === 'new' && ride.canClaim && hasClaimLink(ride)) {
       // תופסים דרך הקישור של התחנה: כפתור אחד, בלי "לפרטי" ובלי זמן הגעה
       actions.push(button('ת', () => claimByLink(ride), 'primary main', 'תפיסה דרך הקישור'));
     } else if (ride.status === 'new' && ride.canClaim) {
@@ -1032,13 +1032,19 @@
     }
   }
 
-  // נסיעה עם קישור: פותחים את הקישור (וואטסאפ או טלגרם של הבוט), ומסמנים שביקשת
+  // קישור וואטסאפ או טלגרם של בוט התחנה, או דף הבקשה של התחנה בדפדפן
+  function hasClaimLink(ride) {
+    return Boolean((ride.claimLink && native.openClaimLink) || (ride.claimPage && native.openClaimPage));
+  }
+
+  // נסיעה עם קישור: פותחים את הקישור, ומסמנים שביקשת
   async function claimByLink(ride) {
     if (busyRides.has(ride.id)) return;
     busyRides.add(ride.id);
     try {
       native.stopSpeaking();
-      native.openClaimLink(ride.claimLink);
+      if (ride.claimLink && native.openClaimLink) native.openClaimLink(ride.claimLink);
+      else native.openClaimPage(ride.claimPage);
       await api('POST', '/rides/claim', { id: ride.id, viaLink: true });
       closeSheet();
       native.dismiss(ride.id);

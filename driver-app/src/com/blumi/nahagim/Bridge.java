@@ -571,6 +571,14 @@ final class Bridge {
         if (wa || tg) activity.runOnUiThread(() -> activity.openExternal(url));
     }
 
+    /** A station's ride request page (bot.station-management-panel.com/r/<code>). Nothing else. */
+    @JavascriptInterface
+    public void openClaimPage(String url) {
+        if (url != null && url.matches("https://bot\\.station-management-panel\\.com/r/[A-Za-z0-9-]{3,40}")) {
+            activity.runOnUiThread(() -> activity.openExternal(url));
+        }
+    }
+
     /** The latest app from our own site, never another address. */
     @JavascriptInterface
     public void openUpdate() {
