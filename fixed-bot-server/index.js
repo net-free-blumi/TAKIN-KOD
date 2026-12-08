@@ -2962,6 +2962,16 @@ async function handlePublishCommand(sock, jid, rawPhone, text, norm) {
       publisher.stop(phone, m[1]); // הסיכום מגיע מיד מהלולאה
       return true;
     }
+    // "נ" לשאר המבקשים: הנסיעה כבר נתפסה
+    if ((m = norm.match(/^(?:נ לשאר|שלח נ) (\d{4,})$/))) {
+      await reply(ui.publishTakenCard(await publisher.sendTaken(phone, m[1])));
+      return true;
+    }
+    // באילו מהקבוצות שלך המבקש נמצא
+    if ((m = norm.match(/^(?:קבוצות משותפות|הצג קבוצות) (\d{4,}) (\d+)$/))) {
+      await reply(ui.publishSharedGroupsCard(await publisher.sharedGroups(phone, m[1], m[2])));
+      return true;
+    }
     if ((m = norm.match(/^תן נסיעה (\d+) (\d+)$/))) {
       await reply(ui.publishGivenCard({ job: await publisher.give(phone, m[1], m[2]) }));
       return true;

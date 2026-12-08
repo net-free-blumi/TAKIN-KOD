@@ -994,6 +994,11 @@ export function createDriverApp({
     }))),
     "POST /publish/continue": guarded(({ device, body }) => viaPublisher((p) => ({ job: p.resume(device.phone, String(body.id ?? "")) }))),
     "POST /publish/stop": ({ device, body }) => viaPublisher((p) => ({ job: p.stop(device.phone, String(body.id ?? "")) })),
+    "POST /publish/shared-groups": ({ device, body }) => viaPublisher(async (p) => {
+      const { groups } = await p.sharedGroups(device.phone, String(body.id ?? ""), Number(body.n));
+      return { groups };
+    }),
+    "POST /publish/taken": ({ device, body }) => viaPublisher((p) => p.sendTaken(device.phone, String(body.id ?? ""))),
     "POST /publish/give": ({ device, body }) => viaPublisher(async (p) => ({ job: await p.give(device.phone, String(body.id ?? ""), Number(body.n)) })),
     "POST /publish/outcome": ({ device, body }) => viaPublisher((p) => ({
       job: p.setOutcome(device.phone, String(body.id ?? ""), Number(body.n), String(body.status ?? "")),
