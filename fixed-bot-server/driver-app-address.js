@@ -57,7 +57,7 @@ const loose = (s) => s.split(" ").map((w) => (w.length > 2 ? w[0] + w.slice(1).r
 
 // ---------- אינדקס לכל עיר ----------
 
-const CITY_ALIASES = { "תל אביב יפו": "תל אביב", "מודיעין מכבים רעות": "מודיעין" };
+const CITY_ALIASES = { "תל אביב יפו": "תל אביב", "מודיעין מכבים רעות": "מודיעין", "קרית יערים": "טלזסטון" };
 const indexCache = new Map();
 
 /** וריאציות של שם רשמי, כמו שכותבים אותו בנסיעות */
@@ -359,7 +359,11 @@ export function spotsIn(text, city, { price = null } = {}) {
       spot = { kind: "zone", name: zone.zone, label: zoneLabel(zone.zone), zone: zone.zone, point: z ? { lat: z.lat, lng: z.lng, precision: "zone" } : null, prefix: zone.prefix, len: zone.len };
     }
     if (!spot) {
-      if (!NOISE.has(t) && !/^\d/.test(t) && !/^[א-ת]$/.test(t) && !/^(פ|פנימי)$/.test(t)) raw[seg].push(t);
+      if (!NOISE.has(t) && !/^\d/.test(t) && !/^[א-ת]$/.test(t) && !/^(פ|פנימי)$/.test(t)) {
+        // "הגפן להרימון": "ל" צמודה פותחת את היעד גם כשהשמות לא מוכרים
+        if (/^ל[א-ת]{3,}/.test(t) && raw[seg].length) raw[++seg] = [t.slice(1)];
+        else raw[seg].push(t);
+      }
       continue;
     }
     // "ל" צמודה ("לרמה ד") פותחת קטע חדש
