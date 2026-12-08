@@ -428,6 +428,9 @@ function claimByLinkOf(data, text) {
   else if ((url = claimLinkOf(raw))) via = data.isTelegram ? "phone" : "server";
   else if (data.isTelegram && inText) url = inText.url;
   else url = claimPageOf(raw);
+  // כפתור Inline בלי קישור (callback): השרת לוחץ עליו. אם לא הצליח, האפליקציה פותחת את ההודעה בטלגרם
+  const callback = data.isTelegram && !url && (Array.isArray(data.buttonsList) ? data.buttonsList : []).some((b) => b?.hasCallback && !b.url);
+  if (callback && data.telegramUrl) return { claimLink: null, claimPage: data.telegramUrl, claimVia: "server" };
   if (!url) return { claimLink: null, claimPage: null };
   // claimLink רק לקישור שגם אפליקציה ישנה פותחת. דף אחר (תחנה, אתר) ב-claimPage, שאפליקציה ישנה מתעלמת ממנו
   return oldAppOpens(url) ? { claimLink: url, claimPage: null, claimVia: via } : { claimLink: null, claimPage: url, claimVia: via };
