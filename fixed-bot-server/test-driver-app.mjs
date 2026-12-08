@@ -276,6 +276,13 @@ test("הגדרות הקראה: כותרת, זמן, מבקש זמן הגעה ופ
   assert.equal(describeRoute("מד' לב' נהר הירדן 30", { group: "פנימי שמש" }).speech.route, "מרמה דלת לנהר הירדן, רמה בית");
 });
 
+test("שורת קישור אינה כתובת, ו'רמה א ד זמן' היא משכונה לשכונה", () => {
+  const d = describeRoute("*שמש פנימי 70ש*\n*רמה א ד זמן*\n*נהגת בלבד*\nבקישור 👈 t.me/prod_drivebot?start=t-828493905-0pen3d", { group: "תגבור" });
+  assert.equal(d.title, "פנימי שמש · רמה א' ← רמה ד'");
+  assert.ok(!/קישור/.test(d.spokenDetail), d.spokenDetail);
+  assert.ok(!/קישור/.test(describeRoute("שמש פנימי 60\nנהר הירדן\nלחצו כאן לבקשת הנסיעה").title));
+});
+
 test("קישורי תפיסה: דף תחנה, ובלי קישור רדאר", () => {
   const panel = "*שדה בב 140ש*\n👇 *לחצו כאן לבקשת הנסיעה* 👇\nhttps://bot.station-management-panel.com/r/3nR8-b5-bb41\n\nhttps://bot.station-management-panel.com/telerider/\nhttps://t.me/rider_group";
   assert.equal(claimLinkOf(panel), null);

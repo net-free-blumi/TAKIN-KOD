@@ -367,7 +367,8 @@ function zoneAt(tokens, i, afterSpot) {
   if (m) {
     // אות לבד היא שכונה רק כשהיא עומדת לבד: "ד ל ב", "ד/בן קסמא", "בתוך ד", "מב לד", "קריה ד 70"
     const alone = edge(i - 1) || afterSpot || tokens[i - 1] === "בתוך";
-    const after = edge(i + 1) || zoneLike(tokens[i + 1]) || /^ל/.test(tokens[i + 1] || "") || /^\d+$/.test(tokens[i + 1] || "");
+    // "רמה א ד זמן": מילה שאינה כתובת אחרי האות לא מבטלת את השכונה
+    const after = edge(i + 1) || NOISE.has(tokens[i + 1]) || zoneLike(tokens[i + 1]) || /^ל/.test(tokens[i + 1] || "") || /^\d+$/.test(tokens[i + 1] || "");
     if (m[1] && !m[3] && ["לא", "מה", "לה"].includes(t) && !edge(i + 1)) return null;
     // "מד' לב' נהר הירדן": אות עם ל אחרי שכונה היא שכונה, גם כשאחריה רחוב
     const afterZone = m[1] === "ל" && zoneLike(tokens[i - 1]);
@@ -475,6 +476,8 @@ const SEPARATOR = /^[^\p{L}\p{N}]{3,}$/u;
 // חתימה של תחנה או מפיץ, הוראות בקשה ופרסומת
 const SIGNATURE = /(^[◂┃>🔻👨]|ללא פון|לבקש|תחנת|תַּחֲנַת|צירוף|חודשי|\d{4}\*|הפצה|דרייב|ריידאפ|לתייג|אוטוטו|איחוד תחנות|שיתופית|אנש |חסידיש|כוכבית|קבוצה ללא|ᵈʳⁱᵛᵉ|\bPHONE\b|רוצה לקבל|הצטרף)/i;
 
+const LINK_LINE = /(https?:\/\/|\b(?:t|wa)\.me\/|www\.|(^|[\s*_])ב?קישור|לחצ[וי]? כאן|לחץ כאן|לבקשת הנסיעה)/i;
+
 /** שורות הנסיעה עצמה, בלי חתימות, עד הפס הראשון */
 export function rideLines(text) {
   const out = [];
@@ -485,6 +488,8 @@ export function rideLines(text) {
       if (out.length) break;
       continue;
     }
+    // שורת קישור ("בקישור 👈 t.me/...", "לחצו כאן לבקשת הנסיעה"): פרט טכני, לא כתובת
+    if (LINK_LINE.test(raw) || LINK_LINE.test(line)) continue;
     if (SIGNATURE.test(line) && !isRouteLine(line.replace(/ללא פון.*$/, ""))) continue;
     // "⚜️חסדי יוסף⚜️", "😁 קרליבך 😁": שם עטוף באימוג'י
     if (out.length && /^[^\p{L}\p{N}]/u.test(line) && /[^\p{L}\p{N}.,!?'"״׳)]$/u.test(line)) continue;
