@@ -5,6 +5,7 @@ import { extractPrice, findPlaces, internalCityOf, normalizeText, stripStationAn
 import { BEIT_SHEMESH_ZONES, detectNeighborhood, generateWazeUrl } from "./geo-helper.js";
 import { pickupPoint } from "./driver-app-geo.js";
 import { findExtraPlaces } from "./driver-app-places.js";
+import { rideAddress } from "./driver-app-address.js";
 
 const MAX_CORE_LINES = 4;
 const MAX_SPOKEN_WORDS = 8;
@@ -232,7 +233,85 @@ function spokenDetail(core, from, to, places) {
   return words(line, MAX_DETAIL_WORDS).replace(/[\s,]+$/, "");
 }
 
-export function describeRoute(fullText) {
+// להקראה: בלי גרש ("רמה ד'" נקרא "רמה ד")
+const spokenLabel = (s) => String(s || "").replace(/['׳]/g, "").replace(/\s+/g, " ").trim();
+
+/** הקראה מפורטת לפי הכתובת שזוהתה: "ריש לקיש 12, רמה ד, לרמה ב" */
+function addressSpoken(addr) {
+  const p = addr.pickup;
+  const d = addr.drop;
+  const pickup = [p?.label, p?.hood].filter(Boolean).map(spokenLabel);
+  if (addr.kind === "internal") {
+    if (!pickup.length && !d?.label) return "";
+    if (!pickup.length) pickup.push(`פנימי ${addr.fromCity}`);
+    const dest = d?.label ? (d.inside ? spokenLabel(d.label) : `ל${spokenLabel(d.label)}`) : "";
+    return words([...pickup, dest].filter(Boolean).join(", "), MAX_DETAIL_WORDS).replace(/[\s,]+$/, "");
+  }
+  if (addr.kind === "intercity" && addr.fromCity && addr.toCity) {
+    const target = d?.label && d.label !== addr.toCity ? `ל${addr.toCity} ${spokenLabel(d.label)}` : `ל${addr.toCity}`;
+    return words([...pickup, `${addr.fromCity} ${target}`].join(", "), MAX_DETAIL_WORDS).replace(/[\s,]+$/, "");
+  }
+  return "";
+}
+
+/** קישור Waze: לנקודה המדויקת כשיש רחוב או בית, אחרת חיפוש לפי הכתובת והעיר */
+function wazeFor(addr) {
+  const p = addr.pickup;
+  if (!p) return null;
+  if (p.point && ["house", "street", "place"].includes(p.precision)) return generateWazeUrl("", "", p.point);
+  const label = p.label && p.precision !== "text" ? p.label : p.label && p.kind === "text" ? p.label : "";
+  if (!label && !addr.fromCity) return null;
+  return generateWazeUrl(label.replace(/['׳]/g, ""), addr.fromCity || "");
+}
+
+export function describeRoute(fullText, { group = "" } = {}) {
+  const base = describeRouteBase(fullText);
+  let addr = null;
+  try {
+    addr = rideAddress(fullText, { hint: groupCity(group) });
+  } catch (err) {
+    console.error("rideAddress:", err.message);
+  }
+  if (!addr || !addr.kind) return { ...base, title: base.from && base.to ? `${base.from} ← ${base.to}` : "" };
+  const point = addr.pickup?.point;
+  const pickup = point
+    ? { lat: point.lat, lng: point.lng, precision: addr.pickup.precision, ...(point.precision === "city" ? { approx: true } : {}) }
+    : base.pickup;
+  const spoken = addressSpoken(addr);
+  return {
+    ...base,
+    // האפליקציה הישנה מציגה "מ ← ל", ולכן גם בהם הכתובת המלאה
+    from: addr.fromLabel || base.from,
+    to: addr.toLabel || (addr.fromLabel ? "" : base.to),
+    title: addr.title,
+    kind: addr.kind,
+    pickup,
+    pickupLabel: addr.pickup?.label || "",
+    // העיר של האיסוף לאפליקציה (pickupCity לא נשלח לטלפון)
+    pickupTown: addr.fromCity || "",
+    pickupHood: addr.pickup?.hood || "",
+    dropLabel: addr.drop?.label || "",
+    dropHood: addr.drop?.hood || "",
+    drop: addr.drop?.point && addr.drop.precision !== "city" ? { lat: addr.drop.point.lat, lng: addr.drop.point.lng, precision: addr.drop.precision } : null,
+    when: addr.when ? addr.when.label : "",
+    whenKind: addr.when ? addr.when.kind : "",
+    price: base.price || addr.price || null,
+    waze: wazeFor(addr) || base.waze,
+    pickupCity: addr.fromCity || base.pickupCity,
+    dropCity: addr.toCity || base.dropCity,
+    spokenDetail: spoken || base.spokenDetail,
+  };
+}
+
+// "🌞פנימי שמש בלבד☀️": העיר של הקבוצה, כשבנסיעה עצמה לא כתובה עיר
+function groupCity(group) {
+  const g = normalizeText(group);
+  if (!/(פנימי|פ )/.test(g)) return "";
+  const cities = [...new Set(findPlaces(g).filter((p) => p.kind === "alias").map((p) => p.city))];
+  return cities.length === 1 ? cities[0] : "";
+}
+
+function describeRouteBase(fullText) {
   const text = rideCore(fullText) || String(fullText || "");
   // "פנימי שמש 50 / בתוך הוותיקה / העליה": פנימי מפורש. רחוב בשם של עיר אחרת לא הופך אותה לנסיעה בין ערים
   const places = placesOf(text);

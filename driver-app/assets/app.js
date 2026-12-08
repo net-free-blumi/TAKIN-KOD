@@ -536,11 +536,19 @@
   const kmText = (km) => (km < 1 ? 'פחות מק"מ' : `${km < 10 ? km.toFixed(1) : Math.round(km)} ק"מ`);
 
   // approx = הכתובת לא זוהתה, והנקודה היא מרכז העיר. אז זמן נסיעה רק מטעה ("3 דקות" לרחוב בצד השני של העיר)
+  // precision: house (הבית עצמו), street (הרחוב), place (מקום עם שם), zone (מרכז השכונה), city (מרכז העיר)
+  const exactPickup = (ride) => ['house', 'street', 'place'].includes(ride.pickup?.precision);
   function distanceLabel(ride) {
     if (!ride.pickup) return '';
     const km = native.distance(ride.pickup.lat, ride.pickup.lng);
     if (km < 0) return '';
     const parts = [];
+    if (ride.pickup.precision === 'zone') {
+      if (pref('showKm', true)) parts.push(`כ-${kmText(km)} ממך`);
+      if (pref('showEta', true)) parts.push(`כ-${etaMinutes(km)} דק'`);
+      parts.push(ride.pickupHood ? `מרכז ${ride.pickupHood}` : 'מרכז השכונה');
+      return parts.join(' · ');
+    }
     if (ride.pickup.approx) {
       if (km < 6) return pref('showKm', true) ? 'באזור העיר שלך · הכתובת לא זוהתה' : '';
       if (pref('showKm', true)) parts.push(`כ-${kmText(km)} עד מרכז העיר`);
@@ -558,28 +566,67 @@
     return Boolean(info.location && info.locationAllowed);
   }
 
-  async function realRoute(ride) {
+  async function realRoute(ride, quiet = false) {
     const info = device();
     if (!info.location || !info.locationAllowed) {
+      if (quiet) return;
       native.setLocation(true);
       throw new Error('צריך לאשר מיקום, ואז ללחוץ שוב');
     }
     let query = '';
-    try {
-      query = ride.waze ? new URL(ride.waze).searchParams.get('q') || '' : '';
-    } catch (err) {
-      query = '';
+    if (exactPickup(ride)) query = '';
+    else if (ride.pickupLabel) query = `${ride.pickupLabel.replace(/['׳]/g, '')} ${ride.pickupTown || ''}`.trim();
+    else {
+      try {
+        query = ride.waze ? new URL(ride.waze).searchParams.get('q') || '' : '';
+      } catch (err) {
+        query = '';
+      }
     }
-    toast('מחשב מסלול...');
+    if (!quiet) toast('מחשב מסלול...');
     const result = await new Promise((resolve) => {
       const id = ++nextId;
       pending.set(id, resolve);
       native.route(id, ride.pickup.lat, ride.pickup.lng, query);
     });
-    if (result.status !== 200) throw new Error(result.status === 0 ? 'אין חיבור' : result.body?.error || 'לא הצלחתי לחשב מסלול');
-    realRoutes.set(ride.id, result.body);
-    document.getElementById('toast').classList.remove('show');
+    if (result.status !== 200) {
+      if (quiet) return;
+      throw new Error(result.status === 0 ? 'אין חיבור' : result.body?.error || 'לא הצלחתי לחשב מסלול');
+    }
+    // נקודה מדויקת מהשרת (בית או רחוב): המסלול מדויק גם בלי חיפוש כתובת בטלפון
+    realRoutes.set(ride.id, { ...result.body, exact: Boolean(result.body.exact || exactPickup(ride)) });
+    if (!quiet) document.getElementById('toast').classList.remove('show');
     render();
+  }
+
+  // מסלול אמיתי אוטומטי לנסיעות החדשות שהכתובת שלהן ידועה: נסיעה אחת כל 4 שניות, רק כשהאפליקציה פתוחה
+  const autoQueue = [];
+  const autoTried = new Set();
+  let autoBusy = false;
+  function autoRoute(ride) {
+    if (!pref('autoRoute', true) || state.hidden || autoTried.has(ride.id) || realRoutes.has(ride.id)) return;
+    if (!ride.pickup || ride.pickup.approx || Date.now() - ride.at > 5 * 60 * 1000) return;
+    const info = device();
+    if (!info.location || !info.locationAllowed) return;
+    const km = native.distance(ride.pickup.lat, ride.pickup.lng);
+    if (km < 0 || km > 40) return;
+    autoTried.add(ride.id);
+    autoQueue.push(ride);
+    if (!autoBusy) nextAuto();
+  }
+  async function nextAuto() {
+    const ride = autoQueue.shift();
+    if (!ride) {
+      autoBusy = false;
+      return;
+    }
+    autoBusy = true;
+    try {
+      await realRoute(ride, true);
+    } catch (err) {
+      // שקט: ההערכה נשארת
+    }
+    setTimeout(nextAuto, 4000);
   }
 
   function tooFar(ride) {
@@ -618,6 +665,29 @@
     sheet(rideCard(ride, { full: true }), button('סגור', closeSheet, 'link wide'));
   }
 
+  const WHEN_ICON = { at: '⏰', now: '⚡', soon: '⏳', in: '⏳', time: '🕐', later: '📅' };
+
+  // הכותרת: "פנימי שמש" קטן, ומתחת בגדול מאיפה לאן. בין ערים: הערים בגדול והכתובות מתחת
+  function headlineOf(ride) {
+    const [left = '', right = ''] = String(ride.title).split(' ← ');
+    const [a0, a1 = ''] = left.split(' · ');
+    const [b0 = '', b1 = ''] = right.split(' · ');
+    const hood = ride.pickupHood && !left.includes(ride.pickupHood) ? ride.pickupHood : '';
+    if (/^פנימי /.test(a0)) {
+      const main = a1 && b0 ? `${a1} ← ${b0}` : a1 || b0;
+      return h('div', { className: 'route' },
+        h('span', { className: 'route-tag' }, a0),
+        main ? h('div', { className: 'route-main' }, main) : null,
+        hood ? h('div', { className: 'route-sub' }, `📍 ${ride.pickupLabel}, ${hood}`) : null);
+    }
+    const cities = b0 ? `${a0} ← ${b0}` : a0;
+    const pick = a1 ? `📍 ${a1}${hood ? `, ${hood}` : ''}` : '';
+    const drop = b1 ? `🏁 ${b1}` : '';
+    return h('div', { className: 'route' },
+      h('div', { className: 'route-main' }, cities),
+      pick || drop ? h('div', { className: 'route-sub' }, [pick, drop].filter(Boolean).join('   ')) : null);
+  }
+
   function rideCard(ride, opts = {}) {
     const actions = [];
     if (ride.status === 'new' && ride.canClaim) {
@@ -652,6 +722,8 @@
     const live = ride.status === 'new' || ride.status === 'requested';
     const distance = live ? distanceLabel(ride) : '';
     const real = live ? realRoutes.get(ride.id) : null;
+    if (live && ride.status === 'new') autoRoute(ride);
+    const head = checked && ride.title ? headlineOf(ride) : null;
     const customer = chats.customerFor(ride);
     const at = ride.status === 'new' ? age(ride.at) : clock(ride.doneAt || ride.requestedAt || ride.at);
     // במצב צפוף שורת הכלים נפתחת בכפתור, כדי שייכנסו יותר נסיעות
@@ -664,18 +736,19 @@
       h('div', { className: 'top' },
         button([`${ride.favorite ? '⭐ ' : ''}${dispatcherName(ride) ? `${ride.group} · ${dispatcherName(ride)}` : ride.group}`, savedName(ride) ? savedMark() : null], () => groupSheet(ride), 'group group-link', `הקבוצה ${ride.group}`),
         h('span', { className: ride.status === 'new' && Date.now() - ride.at < 120000 ? 'age fresh' : 'age' }, at)),
-      route || price
+      head || route || price
         ? h('div', { className: 'headline' },
-          h('div', { className: 'route' }, route),
+          head || h('div', { className: 'route' }, route),
           price ? h('div', { className: 'price' }, `₪${price}`) : null)
         : null,
+      checked && ride.when && live ? h('div', { className: `when ${ride.whenKind || ''}` }, WHEN_ICON[ride.whenKind] || '🕐', ` ${ride.when}`) : null,
       // מסלול אמיתי שחושב מחליף את ההערכה, ולא נוסף לידה
       real
         ? h('div', { className: 'distance' }, icon('pin'), `${kmText(real.km)} ממך · ${real.minutes} דק' נסיעה`,
-          h('span', { className: 'real' }, 'מסלול אמיתי'))
+          h('span', { className: 'real' }, real.exact ? 'מסלול אמיתי' : 'מסלול עד השכונה'))
         : distance ? h('div', { className: 'distance' }, icon('pin'), distance)
           : live && ride.pickup && locationWaiting() ? h('div', { className: 'distance waiting' }, icon('pin'), 'מחפש את המיקום שלך...') : null,
-      real && !real.exact ? h('p', { className: 'distance-note' }, 'עד מרכז השכונה. הכתובת המדויקת לא נמצאה') : null,
+      real && !real.exact && ride.pickup?.precision !== 'zone' ? h('p', { className: 'distance-note' }, 'עד מרכז השכונה. הכתובת המדויקת לא נמצאה') : null,
       ride.manual ? null : opts.full ? h('p', { className: 'ride-text' }, ride.text) : rideText(ride.text),
       ride.note ? h('p', { className: 'note' }, ride.note) : null,
       ride.fee && (ride.status === 'got' || ride.status === 'done') ? h('p', { className: 'note fee-note' }, `✂️ ${log.feeText(ride)}`) : null,

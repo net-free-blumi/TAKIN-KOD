@@ -4069,7 +4069,7 @@ const driverApp = createDriverApp({
     const contact = [extractRequestPhone(data.rawText || text), route.dispatcherPhone, data.senderPhone].map(normalizeMobile).find(Boolean);
     return {
       text,
-      ...describeRoute(text),
+      ...describeRoute(text, { group: data.groupName || "" }),
       group: data.groupName || "",
       source: data.isTelegram ? "telegram" : "whatsapp",
       // מזהה הקבוצה לחלון ההודעות האחרונות: וואטסאפ (@g.us) או טלגרם (tg:...)

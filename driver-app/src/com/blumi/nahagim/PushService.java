@@ -207,11 +207,15 @@ public final class PushService extends Service {
         for (int i = 0; i < rides.length(); i++) {
             JSONObject ride = rides.optJSONObject(i);
             if (ride == null || !Locator.get(this).withinRange(ride)) continue;
-            String title = "נסיעה חדשה";
+            // The route as the driver reads it ("פנימי שמש · נהר הדן 12 ← רמה ב'"), and the time, before the raw text
+            String route = ride.optBoolean("checked") ? ride.optString("title") : "";
+            String title = route.isEmpty() ? "נסיעה חדשה" : route;
             // An older server can mistake a departure time for the price
             double price = ride.optBoolean("checked") ? ride.optDouble("price", 0) : 0;
             if (price > 0) title += " · ₪" + Math.round(price);
-            Notifications.ride(this, ride.optString("id"), title, ride.optString("text"), speech.willRead());
+            String when = ride.optString("when");
+            String text = when.isEmpty() ? ride.optString("text") : "🕐 " + when + "\n" + ride.optString("text");
+            Notifications.ride(this, ride.optString("id"), title, text, speech.willRead());
             speech.announce(ride);
         }
         if (rides.length() > 0) MainActivity.refreshIfOpen();

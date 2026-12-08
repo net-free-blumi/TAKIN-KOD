@@ -25,7 +25,8 @@ const test = (name, fn) => tests.push([name, fn]);
 test("ריש לקיש = רמה ד, ולא מרכז העיר ליד נעימי", () => {
   const r = describeRoute("פנימי שמש\nריש לקיש 12\nלרמה ב\n50 ש");
   const dalet = BEIT_SHEMESH_ZONES["רמה ד"];
-  assert.deepEqual(r.pickup, { lat: dalet.lat, lng: dalet.lng });
+  // הנקודה האמיתית של הבית (OpenStreetMap), בתוך רמה ד
+  assert.ok(calculateDistanceKm(dalet.lat, dalet.lng, r.pickup.lat, r.pickup.lng).km < 1.5, JSON.stringify(r.pickup));
   const naimi = BEIT_SHEMESH_ZONES["קניון נעימי"];
   const { km } = calculateDistanceKm(naimi.lat, naimi.lng, r.pickup.lat, r.pickup.lng);
   assert.ok(km > 4, `צריך להיות רחוק מנעימי, יצא ${km}`);
@@ -46,9 +47,9 @@ test("בין-עירוני: הכתובת גם בשורה שאחרי היעד", ()
 });
 
 test("הקראה מפורטת: רק כתובת, שכונה ויעד", () => {
-  assert.equal(describeRoute("שמש פנימי ריש לקיש לנעימי 40").spokenDetail, "ריש לקיש, רמה ד, לקניון נעימי");
+  assert.equal(describeRoute("שמש פנימי ריש לקיש לנעימי 40").spokenDetail, "ריש לקיש, רמה ד, לנעימי");
   assert.equal(describeRoute("פ שמש מ ג ל ד 40").spokenDetail, "רמה ג, לרמה ד");
-  assert.equal(describeRoute("נסיעה עכשיו מהקריה לרמה ג").spokenDetail, "הקריה החרדית, לרמה ג");
+  assert.equal(describeRoute("נסיעה עכשיו מהקריה לרמה ג").spokenDetail, "הקריה, לרמה ג");
   assert.equal(describeRoute("ירושלים פנימי רמות לגילה 60").spokenDetail, "רמות, לגילה");
   assert.equal(describeRoute("בית שמש לירושלים גאולה 200").spokenDetail, "בית שמש לירושלים גאולה");
   // בלי פרטים חשובים: רק הערים
@@ -60,7 +61,7 @@ test("שם תחנה בשורה הראשונה לא נקרא ולא נחשב למ
   assert.equal(r.spokenDetail, "חולדה הנביאה, רמה ג, לנחל לכיש");
   assert.ok(!r.spokenFull.includes("דרייבר"), r.spokenFull);
   const gimel = BEIT_SHEMESH_ZONES["רמה ג"];
-  assert.deepEqual(r.pickup, { lat: gimel.lat, lng: gimel.lng });
+  assert.ok(calculateDistanceKm(gimel.lat, gimel.lng, r.pickup.lat, r.pickup.lng).km < 1.5, JSON.stringify(r.pickup));
 });
 
 test("\"לא\" ו\"מה\" בטקסט לא הופכים לשכונה", () => {
