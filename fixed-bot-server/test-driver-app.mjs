@@ -283,6 +283,12 @@ test("שורת קישור אינה כתובת, ו'רמה א ד זמן' היא מ
   assert.ok(!/קישור/.test(describeRoute("שמש פנימי 60\nנהר הירדן\nלחצו כאן לבקשת הנסיעה").title));
 });
 
+test("מילות מילוי לא נקראות כמקום, ו'·' לא נקרא", () => {
+  assert.equal(describeRoute("ספר שדה 140\nאני משלם ביט פייבוקס העברה במקום").spokenDetail, "ממודיעין עילית לנמל התעופה");
+  assert.equal(describeRoute("ספר שמש 200\nספיישל\nעיצוב\nע קבלה").title, "מודיעין עילית ← בית שמש");
+  assert.ok(!/·/.test(describeRoute("ים עמק האלה 400ש הלוש\nהר נוף").spokenDetail));
+});
+
 test("קישורי תפיסה: דף תחנה, ובלי קישור רדאר", () => {
   const panel = "*שדה בב 140ש*\n👇 *לחצו כאן לבקשת הנסיעה* 👇\nhttps://bot.station-management-panel.com/r/3nR8-b5-bb41\n\nhttps://bot.station-management-panel.com/telerider/\nhttps://t.me/rider_group";
   assert.equal(claimLinkOf(panel), null);
