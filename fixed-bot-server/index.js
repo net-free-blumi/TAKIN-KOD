@@ -409,6 +409,15 @@ export async function claimRideFromWeb(rideId, driverPhone, claimText = "תן", 
   try {
     const result = await performWebClaim(targetAlertInfo, phone, claimText, privateOnly);
     if (result.success) markClaimed(targetAlertInfo, phone);
+    // נסיעת טלגרם שנתפסה מהאפליקציה: אותו אישור בבוט כמו בוואטסאפ ("בקשת הנסיעה נשלחה" עם קיבלתי / לא קיבלתי)
+    if (result.success && targetAlertInfo.isTelegram) {
+      const sock = getMainBotSock();
+      const jid = getDestinationJid(phone);
+      if (sock && jid) {
+        const text = `✋ *בקשת הנסיעה נשלחה בטלגרם. בהצלחה!*\n\n📍 *קבוצה:* ${targetAlertInfo.groupName || "טלגרם"}\n👤 *סדרן:* ${targetAlertInfo.senderName || "סדרן"}`;
+        sendCard(sock, jid, ui.claimSentCard(text, targetAlertInfo.msgId)).catch(() => {});
+      }
+    }
     return result;
   } finally {
     endClaim(targetAlertInfo, phone);
@@ -1119,16 +1128,7 @@ async function preferGroupForDuplicate(sock, driverPhone, ref, dupMsg) {
   persistAlertsCacheSoon();
   driverApp.moveRideGroup(driverPhone, ref.alertId, { group: groupName, groupJid: jid });
   recordEvent("preferred_group", `נהג ${driverPhone}: הנסיעה עברה לקבוצה המועדפת ${groupName}`);
-  // הודעה קצרה בציטוט של ההתראה, כדי שהנהג ידע לאן ת יישלח
-  try {
-    const mainSock = getMainBotSock();
-    const driverJid = getDestinationJid(driverPhone);
-    if (mainSock && driverJid && !String(ref.alertId).includes("-")) {
-      await mainSock.sendMessage(driverJid, { text: `⭐ אותה נסיעה גם ב*${groupName}* (קבוצה מועדפת). *ת* יישלח שם.` }, {
-        quoted: { key: { remoteJid: driverJid, id: ref.alertId, fromMe: true }, message: { conversation: info.rideData?.cleanedText || "נסיעה" } },
-      });
-    }
-  } catch (e) {}
+  // בלי הודעה נוספת לנהג (בקשת הנהג): ההעברה שקטה, ות פשוט יישלח בקבוצה המועדפת
   return true;
 }
 

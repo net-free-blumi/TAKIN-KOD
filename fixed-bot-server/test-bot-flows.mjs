@@ -750,7 +750,7 @@ try {
     await sleep(200);
     const prefOut = out.slice(mark).filter((m) => m.jid.startsWith(DRIVER));
     check("קבוצה מועדפת: התראה אחת בלבד", prefOut.filter((m) => /^שמש בב 260/.test(m.text)).length === 1, textOf(prefOut));
-    check("קבוצה מועדפת: הנהג יודע ש-ת יישלח במועדפת", prefOut.some((m) => /קבוצה מועדפת/.test(m.text) && /נסיעות ים/.test(m.text)), textOf(prefOut));
+    check("קבוצה מועדפת: מעבר שקט, בלי הודעה נוספת לנהג", !prefOut.some((m) => /קבוצה מועדפת/.test(m.text)), textOf(prefOut));
     const prefAlert = [...bot.__alerts.entries()].find(([, v]) => v.rawText === PREF_RIDE);
     check("קבוצה מועדפת: ההתראה עברה לקבוצה המועדפת", prefAlert?.[1].groupJid === G2 && prefAlert[1].originalMsgKey?.id === "PREF2", JSON.stringify(prefAlert?.[1]?.groupJid));
     const beforePref = driverOut.length;

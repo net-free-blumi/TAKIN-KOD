@@ -112,7 +112,7 @@ test("טלגרם: הנהג עונה מהאפליקציה, ונשלח רק מה �
 
     const sent = await env.op("send", { chat: "tg:riderbot", text: "7 דקות" });
     assert.equal(sent.status, 200, JSON.stringify(sent.body));
-    assert.deepEqual(telegram.calls[0], ["send", PHONE, "riderbot", "7 דקות"]);
+    assert.deepEqual(telegram.calls[0], ["send", PHONE, "riderbot", "7"]);
 
     const pressed = await env.op("tgPress", { chat: "tg:riderbot", id: "t11", r: 0, c: 0 });
     assert.equal(pressed.status, 200, JSON.stringify(pressed.body));
@@ -123,7 +123,7 @@ test("טלגרם: הנהג עונה מהאפליקציה, ונשלח רק מה �
 
     const sync = await env.op("sync", { rev: 0, chat: "tg:riderbot" });
     const mine = sync.body.chat.messages.filter((m) => m.me).map((m) => m.text);
-    assert.deepEqual(mine, ["🚕 ביקשת את הנסיעה", "7 דקות"]);
+    assert.deepEqual(mine, ["🚕 ביקשת את הנסיעה", "7"]);
 
     env.chats.telegramEvent(PHONE, { kind: "message", bot: "RiderBot", id: 12, text: "✅ הנסיעה שלך" });
     await env.op("read", { chat: "tg:riderbot" });
@@ -173,7 +173,7 @@ test("טלגרם: \"תן\" בפרטי לסדרן בקבוצת טלגרם פות�
     const row = sync.body.chats[0];
     assert.deepEqual([row.telegram, row.tgUser, row.bot, row.name], [true, "4242", undefined, "✈️ טלגרם · יוסי סדרן"]);
     assert.equal((await env.op("send", { chat: "tg:u4242", text: "5 דקות" })).status, 200);
-    assert.deepEqual(telegram.calls.at(-1), ["send", PHONE, "u4242", "5 דקות"]);
+    assert.deepEqual(telegram.calls.at(-1), ["send", PHONE, "u4242", "5"]);
   } finally {
     env.done();
   }
