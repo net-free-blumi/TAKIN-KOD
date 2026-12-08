@@ -91,6 +91,11 @@ function variants(raw) {
   return [...out];
 }
 
+// אותו רחוב בסדר אחר או עם תואר: "מוצפי הרב יעקב" = "הרב יעקב מוצפי"
+// תואר של אדם בשם הרחוב: רק אז סוף השם הוא שם משפחה
+const TITLE = /^(ה?רב|ה?רבי|ה?רבנית|ה?אדמו"?ר|ד"?ר|ה?שר|ה?מגיד|ה?גאון|פרופ|ה?צדיק|ה?חכם)$/;
+const sameStreet = (tokens) => tokens.filter((t) => !/^(ה?רב|ה?רבי|ה?אדמור|דר|ה?שר|ה?מגיד)$/.test(t)).map((t) => loose(t)).sort().join(" ");
+
 // שמות של ערים ושכונות בכל הארץ: לא ישמשו ככינוי של רחוב ("רמות", "ציון")
 let placeWordsCache = null;
 function placeWords() {
@@ -151,16 +156,16 @@ function cityIndex(city) {
   // שם משפחה לבד ("מוצפי", "בירנבוים", "מעזריטש"): רק כשהוא שייך לרחוב אחד בעיר
   const last = new Map();
   for (const list of byFirst.values()) for (const e of list) {
-    if (e.kind !== "street" || e.tokens.length < 2) continue;
+    if (e.kind !== "street" || e.tokens.length < 2 || !e.tokens.some((t) => TITLE.test(t))) continue;
     let w = e.tokens[e.tokens.length - 1];
     if (w.length < 4 || NOISE.has(w) || SURNAME_SKIP.test(w)) continue;
     if (/^מ[א-ת]{4,}$/.test(w) && e.tokens[e.tokens.length - 2] && /^(ה?אדמו"?ר|ה?מגיד|ה?רבי?|ה?צדיק)$/.test(e.tokens[e.tokens.length - 2])) w = w.slice(1);
     const s = last.get(w) || new Set();
-    s.add(e.name);
+    s.add(sameStreet(e.tokens));
     last.set(w, Object.assign(s, { e }));
   }
   for (const [w, s] of last) {
-    if (s.size !== 1 || byFirst.has(w) || placeWords().has(w)) continue;
+    if (s.size !== 1 || (byFirst.get(w) || []).some((x) => x.key === w) || placeWords().has(w)) continue;
     add(w, "street", { alias: s.e.name }, s.e.name);
   }
   // הארוך קודם
@@ -209,6 +214,8 @@ function pointOf(city, entry, number) {
       // לפי שם מנורמל, גם בלי "שדרות"/"רחוב" ובסדר אחר ("שדרות נהר הירדן" = "נהר הירדן")
       const byKey = streetKeys(city, streets);
       for (const k of keys) if ((rec = byKey.get(loose(normalizeText(k))))) break;
+      // שם משפחה לבד: "בירנבוים" = "ד"ר נתן בירנבוים", "מעזריטש" = "המגיד ממעזריטש"
+      if (!rec) for (const k of keys) if (k && !normalizeText(k).includes(" ") && (rec = byKey.tails.get(loose(normalizeText(k))))) break;
     }
     if (rec) {
       const house = number && rec.h ? rec.h[number] || rec.h[String(parseInt(number, 10))] : null;
@@ -239,6 +246,20 @@ function streetKeys(city, streets) {
       if (!map.has(k)) map.set(k, rec);
     }
   }
+  // סוף שם הרחוב, רק כשהוא של רחוב אחד
+  const tails = new Map();
+  for (const [name, rec] of Object.entries(streets)) {
+    const words = normalizeText(name).split(" ");
+    if (words.length < 2 || !rec.c || !words.some((t) => TITLE.test(t))) continue;
+    let w = words[words.length - 1];
+    if (/^מ[א-ת]{4,}$/.test(w) && /^(ה?אדמור|ה?מגיד|ה?רבי?|ה?צדיק)$/.test(words[words.length - 2])) w = w.slice(1);
+    if (w.length < 4 || SURNAME_SKIP.test(w)) continue;
+    const k = loose(w);
+    const had = tails.get(k);
+    if (had === undefined) tails.set(k, rec);
+    else if (had && Math.hypot(had.c[0] - rec.c[0], had.c[1] - rec.c[1]) > 0.005) tails.set(k, null);
+  }
+  map.tails = tails;
   keyCache.set(city, map);
   return map;
 }
