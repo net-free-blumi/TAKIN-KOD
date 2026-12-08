@@ -555,6 +555,15 @@ async function sendWhatsAppClaim(info, phone, { claimText = "תן", privateOnly 
   return result;
 }
 
+// "תן" בקבוצת טלגרם: כמו בוואטסאפ, גם בפרטי למי ששלח. "לא לבקש באישי" = רק בקבוצה,
+// "רק בפרטי" = קודם בפרטי (ובקבוצה רק אם הפרטי לא עבר)
+function telegramClaimOptions(info, claimText = "תן") {
+  const raw = info.rawText || info.rideData?.rawText || "";
+  const sender = info.senderName || info.rideData?.senderName || "";
+  const groupOnly = noPrivateRequest(raw, sender);
+  return { claimText: claimText || "תן", groupOnly, privateFirst: !groupOnly && privateRequestOnly(raw, sender) };
+}
+
 // בטלגרם פועלים דרך הקבוצה / הכפתור, אלא אם ביקשו פרטי או שרשום מספר לבקשה
 function claimsThroughTelegram(info, privateOnly = false) {
   return Boolean(info.isTelegram) && !privateOnly && !extractRequestPhone(info.rawText || info.rideData?.rawText || "");
@@ -563,11 +572,11 @@ function claimsThroughTelegram(info, privateOnly = false) {
 async function performWebClaim(targetAlertInfo, phone, claimText, privateOnly = false) {
   // תפיסת נסיעת טלגרם
   if (claimsThroughTelegram(targetAlertInfo, privateOnly)) {
-    const tgResult = await claimTelegramRide(phone, targetAlertInfo);
+    const tgResult = await claimTelegramRide(phone, targetAlertInfo, telegramClaimOptions(targetAlertInfo, claimText));
     return {
       success: Boolean(tgResult.ok),
-      sentInGroup: tgResult.action === "replied",
-      sentDirect: false,
+      sentInGroup: tgResult.action === "replied" && tgResult.sentGroup !== false,
+      sentDirect: Boolean(tgResult.sentPrivate),
       sentToDriveBot: false,
       isDriveBot: false,
       isTelegram: true,
@@ -2372,7 +2381,7 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
         try {
           // תפיסת נסיעת טלגרם (לחיצה אוטומטית על Inline Button או תגובה בטלגרם)
           if (claimsThroughTelegram(targetAlertInfo, privateOnly)) {
-            const tgResult = await claimTelegramRide(senderPhone, targetAlertInfo);
+            const tgResult = await claimTelegramRide(senderPhone, targetAlertInfo, telegramClaimOptions(targetAlertInfo, "תן"));
             if (tgResult.ok) markClaimed(targetAlertInfo, senderPhone);
 
             let claimReply = "";

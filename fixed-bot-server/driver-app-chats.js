@@ -272,7 +272,8 @@ function setReaction(message, who, emoji) {
 }
 
 // acceptPrivate(phone): האם לשמור עכשיו הודעות פרטיות (יש חיפוש פעיל, או שהנהג ביקש תמיד)
-// צ'אט עם בוט של תחנה בטלגרם (נסיעה עם קישור t.me/<בוט>?start=...): המזהה tg:<שם הבוט>
+// צ'אט בטלגרם: בוט של תחנה (נסיעה עם קישור t.me/<בוט>?start=...) - tg:<שם הבוט>,
+// או סדרן ששלח נסיעה בקבוצת טלגרם ונשלח לו "תן" בפרטי - tg:u<מזהה>
 export const TG_PREFIX = "tg:";
 export const telegramChatId = (bot) => {
   const name = String(bot || "").replace(/^@/, "").toLowerCase();
@@ -670,7 +671,10 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
           id: chat.id,
           // הסימן בשם: גם באפליקציה ישנה רואים מיד שזה טלגרם ולא סדרן בוואטסאפ
           name: tg ? `✈️ טלגרם · ${chat.name || chat.id.slice(TG_PREFIX.length)}` : chat.name,
-          ...(tg && { telegram: true, bot: chat.id.slice(TG_PREFIX.length) }),
+          // bot: שם המשתמש של בוט (לקישור t.me). tgUser: אדם (סדרן ששלח נסיעה בקבוצת טלגרם), לפי המזהה
+          ...(tg && (/^u\d+$/.test(chat.id.slice(TG_PREFIX.length))
+            ? { telegram: true, tgUser: chat.id.slice(TG_PREFIX.length + 1) }
+            : { telegram: true, bot: chat.id.slice(TG_PREFIX.length) })),
           phone: /^(\d+)@s\.whatsapp\.net$/.exec(chat.id)?.[1] || null,
           at: chat.at,
           unread: chat.unread,

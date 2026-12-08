@@ -1031,16 +1031,17 @@ window.createChats = function createChats(ctx) {
       }),
       quick('ס', 'סגרתי עם הלקוח'));
 
-    if (tg) input.placeholder = 'תשובה לבוט (למשל זמן הגעה)';
+    if (tg) input.placeholder = current()?.tgUser ? 'הודעה בטלגרם' : 'תשובה לבוט (למשל זמן הגעה)';
     return h('div', { className: tg ? 'chat-page tg' : 'chat-page' },
       h('div', { className: tg ? 'thread-head tg' : 'thread-head' },
         button(icon('back'), back, 'plain', 'חזרה'),
         tg ? h('div', { className: 'avatar small tg' }, '✈️') : h('div', { className: 'avatar small' }, icon('person')),
         h('div', { className: 'thread-title' }, h('div', { className: 'thread-name' }, parts.name, parts.saved), parts.number),
-        tg ? button(icon('external'), () => {
+        // סדרן (אדם) בטלגרם: אין קישור t.me לפי מזהה, ולכן בלי כפתור
+        tg ? (current()?.bot ? button(icon('external'), () => {
           const bot = current()?.bot;
           if (bot && native.openTelegram) native.openTelegram(`https://t.me/${bot}`);
-        }, 'plain', 'פתח בטלגרם') : button(icon('external'), () => {
+        }, 'plain', 'פתח בטלגרם') : null) : button(icon('external'), () => {
           const phone = current()?.phone;
           if (phone) native.whatsapp(phone);
           else toast('המספר מוסתר, אי אפשר לפתוח בוואטסאפ');
@@ -1089,7 +1090,7 @@ window.createChats = function createChats(ctx) {
     const chat = current();
     parts.name.textContent = title(chat);
     parts.saved.replaceChildren(...(isSaved(chat) ? [savedMark()] : []));
-    parts.number.textContent = isTg(chat) ? 'טלגרם · בוט התחנה' : chat?.phone ? local(chat.phone) : '';
+    parts.number.textContent = isTg(chat) ? (chat.tgUser ? 'טלגרם · בפרטי' : 'טלגרם · בוט התחנה') : chat?.phone ? local(chat.phone) : '';
     parts.customer.replaceChildren(...(chat?.customer ? [callButton(chat.customer.phone)] : []));
     parts.quote.replaceChildren(...(s.quote
       ? [h('span', null, `בתגובה לנסיעה: ${s.quote.text}`), button(icon('close'), () => { s.quote = null; update(); }, 'plain', 'בטל ציטוט')]
