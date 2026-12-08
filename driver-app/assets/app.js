@@ -897,10 +897,11 @@
       button('ביטול', closeSheet, 'link wide'));
   }
 
-  // הקראה מהכפתור: רק מאיפה לאן והמחיר, כמו בהתראה. לא כל ההודעה
+  // הקראה מהכפתור: כמו בהתראה, לפי המצב שנבחר (עם פרטים / בלי פרטים), והמחיר
   function shortSpeech(ride) {
-    const route = ride.spoken || (ride.checked && ride.from && ride.to && ride.from !== ride.to ? `מ${ride.from} ל${ride.to}` : '');
-    const price = ride.checked && ride.price ? `, ${ride.price} שקל` : '';
+    const said = device().speechMode === 'short' ? ride.spoken : ride.spokenDetail || ride.spoken;
+    const route = said || (ride.checked && ride.from && ride.to && ride.from !== ride.to ? `מ${ride.from} ל${ride.to}` : '');
+    const price = ride.checked && ride.price ? `. ${ride.price} שקלים` : '';
     if (route) return route + price;
     return String(ride.text || '').split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 2).join('. ').slice(0, 120);
   }

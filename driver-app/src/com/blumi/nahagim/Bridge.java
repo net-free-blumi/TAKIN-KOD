@@ -379,7 +379,7 @@ final class Bridge {
 
     @JavascriptInterface
     public void setSpeechMode(String mode) {
-        if ("full".equals(mode) || "short".equals(mode) || "detail".equals(mode)) settings.setSpeechMode(mode);
+        if ("short".equals(mode) || "detail".equals(mode)) settings.setSpeechMode(mode);
     }
 
     @JavascriptInterface

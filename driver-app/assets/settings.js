@@ -616,20 +616,18 @@ window.createSettings = function createSettings(ctx) {
         item('לכבד מצב שקט', 'כבוי = מקריא גם בשקט ובנא לא להפריע',
           toggle(info.respectQuiet, () => { native.setRespectQuiet(!info.respectQuiet); ctx.render(); }, 'לכבד מצב שקט')),
         h('p', { className: 'sub' }, 'מה להקריא'),
-        segments([['detail', 'כתובת ושכונה'], ['short', 'רק ערים'], ['full', 'ההודעה']], info.speechMode,
+        segments([['detail', 'עם פרטים'], ['short', 'בלי פרטים']], info.speechMode === 'short' ? 'short' : 'detail',
           (value) => { native.setSpeechMode(value); ctx.render(); }),
-        h('p', { className: 'muted' }, {
-          detail: 'רק מה שחשוב: הכתובת, השכונה ולאן. למשל "ריש לקיש, רמה ד, לרמה ב". בלי קבוצה, תחנה ומילים מיותרות.',
-          short: 'הכי קצר: "פנימי בית שמש", "בית שמש לירושלים".',
-          full: 'עד 3 שורות מההודעה, בלי קישורים, טלפונים ומספרים.',
-        }[info.speechMode] || ''),
+        h('p', { className: 'muted' }, info.speechMode === 'short'
+          ? 'רק מאיפה לאן. למשל "מבית שמש לירושלים" או "פנימי בית שמש, מרמה דלת לרמה בית".'
+          : 'מאיפה לאן, כתובת האיסוף, היעד, השעה ופרטים חשובים כמו גודל רכב. למשל "מבית שמש לירושלים. איסוף מנהר הדן, רמה דלת. בשעה 8:30". בלי תחנה, סדרן ומילים מיותרות.'),
         item('להקריא גם מחיר', '', toggle(info.speakPrice, () => { native.setSpeakPrice(!info.speakPrice); ctx.render(); }, 'להקריא גם מחיר')),
         h('p', { className: 'sub' }, `עוצמה: ${info.speechVolume}%`),
         volumeSlider(info.speechVolume),
         h('p', { className: 'sub' }, 'מהירות'),
         segments([['slow', 'איטי'], ['normal', 'רגיל'], ['fast', 'מהיר']], info.speechRate,
           (value) => { native.setSpeechRate(value); ctx.render(); }),
-        button('השמע דוגמה', () => ctx.speak('בב ים 180 ש"ח'), 'wide'),
+        button('השמע דוגמה', () => ctx.speak(info.speechMode === 'short' ? 'מבני ברק לירושלים. 180 שקלים' : 'מבני ברק לירושלים, גאולה. איסוף מרבי עקיבא. בשעה 8:30. 180 שקלים'), 'wide'),
         h('p', { className: 'muted' }, 'העוצמה היא חלק מעוצמת המדיה של הטלפון.'))];
     },
 

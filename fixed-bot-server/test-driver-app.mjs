@@ -30,7 +30,7 @@ test("ריש לקיש = רמה ד, ולא מרכז העיר ליד נעימי", 
   const naimi = BEIT_SHEMESH_ZONES["קניון נעימי"];
   const { km } = calculateDistanceKm(naimi.lat, naimi.lng, r.pickup.lat, r.pickup.lng);
   assert.ok(km > 4, `צריך להיות רחוק מנעימי, יצא ${km}`);
-  assert.equal(r.spokenDetail, "ריש לקיש 12, רמה ד, לרמה ב");
+  assert.equal(r.spokenDetail, "פנימי בית שמש. מריש לקיש 12, רמה דלת, לרמה בית");
 });
 
 test("בלי כתובת מזוהה: מרכז העיר מסומן approx", () => {
@@ -42,23 +42,35 @@ test("בלי כתובת מזוהה: מרכז העיר מסומן approx", () => 
 
 test("בין-עירוני: הכתובת גם בשורה שאחרי היעד", () => {
   const r = describeRoute("שמש ים 180\nריש לקיש");
-  assert.equal(r.spokenDetail, "ריש לקיש, רמה ד, בית שמש לירושלים");
+  assert.equal(r.spokenDetail, "מבית שמש לירושלים. איסוף מריש לקיש, רמה דלת");
   assert.ok(!r.pickup.approx);
 });
 
-test("הקראה מפורטת: רק כתובת, שכונה ויעד", () => {
-  assert.equal(describeRoute("שמש פנימי ריש לקיש לנעימי 40").spokenDetail, "ריש לקיש, רמה ד, לנעימי");
-  assert.equal(describeRoute("פ שמש מ ג ל ד 40").spokenDetail, "רמה ג, לרמה ד");
-  assert.equal(describeRoute("נסיעה עכשיו מהקריה לרמה ג").spokenDetail, "הקריה, לרמה ג");
-  assert.equal(describeRoute("ירושלים פנימי רמות לגילה 60").spokenDetail, "רמות, לגילה");
-  assert.equal(describeRoute("בית שמש לירושלים גאולה 200").spokenDetail, "בית שמש לירושלים גאולה");
+test("הקראה עם פרטים: מאיפה לאן, כתובת, שכונה, יעד וזמן", () => {
+  assert.equal(describeRoute("שמש פנימי ריש לקיש לנעימי 40").spokenDetail, "פנימי בית שמש. מריש לקיש, רמה דלת, לנעימי");
+  assert.equal(describeRoute("פ שמש מ ג ל ד 40").spokenDetail, "פנימי בית שמש. מרמה גימל לרמה דלת");
+  assert.equal(describeRoute("נסיעה עכשיו מהקריה לרמה ג").spokenDetail, "פנימי בית שמש. מהקריה לרמה גימל. מיידי");
+  assert.equal(describeRoute("ירושלים פנימי רמות לגילה 60").spokenDetail, "פנימי ירושלים. מרמות לגילה");
+  assert.equal(describeRoute("בית שמש לירושלים גאולה 200").spokenDetail, "מבית שמש לירושלים, גאולה");
   // בלי פרטים חשובים: רק הערים
-  assert.equal(describeRoute("שמש לבב").spokenDetail, "בית שמש לבני ברק");
+  assert.equal(describeRoute("שמש לבב").spokenDetail, "מבית שמש לבני ברק");
+  // בלי פרטים: רק מאיפה לאן
+  assert.equal(describeRoute("שמש פנימי ריש לקיש לנעימי 40").spoken, "פנימי בית שמש, מריש לקיש לנעימי");
+  assert.equal(describeRoute("שמש ים 180\nריש לקיש").spoken, "מבית שמש לירושלים");
+});
+
+test("הקראה: זמן, רכב ונהגת. בלי תחנה, סדרן ו'לבקש פה'", () => {
+  const r = describeRoute("8:30\nים שמש 200\nבקעה\n7 מקומות\nנהגת בלבד\nלבקש פה בלבד\n◂ סדרן המובילים");
+  assert.equal(r.spokenDetail, "מירושלים לבית שמש. איסוף מבקעה. בשעה 8:30. רכב 7 מקומות. נהגת בלבד");
+  // "6 קטן" של הנסיעה השנייה באותה הודעה לא שייך לראשונה
+  const two = describeRoute("ים ביתר 170\nסלונים זמנים\nשמש ים 300\n6 קטן");
+  assert.equal(two.spokenDetail, "מירושלים לביתר עילית. איסוף מסלונים. יש זמן");
+  assert.equal(describeRoute("שמש שדה 220").spoken, "מבית שמש לנמל התעופה");
 });
 
 test("שם תחנה בשורה הראשונה לא נקרא ולא נחשב למקום", () => {
   const r = describeRoute("💪ביג דרייבר💪\nשמש פנימי\nחולדה הנביאה לנחל לכיש\nwa.me/972500000000");
-  assert.equal(r.spokenDetail, "חולדה הנביאה, רמה ג, לנחל לכיש");
+  assert.equal(r.spokenDetail, "פנימי בית שמש. מחולדה הנביאה, רמה גימל, לנחל לכיש, רמה אלף");
   assert.ok(!r.spokenFull.includes("דרייבר"), r.spokenFull);
   const gimel = BEIT_SHEMESH_ZONES["רמה ג"];
   assert.ok(calculateDistanceKm(gimel.lat, gimel.lng, r.pickup.lat, r.pickup.lng).km < 1.5, JSON.stringify(r.pickup));

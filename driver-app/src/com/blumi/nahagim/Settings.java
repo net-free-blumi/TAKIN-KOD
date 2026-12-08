@@ -38,7 +38,9 @@ final class Settings {
 
     String speechMode() {
         // Address, neighbourhood and destination by default: the drivers asked not to hear whole messages
-        return prefs.getString("speechMode", "detail");
+        // "full" (the whole message) was dropped: it is read as "detail" now
+        String mode = prefs.getString("speechMode", "detail");
+        return "short".equals(mode) ? "short" : "detail";
     }
 
     void setSpeechMode(String mode) {

@@ -36,7 +36,9 @@ function cityPoints(city) {
   return pointsCache.get(city);
 }
 let townsCache = null;
-const towns = () => (townsCache ||= readJson(path.join("street-points", "_towns.json"), { towns: {} }).towns || {});
+// רק יישובים עם נקודה אמיתית (בנייה ישנה שמרה שמות בלי קואורדינטות)
+const towns = () => (townsCache ||= Object.fromEntries(Object.entries(readJson(path.join("street-points", "_towns.json"), { towns: {} }).towns || {})
+  .filter(([, p]) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]))));
 
 // ---------- מילים ----------
 
@@ -201,7 +203,7 @@ const PARENT_CITY = { "עין כרם": "ירושלים" };
 
 // ---------- נקודות ----------
 
-const pt = (p) => (p ? { lat: p[0], lng: p[1] } : null);
+const pt = (p) => (p && Number.isFinite(p[0]) && Number.isFinite(p[1]) ? { lat: p[0], lng: p[1] } : null);
 
 function pointOf(city, entry, number) {
   const pts = cityPoints(city);
