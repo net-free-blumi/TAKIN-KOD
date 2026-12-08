@@ -92,6 +92,23 @@ final class Settings {
         prefs.edit().putString("speechRate", rate).commit();
     }
 
+    /** Parts of the spoken ride the driver turned off: head, pickup, time, urgency, extra. */
+    static final java.util.List<String> SPEECH_PARTS = java.util.Arrays.asList("head", "pickup", "time", "urgency", "extra");
+
+    java.util.Set<String> speechSkip() {
+        java.util.Set<String> skip = new java.util.HashSet<>();
+        for (String part : prefs.getString("speechSkip", "").split(",")) if (SPEECH_PARTS.contains(part)) skip.add(part);
+        return skip;
+    }
+
+    void setSpeechPart(String part, boolean on) {
+        if (!SPEECH_PARTS.contains(part)) return;
+        java.util.Set<String> skip = speechSkip();
+        if (on) skip.remove(part);
+        else skip.add(part);
+        prefs.edit().putString("speechSkip", android.text.TextUtils.join(",", skip)).commit();
+    }
+
     /** The price is read only when the driver asks for it. */
     boolean speakPrice() {
         return prefs.getBoolean("speakPrice", false);

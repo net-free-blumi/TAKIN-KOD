@@ -258,6 +258,14 @@ test("חיבור טלגרם מהאפליקציה: מצב בלי סודות, מד
   }
 });
 
+test("הקראה בחלקים: פנימי, מסלול, דחיפות, פרטים", () => {
+  const d = describeRoute("מד' לב' נהר הירדן 30 זמן 7 מקומות", { group: "פנימי שמש" });
+  assert.deepEqual(d.speechParts.map((p) => p.k), ["head", "route", "urgency", "extra"]);
+  assert.equal(d.speechParts[1].t, "מרמה דלת לנהר הירדן, רמה בית");
+  assert.equal(d.spokenDetail, d.speechParts.map((p) => p.t).join(". "));
+  assert.equal(describeRoute("ים שמש 180 בשעה 8:30").speechParts.find((p) => p.k === "time")?.t, "בשעה 8:30");
+});
+
 test("קישורי תפיסה: דף תחנה, ובלי קישור רדאר", () => {
   const panel = "*שדה בב 140ש*\n👇 *לחצו כאן לבקשת הנסיעה* 👇\nhttps://bot.station-management-panel.com/r/3nR8-b5-bb41\n\nhttps://bot.station-management-panel.com/telerider/\nhttps://t.me/rider_group";
   assert.equal(claimLinkOf(panel), null);

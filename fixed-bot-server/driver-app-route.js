@@ -299,30 +299,42 @@ function addressShort(addr) {
   return "";
 }
 
-/** עם פרטים: "מבית שמש לירושלים, נווה יעקב. איסוף מבן צבי. יש זמן. רכב 7 מקומות" */
-function addressSpoken(addr, text) {
+// סוגי החלקים בהקראה. הנהג בוחר בהגדרות מה לא לשמוע:
+// head = "פנימי בית שמש", route = מאיפה לאן, pickup = "איסוף מ..." (בין עירוני),
+// time = שעה ("בשעה 8:30", "בעוד 10 דקות", "מחר"), urgency = "מיידי", "יש זמן", "מבקש זמן הגעה", extra = רכב, מטען, נהגת
+const WHEN_PART = { at: "time", in: "time", later: "time", now: "urgency", soon: "urgency", time: "urgency", eta: "urgency" };
+
+/** חלקי ההקראה "עם פרטים", לפי הסדר: [{ k, t }] */
+function addressParts(addr, text) {
   const p = addr.pickup;
   const d = addr.drop;
   // "מיידי" שלא נכתב (ברירת המחדל) מוצג בכרטיס אבל לא מוקרא
   const when = addr.when && !addr.when.implied && WHEN_SPOKEN[addr.when.kind] ? WHEN_SPOKEN[addr.when.kind](addr.when) : "";
-  const extras = rideExtras(text);
   let parts;
   if (addr.kind === "internal") {
-    const head = `פנימי ${speakCity(addr.fromCity)}`;
+    const head = { k: "head", t: `פנימי ${speakCity(addr.fromCity)}` };
     const from = placeOf(p);
     const to = d?.label ? (d.inside ? spokenLabel(d.label) : `ל${placeOf(d)}`) : "";
     if (!from && !to) parts = [head];
-    else if (d?.inside && (!from || spokenLabel(d.label) === `בתוך ${from}`)) parts = [head, spokenLabel(d.label)];
+    else if (d?.inside && (!from || spokenLabel(d.label) === `בתוך ${from}`)) parts = [head, { k: "route", t: spokenLabel(d.label) }];
     // "מנהר הדן, רמה דלת, לרמה בית": פסיק רק כשיש שכונה באמצע
-    else parts = [head, [from ? `מ${from}${p?.hood ? "," : ""}` : "", to].filter(Boolean).join(" ")];
+    else parts = [head, { k: "route", t: [from ? `מ${from}${p?.hood ? "," : ""}` : "", to].filter(Boolean).join(" ") }];
   } else if (addr.kind === "intercity" && addr.fromCity && addr.toCity) {
     const target = d?.label && d.label !== addr.toCity ? `, ${placeOf(d)}` : "";
-    parts = [`מ${speakCity(addr.fromCity)} ל${speakCity(addr.toCity)}${target}`, p?.label ? `איסוף מ${placeOf(p)}` : ""];
+    parts = [{ k: "route", t: `מ${speakCity(addr.fromCity)} ל${speakCity(addr.toCity)}${target}` }, { k: "pickup", t: p?.label ? `איסוף מ${placeOf(p)}` : "" }];
   } else if (addr.kind === "intercity" && addr.fromLabel && addr.toLabel) {
     // יישוב שהבוט לא מכיר: "מברקת לבני ברק"
-    parts = [`מ${spokenLabel(addr.fromLabel)} ל${spokenLabel(addr.toLabel)}`];
-  } else return "";
-  return words(sentence([...parts, when, ...extras]), MAX_SPEECH_WORDS).replace(/[\s,.]+$/, "");
+    parts = [{ k: "route", t: `מ${spokenLabel(addr.fromLabel)} ל${spokenLabel(addr.toLabel)}` }];
+  } else return [];
+  if (when) parts.push({ k: WHEN_PART[addr.when.kind] || "time", t: when });
+  for (const extra of rideExtras(text)) parts.push({ k: "extra", t: extra });
+  return parts.map((part) => ({ k: part.k, t: part.t.replace(/\s+/g, " ").replace(/[\s,]+$/, "").trim() })).filter((part) => part.t);
+}
+
+/** עם פרטים: "מבית שמש לירושלים, נווה יעקב. איסוף מבן צבי. יש זמן. רכב 7 מקומות" */
+function addressSpoken(addr, text, parts = addressParts(addr, text)) {
+  if (!parts.length) return "";
+  return words(sentence(parts.map((part) => part.t)), MAX_SPEECH_WORDS).replace(/[\s,.]+$/, "");
 }
 
 /** קישור Waze: לנקודה המדויקת כשיש רחוב או בית, אחרת חיפוש לפי הכתובת והעיר */
@@ -379,7 +391,8 @@ export function describeRoute(fullText, { group = "" } = {}) {
   const pickup = point
     ? { lat: point.lat, lng: point.lng, precision: addr.pickup.precision, ...(point.precision === "city" ? { approx: true } : {}) }
     : base.pickup;
-  const spoken = addressSpoken(addr, fullText);
+  const speechParts = addressParts(addr, fullText);
+  const spoken = addressSpoken(addr, fullText, speechParts);
   const short = addressShort(addr);
   return {
     ...base,
@@ -406,6 +419,8 @@ export function describeRoute(fullText, { group = "" } = {}) {
     spokenDetail: spoken || base.spokenDetail,
     // מצב "ההודעה" הישן: עכשיו כמו "עם פרטים", בלי שורות מיותרות
     spokenFull: spoken || base.spokenFull,
+    // לאפליקציה: ההקראה בחלקים, כדי לדלג על מה שהנהג כיבה בהגדרות
+    speechParts: spoken ? speechParts : null,
   };
 }
 

@@ -576,6 +576,31 @@ window.createSettings = function createSettings(ctx) {
 
     speech() {
       const info = ctx.device();
+      // מה לשמוע בכל נסיעה: כל חלק בהקראה אפשר לכבות (אפליקציה ישנה בלי setSpeechPart: לא מוצג)
+      const speechParts = (state) => {
+        if (!native.setSpeechPart) return null;
+        const skip = new Set(state.speechSkip || []);
+        const detail = state.speechMode !== 'short';
+        const part = (key, title, sub) => item(title, sub,
+          toggle(!skip.has(key), () => { native.setSpeechPart(key, skip.has(key)); ctx.render(); }, title));
+        return [
+          h('p', { className: 'sub' }, 'מה לשמוע בכל נסיעה'),
+          part('head', 'פנימי והעיר', 'למשל "פנימי בית שמש". כבוי = ישר "מרמה דלת לרמה בית"'),
+          detail ? part('pickup', 'כתובת האיסוף', 'בנסיעה בין עירונית: "איסוף מרבי עקיבא"') : null,
+          detail ? part('time', 'שעה', '"בשעה 8:30", "בעוד 10 דקות", "מחר"') : null,
+          detail ? part('urgency', 'דחיפות', '"מיידי", "יש זמן", "מבקש זמן הגעה"') : null,
+          detail ? part('extra', 'פרטים', 'גודל רכב, מטען, נהגת, משלוח') : null,
+          h('p', { className: 'muted' }, 'מאיפה לאן תמיד מוקרא.'),
+        ];
+      };
+      const speechSample = (state) => {
+        const sample = [
+          { k: 'head', t: 'פנימי בית שמש' }, { k: 'route', t: 'מנהר הירדן, רמה דלת, לרמה בית' },
+          { k: 'urgency', t: 'מבקש זמן הגעה' }, { k: 'extra', t: 'רכב 7 מקומות' },
+        ];
+        const text = ctx.speechFromParts ? ctx.speechFromParts(sample, state) : sample.map((p) => p.t).join('. ');
+        return state.speakPrice ? `${text}. 50 שקלים` : text;
+      };
       // גרסת אפליקציה ישנה בלי "טוק": המסך הקודם
       const canTok = Boolean(native.setAlertSound);
       const tok = canTok && info.alertSound === 'tok';
@@ -621,13 +646,14 @@ window.createSettings = function createSettings(ctx) {
         h('p', { className: 'muted' }, info.speechMode === 'short'
           ? 'רק מאיפה לאן. למשל "מבית שמש לירושלים" או "פנימי בית שמש, מרמה דלת לרמה בית".'
           : 'מאיפה לאן, כתובת האיסוף, היעד, השעה ופרטים חשובים כמו גודל רכב. למשל "מבית שמש לירושלים. איסוף מנהר הדן, רמה דלת. בשעה 8:30". בלי תחנה, סדרן ומילים מיותרות.'),
+        speechParts(info),
         item('להקריא גם מחיר', '', toggle(info.speakPrice, () => { native.setSpeakPrice(!info.speakPrice); ctx.render(); }, 'להקריא גם מחיר')),
         h('p', { className: 'sub' }, `עוצמה: ${info.speechVolume}%`),
         volumeSlider(info.speechVolume),
         h('p', { className: 'sub' }, 'מהירות'),
         segments([['slow', 'איטי'], ['normal', 'רגיל'], ['fast', 'מהיר']], info.speechRate,
           (value) => { native.setSpeechRate(value); ctx.render(); }),
-        button('השמע דוגמה', () => ctx.speak(info.speechMode === 'short' ? 'מבני ברק לירושלים. 180 שקלים' : 'מבני ברק לירושלים, גאולה. איסוף מרבי עקיבא. בשעה 8:30. 180 שקלים'), 'wide'),
+        button('השמע דוגמה', () => ctx.speak(speechSample(info)), 'wide'),
         h('p', { className: 'muted' }, 'העוצמה היא חלק מעוצמת המדיה של הטלפון.'))];
     },
 

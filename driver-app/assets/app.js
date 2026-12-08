@@ -34,6 +34,8 @@
 
   const ICONS = {
     flag: 'M5 21V4M5 4h12l-2.5 4 2.5 4H5',
+    block: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M5.6 5.6l12.8 12.8',
+    star: 'M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z',
     car: 'M5 11l2-5h10l2 5M4 11h16v6H4zM7 17v2M17 17v2M7.5 14h1M15.5 14h1',
     search: 'M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14M16.2 16.2L21 21',
     person: 'M12 4a4 4 0 1 0 0 8a4 4 0 1 0 0-8M4 21a8 8 0 0 1 16 0',
@@ -895,9 +897,10 @@
         // דיווח על הנסיעה: מגיע לקבוצת התיקונים יחד עם הנסיעה
         ride.manual || !state.me?.features?.report ? null : tool('flag', 'דיווח', () => reportRideSheet(ride)),
         // סדרן מועדף: הנסיעות שלו יגיעו מסומנות ⭐ (גם בוואטסאפ)
-        ride.contact && !ride.manual ? button(ride.favorite ? '⭐ הסר ממועדפים' : '☆ סדרן מועדף', () => toggleFavorite(ride)) : null,
+        // עם אייקון, כמו שאר הכפתורים: בתצוגה צפופה רואים רק אייקונים
+        ride.contact && !ride.manual ? tool('star', ride.favorite ? 'הסר ממועדף' : 'מועדף', () => toggleFavorite(ride)) : null,
         // חסימת סדרן או תחנה: הנסיעות שלהם לא יגיעו יותר (גם לא בוואטסאפ)
-        ride.manual ? null : button('🚫 חסום סדרן', () => blockSheet(ride)));
+        ride.manual ? null : tool('block', 'חסום', () => blockSheet(ride)));
   }
 
   // כמו בשרת: טקסט מנורמל ומרופד, ו"תחנה" / "התחנה" / "תחנת" הם אותה מילה
@@ -971,8 +974,19 @@
   }
 
   // הקראה מהכפתור: כמו בהתראה, לפי המצב שנבחר (עם פרטים / בלי פרטים), והמחיר
+  // ההקראה בחלקים מהשרת, בלי מה שהנהג כיבה בהגדרות. בלי פרטים: רק "פנימי ..." ומאיפה לאן
+  function speechFromParts(parts, info = device()) {
+    if (!Array.isArray(parts) || !parts.length) return '';
+    const skip = new Set(info.speechSkip || []);
+    const detail = info.speechMode !== 'short';
+    return parts
+      .filter((p) => p && p.t && !skip.has(p.k) && (detail || p.k === 'head' || p.k === 'route'))
+      .map((p) => p.t)
+      .join('. ');
+  }
+
   function shortSpeech(ride) {
-    const said = device().speechMode === 'short' ? ride.spoken : ride.spokenDetail || ride.spoken;
+    const said = speechFromParts(ride.speechParts) || (device().speechMode === 'short' ? ride.spoken : ride.spokenDetail || ride.spoken);
     const route = said || (ride.checked && ride.from && ride.to && ride.from !== ride.to ? `מ${ride.from} ל${ride.to}` : '');
     const price = ride.checked && ride.price ? `. ${ride.price} שקלים` : '';
     if (route) return route + price;
@@ -1633,7 +1647,7 @@
 
   const shared = {
     h, icon, button, toggle, segments, toast, sheet, closeSheet, native, api, secure, local, clock, device, savedMark,
-    pref, setPref, applySize, render, load, layout, toggleSpeech, voiceHelp, speak, rideCard,
+    pref, setPref, applySize, render, load, layout, toggleSpeech, voiceHelp, speak, rideCard, speechFromParts,
     chatList: () => chats.list(),
     secure: (op, args) => secure(op, args),
     sendFile: (chat, caption, onProgress, source) => sendFile(chat, caption, onProgress, source),

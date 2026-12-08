@@ -59,6 +59,26 @@ final class SpeechText {
     }
 
     /** The server's summary: "פנימי בית שמש", "בית שמש לירושלים". Never more than 8 words. */
+    /**
+     * The ride from the server in parts ({k, t}), without the parts the driver turned off.
+     * Short mode keeps only "פנימי ..." and the route. null = no parts (older server): use spoken as is.
+     */
+    static String parts(org.json.JSONArray list, java.util.Set<String> skip, boolean detail) {
+        if (list == null || list.length() == 0) return null;
+        StringBuilder line = new StringBuilder();
+        for (int i = 0; i < list.length(); i++) {
+            org.json.JSONObject part = list.optJSONObject(i);
+            if (part == null) continue;
+            String kind = part.optString("k");
+            String text = part.optString("t").trim();
+            if (text.isEmpty() || skip.contains(kind)) continue;
+            if (!detail && !"head".equals(kind) && !"route".equals(kind)) continue;
+            if (line.length() > 0) line.append(". ");
+            line.append(text);
+        }
+        return line.length() > 0 ? line.toString() : null;
+    }
+
     static String summary(String spoken, double price) {
         return summary(spoken, price, 8);
     }

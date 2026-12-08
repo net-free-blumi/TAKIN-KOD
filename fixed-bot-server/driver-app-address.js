@@ -369,7 +369,9 @@ function zoneAt(tokens, i, afterSpot) {
     const alone = edge(i - 1) || afterSpot || tokens[i - 1] === "בתוך";
     const after = edge(i + 1) || zoneLike(tokens[i + 1]) || /^ל/.test(tokens[i + 1] || "") || /^\d+$/.test(tokens[i + 1] || "");
     if (m[1] && !m[3] && ["לא", "מה", "לה"].includes(t) && !edge(i + 1)) return null;
-    if ((alone && after) || (m[1] && after) || (m[3] && (alone || after))) return { zone: `רמה ${m[2]}`, sub: m[3], prefix: m[1], len: 1 };
+    // "מד' לב' נהר הירדן": אות עם מ/ל אחרי שכונה היא שכונה, גם כשאחריה רחוב
+    const afterZone = m[1] === "ל" && zoneLike(tokens[i - 1]);
+    if ((alone && after) || (m[1] && after) || afterZone || (m[3] && (alone || after))) return { zone: `רמה ${m[2]}`, sub: m[3], prefix: m[1], len: 1 };
   }
   return null;
 }

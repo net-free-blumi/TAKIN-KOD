@@ -232,7 +232,8 @@ final class Speech {
         // Only where from and where to, as the server summarised it
         // Two modes: "detail" (pickup, drop, time, car) and "short" (only where from and where to)
         boolean detail = !"short".equals(mode);
-        String spoken = ride.optString(detail ? "spokenDetail" : "spoken");
+        String parts = SpeechText.parts(ride.optJSONArray("speechParts"), settings.speechSkip(), detail);
+        String spoken = parts != null ? parts : ride.optString(detail ? "spokenDetail" : "spoken");
         String text = !spoken.isEmpty()
                 ? SpeechText.summary(spoken, price, detail ? 24 : 12)
                 : SpeechText.announcement(ride.optString("text"),

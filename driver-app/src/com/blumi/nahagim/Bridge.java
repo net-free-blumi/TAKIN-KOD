@@ -324,6 +324,7 @@ final class Bridge {
                 .put("speechMode", settings.speechMode())
                 .put("alertSound", settings.alertSound())
                 .put("speakPrice", settings.speakPrice())
+                .put("speechSkip", new org.json.JSONArray(settings.speechSkip()))
                 .put("speakScreenOff", settings.speakScreenOff())
                 .put("speechRate", settings.speechRate())
                 .put("voice", Speech.get(activity).voice())
@@ -434,6 +435,11 @@ final class Bridge {
     @JavascriptInterface
     public void setDark(boolean dark) {
         activity.runOnUiThread(() -> activity.setDark(dark));
+    }
+
+    @JavascriptInterface
+    public void setSpeechPart(String part, boolean on) {
+        settings.setSpeechPart(part, on);
     }
 
     @JavascriptInterface
