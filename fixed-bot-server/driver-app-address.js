@@ -528,7 +528,9 @@ export function rideWhen(text) {
   if (inMin) return { kind: "in", label: `בעוד ${inMin[1]} דק'` };
   if (/(?:^|\s)(מיידי|מידי|מידיי|מיידית|דחוף|עכשיו)(?:\s|$)/.test(joined)) return { kind: "now", label: "מיידי" };
   if (/(?:^|\s)זמן קצר(?:\s|$)/.test(joined)) return { kind: "soon", label: "זמן קצר" };
-  if (/(?:^|\s)(זמן|זמנים|זמןן)(?:\s|$)/.test(joined)) return { kind: "time", label: "יש זמן" };
+  // "יש זמן" רק כשהסדרן כתב את זה במפורש. "זמן" / "זמנים" לבד = הסדרן מחכה שתכתוב לו תוך כמה דקות תגיע (דחוף)
+  if (/(?:^|\s)(יש זמן|יש זמנים|לא דחוף|שלא דחוף|לא לחוץ|שלא לחוץ)(?:\s|$)/.test(joined)) return { kind: "time", label: "יש זמן" };
+  if (/(?:^|\s)(זמן|זמנים|זמןן|זמנים\?|זמן\?)(?:\s|$)/.test(joined)) return { kind: "eta", label: "שלח זמן הגעה" };
   if (/(?:^|\s)מחר(?:\s|$)/.test(joined)) return { kind: "later", label: "מחר" };
   // לא כתוב זמן: הנסיעה מיידית
   return lines.length ? { kind: "now", label: "מיידי", implied: true } : null;
