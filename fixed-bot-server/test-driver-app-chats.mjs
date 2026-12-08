@@ -658,6 +658,49 @@ test("תגובות אימוג'י: לייק של הסדרן מוצג, והנהג 
   }
 });
 
+test("30 צ'אטים, 300 הודעות בצ'אט, והישנות נטענות בחלקים", async () => {
+  const env = pairChats({});
+  try {
+    const at = Math.floor(Date.now() / 1000) - 5000;
+    // 35 צ'אטים שונים: נשארים 30 האחרונים
+    for (let i = 0; i < 35; i++) {
+      const jid = `9725200000${String(i).padStart(2, "0")}@s.whatsapp.net`;
+      env.chats.ingest(env.sock, { type: "notify", messages: [{ key: { id: `C${i}`, remoteJid: jid }, message: { conversation: `שלום ${i}` }, messageTimestamp: at + i }] }, PHONE);
+    }
+    let sync = await env.op("sync", { rev: 0 });
+    assert.equal(sync.body.chats.length, 30);
+    assert.equal(sync.body.chats[0].last.text, "שלום 34");
+
+    // 320 הודעות בצ'אט אחד: נשמרות 300, בסנכרון 80 האחרונות
+    const jid = "972520000034@s.whatsapp.net";
+    for (let i = 0; i < 320; i++) {
+      env.chats.ingest(env.sock, { type: "notify", messages: [{ key: { id: `M${i}`, remoteJid: jid }, message: { conversation: `הודעה ${i}` }, messageTimestamp: at + 100 + i }] }, PHONE);
+    }
+    sync = await env.op("sync", { rev: 0, chat: jid });
+    const latest = sync.body.chat.messages;
+    assert.equal(latest.length, 80);
+    assert.equal(latest.at(-1).text, "הודעה 319");
+    assert.equal(sync.body.chat.more, true);
+
+    let before = latest[0].id;
+    const all = [...latest];
+    for (let page = 0; page < 5; page++) {
+      const older = await env.op("older", { chat: jid, before });
+      assert.equal(older.status, 200);
+      all.unshift(...older.body.messages);
+      if (!older.body.more) break;
+      before = older.body.messages[0].id;
+    }
+    assert.equal(all.length, 300);
+    assert.equal(all[0].text, "הודעה 20");
+    assert.equal(new Set(all.map((m) => m.id)).size, 300);
+    assert.ok(all.every((m) => !m.jid && !m.src));
+    assert.equal((await env.op("older", { chat: "972529999999@s.whatsapp.net", before: "x" })).status, 404);
+  } finally {
+    env.done();
+  }
+});
+
 for (const [name, fn] of tests) {
   try {
     await fn();

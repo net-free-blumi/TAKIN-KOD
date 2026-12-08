@@ -8,7 +8,7 @@ window.createChats = function createChats(ctx) {
 
   const fresh = () => ({
     ready: false, loaded: false, connected: true, error: '',
-    list: [], rev: 0, open: null, messages: [], filter: '',
+    list: [], rev: 0, open: null, messages: [], more: false, olderLoaded: false, loadingOlder: false, filter: '',
     pairing: null, pendingRide: null, quote: null, drafts: new Map(),
   });
   let s = fresh();
@@ -51,7 +51,12 @@ window.createChats = function createChats(ctx) {
     lookupNames(s.list);
     if (body.chat && s.open) {
       s.open = body.chat.id; // מספר מוסתר יכול להתחלף במספר האמיתי
-      s.messages = body.chat.messages;
+      // השרת שולח רק את ההודעות האחרונות. מה שכבר מוצג וישן יותר (נטען בלחיצה, או יצא מהחלון) נשאר
+      const latest = body.chat.messages;
+      const ids = new Set(latest.map((m) => m.id));
+      const firstAt = latest[0]?.at ?? Infinity;
+      s.messages = [...s.messages.filter((m) => !ids.has(m.id) && m.at <= firstAt), ...latest];
+      if (!s.olderLoaded) s.more = Boolean(body.chat.more);
     }
     if (before !== JSON.stringify(s.list)) ctx.changed();
   }
@@ -152,13 +157,17 @@ window.createChats = function createChats(ctx) {
     if (!native.contactNames || !native.contactsAllowed || !native.contactsAllowed()) return;
     const missing = [...new Set(list.map((c) => c.phone).filter((p) => p && !saved.has(p)))];
     if (!missing.length) return;
-    let found = {};
-    try {
-      found = JSON.parse(native.contactNames(JSON.stringify(missing))) || {};
-    } catch {
-      found = {};
+    // הטלפון עונה על עד 50 מספרים בכל קריאה: בחלקים, כדי שאף מספר לא יסומן "לא שמור" בטעות
+    for (let i = 0; i < missing.length; i += 40) {
+      const batch = missing.slice(i, i + 40);
+      let found;
+      try {
+        found = JSON.parse(native.contactNames(JSON.stringify(batch))) || {};
+      } catch {
+        continue; // ינסה שוב בפעם הבאה
+      }
+      for (const phone of batch) saved.set(phone, found[phone] || '');
     }
-    for (const phone of missing) saved.set(phone, found[phone] || '');
   }
   window.onNativeContacts = () => {
     saved.clear();
@@ -200,12 +209,43 @@ window.createChats = function createChats(ctx) {
     s.open = id;
     s.quote = quote;
     s.messages = [];
+    s.more = false;
+    s.olderLoaded = false;
+    s.loadingOlder = false;
     s.rev = 0;
     parts = {};
     ctx.layout();
     update();
     run++;
     loop();
+  }
+
+  // הודעות ישנות יותר בצ'אט הפתוח, 80 בכל לחיצה. המסך נשאר באותו מקום
+  async function loadOlder() {
+    const chat = s.open;
+    if (!chat || s.loadingOlder) return;
+    s.loadingOlder = true;
+    update();
+    try {
+      const body = await secure('older', { chat, before: s.messages[0]?.id || '' });
+      if (s.open !== chat) return;
+      const ids = new Set(s.messages.map((m) => m.id));
+      const thread = parts.thread;
+      const height = thread ? thread.scrollHeight : 0;
+      const top = thread ? thread.scrollTop : 0;
+      s.messages = [...body.messages.filter((m) => !ids.has(m.id)), ...s.messages];
+      s.more = Boolean(body.more);
+      s.olderLoaded = true;
+      s.loadingOlder = false;
+      update();
+      if (thread) thread.scrollTop = top + thread.scrollHeight - height;
+    } catch (err) {
+      if (s.open === chat) {
+        s.loadingOlder = false;
+        update();
+      }
+      toast(err.message || 'לא הצלחתי לטעון הודעות ישנות');
+    }
   }
 
   function back() {
@@ -249,7 +289,7 @@ window.createChats = function createChats(ctx) {
     return h('div', { className: 'chat-setup' },
       h('div', { className: 'mark green' }, icon('chat')),
       h('h2', null, 'הוואטסאפ שלך, בלי הקבוצות'),
-      h('p', null, '10 הצ\'אטים הפרטיים האחרונים, כולל בוטים. אפשר לקרוא, לענות ולפתוח שיחה עם הסדרן ישר מהנסיעה.'),
+      h('p', null, '30 הצ\'אטים הפרטיים האחרונים, כולל בוטים. אפשר לקרוא, לענות ולפתוח שיחה עם הסדרן ישר מהנסיעה.'),
       s.pairing
         ? [
           h('p', { className: 'confirm-note' }, 'נשאר צעד אחד: בוואטסאפ שנפתח לוחצים "שלח", וחוזרים לכאן. ההודעה חייבת לצאת מהמספר שלך.'),
@@ -965,15 +1005,19 @@ window.createChats = function createChats(ctx) {
       ? [h('span', null, `בתגובה לנסיעה: ${s.quote.text}`), button(icon('close'), () => { s.quote = null; update(); }, 'plain', 'בטל ציטוט')]
       : []));
 
-    const signature = JSON.stringify(s.messages);
+    const signature = JSON.stringify([s.more, s.loadingOlder, s.messages]);
     if (parts.signature === signature) return;
     drawSmart(chat);
     const thread = parts.thread;
-    const first = parts.signature === undefined || parts.signature === '[]';
+    const first = !parts.hadMessages;
     const atEnd = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 80;
     parts.signature = signature;
+    parts.hadMessages = s.messages.length > 0;
+    const olderButton = s.more
+      ? button(s.loadingOlder ? 'טוען...' : '⬆ הודעות ישנות יותר', loadOlder, 'chip older-messages')
+      : null;
     thread.replaceChildren(...(s.messages.length
-      ? s.messages.map(bubble)
+      ? [olderButton, ...s.messages.map(bubble)].filter(Boolean)
       : [h('p', { className: 'bubble-system' }, 'כתוב הודעה. היא תישלח מהוואטסאפ שלך.')]));
     if (first || atEnd) thread.scrollTop = thread.scrollHeight;
   }
