@@ -24,6 +24,7 @@ const PAIR_TTL = 10 * 60 * 1000;
 const CLOCK_SKEW = 5 * 60 * 1000;
 const SENDS_PER_MINUTE = 20;
 const SAVE_DELAY_MS = 4000;
+const LID_RETRY_MS = 30 * 60 * 1000;
 // מדיה (תמונה, סרטון, מדבקה): עוברת בחלקים בערוץ המוצפן. חלק = כפולה של 3, כדי שה-base64 יתחבר נקי
 export const MEDIA_PART = 3 * 349525; // ~1MB
 export const MAX_MEDIA_BYTES = 40 * 1024 * 1024;
@@ -394,6 +395,32 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
     delete d.chats[lid];
   }
 
+  // צ'אט שנשמר לפי מספר מוסתר (@lid) מגיע לאפליקציה בלי מספר, ואז אי אפשר למצוא אותו באנשי הקשר.
+  // מבקשים מ-Baileys את המספר האמיתי, ברקע ולכל צ'אט לכל היותר פעם בחצי שעה
+  const lidTried = new Map(); // phone|lid -> זמן הניסיון האחרון
+  function resolveLids(phone) {
+    const sock = ownSock(phone);
+    const mapping = sock?.signalRepository?.lidMapping;
+    if (typeof mapping?.getPNForLID !== "function") return;
+    const d = data(phone);
+    for (const lid of Object.keys(d.chats)) {
+      if (!lid.endsWith("@lid") || d.aliases[lid]) continue;
+      const k = `${phone}|${lid}`;
+      if (now() - (lidTried.get(k) || 0) < LID_RETRY_MS) continue;
+      lidTried.set(k, now());
+      Promise.resolve()
+        .then(() => mapping.getPNForLID(lid))
+        .then((found) => {
+          const pn = privateJid(found);
+          if (!pn?.endsWith("@s.whatsapp.net") || pn.startsWith(`${phone}@`)) return;
+          if (drivers.get(phone) !== d || !d.chats[lid]) return;
+          link(d, lid, pn);
+          changed(phone);
+        })
+        .catch(() => {});
+    }
+  }
+
   function dropOldThumbs(chat) {
     const end = chat.messages.length - THUMB_MESSAGES;
     for (let i = 0; i < end; i++) {
@@ -691,6 +718,7 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
         });
       }
       if (!keys.has(device.id)) throw new AppError(410, "החיבור לצ'אטים בוטל");
+      resolveLids(phone);
       const d = data(phone);
       let id = String(args.chat || "");
       id = d.aliases[id] || id;
