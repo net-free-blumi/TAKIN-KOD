@@ -449,7 +449,8 @@ async function sendWhatsAppClaim(info, phone, { claimText = "תן", privateOnly 
   if (isDriveBot) {
     // יש קישור וואטסאפ: שולחים בדיוק את הטקסט שבקישור. אין, ויש רק קישור טלגרם (t.me/<bot>?start=...):
     // שולחים בטלגרם של הנהג בדיוק את מה שהקישור שולח (/start ...). לא ממציאים פקודה
-    const tg = /(?:https?:\/\/)?t\.me\/([A-Za-z0-9_]+bot)\?start=([^&\s]+)/i.exec(rawText);
+    // הפרמטר של start בטלגרם הוא רק אותיות באנגלית, ספרות, _ ו-- (עד 64). כך סימני הדגשה או פיסוק שנדבקו לקישור בהודעה לא נשלחים לבוט
+    const tg = /(?:https?:\/\/)?t\.me\/([A-Za-z0-9_]+bot)\?start=([A-Za-z0-9_-]{1,64})/i.exec(rawText);
     if (!route.drivebotCommand && tg) {
       result.drivebotUrl = `https://t.me/${tg[1]}?start=${tg[2]}`;
       const r = await sendTelegramBotStart(phone, tg[1], tg[2]).catch(() => ({ ok: false }));

@@ -729,6 +729,18 @@ export function telegramButtonsOf(markup) {
   return out.length ? out : undefined;
 }
 
+// הסדרן אישר: הבוט שולח קישור וואטסאפ לסדרן (בטקסט, בקישור מוסתר או בכפתור). המספר שלו, לצ'אט באפליקציה
+export function whatsappPhoneOf(message) {
+  const urls = [String(message?.message || message?.text || "")];
+  for (const e of message?.entities || []) if (e?.url) urls.push(String(e.url));
+  for (const row of message?.replyMarkup?.rows || []) for (const b of row?.buttons || []) if (b?.url) urls.push(String(b.url));
+  for (const u of urls) {
+    const m = /(?:wa\.me\/|api\.whatsapp\.com\/send\/?\?phone=|whatsapp:\/\/send\?phone=)\+?(\d{9,15})/i.exec(u);
+    if (m) return m[1].startsWith("0") ? `972${m[1].slice(1)}` : m[1];
+  }
+  return undefined;
+}
+
 function botChatText(message) {
   const text = String(message?.message || message?.text || "").trim();
   if (text) return text;
@@ -760,6 +772,7 @@ async function handleBotChatMessage(client, driverPhone, message, kind) {
       at: msgDateSec ? msgDateSec * 1000 : Date.now(),
       text: botChatText(message),
       buttons: telegramButtonsOf(message.replyMarkup),
+      wa: whatsappPhoneOf(message),
     });
   } catch (e) {
     console.log(`⚠️ [טלגרם נהג ${cleanPhone(driverPhone)}] הודעה מבוט לא נקלטה לאפליקציה: ${e?.message}`);
@@ -1251,7 +1264,7 @@ export async function claimTelegramRide(driverPhone, alertInfo) {
           console.log(`🎯 [תפיסת טלגרם נהג ${p}] זוהה כפתור URL: "${chosenBtn.text}" -> ${btnUrl}`);
 
           // בדיקה האם הקישור הוא קישור Deep Link של בוט טלגרם (t.me/<bot>?start=<payload>)
-          const botStartMatch = btnUrl.match(/(?:t\.me\/|tg:\/\/resolve\?domain=)([^/?#&]+).*?[?&]start=([^&#]+)/i);
+          const botStartMatch = btnUrl.match(/(?:t\.me\/|tg:\/\/resolve\?domain=)([^/?#&]+).*?[?&]start=([A-Za-z0-9_-]{1,64})/i);
           if (botStartMatch) {
             const botUsername = botStartMatch[1];
             const startPayload = botStartMatch[2];

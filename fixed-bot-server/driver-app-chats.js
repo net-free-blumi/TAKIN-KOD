@@ -664,6 +664,8 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
       if (msgId === "t0") return false;
       const text = String(event.text ?? "").slice(0, MAX_TEXT);
       const buttons = cleanTelegramButtons(event.buttons);
+      // קישור וואטסאפ לסדרן בהודעה של הבוט = הסדרן אישר ויפנה בוואטסאפ
+      const wa = /^\d{9,15}$/.test(String(event.wa || "")) ? String(event.wa) : undefined;
       const at = Number(event.at) || now();
 
       if (kind === "start") {
@@ -694,6 +696,7 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
         if (text) existing.text = text;
         if (buttons) existing.buttons = buttons;
         else delete existing.buttons;
+        if (wa && !me) existing.wa = wa;
         if (!textChanged && before === JSON.stringify(existing.buttons || null)) return false;
         if (!me) existing.phones = findPhones(existing.text);
         // הבוט עדכן את ההודעה (למשל "הנסיעה עברה לנהג אחר"): כמו הודעה חדשה
@@ -711,6 +714,7 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
       const entry = { id: msgId, me, at, text: text || "📎" };
       if (me) entry.status = 1;
       if (buttons) entry.buttons = buttons;
+      if (wa && !me) entry.wa = wa;
       if (!me) {
         const phones = findPhones(entry.text);
         if (phones.length) entry.phones = phones;

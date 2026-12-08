@@ -149,6 +149,12 @@ test("טלגרם: הבוט עדכן את ההודעה (עברה לנהג אחר)
     assert.equal(last.text, "❌ הנסיעה עברה לנהג אחר");
     assert.equal(last.buttons, undefined, "הכפתורים ירדו כמו בטלגרם");
     assert.equal(sync.body.chats[0].unread, 1);
+    // הסדרן אישר: קישור וואטסאפ נשמר בהודעה
+    env.chats.telegramEvent(PHONE, { kind: "message", bot: "RiderBot", id: 20, text: "✅ הסדרן התחיל איתך שיחה בפרטי", wa: "972521112222" });
+    env.chats.telegramEvent(PHONE, { kind: "message", bot: "RiderBot", id: 21, text: "x", wa: "abc" });
+    const after = await env.op("sync", { rev: 0, chat: "tg:riderbot" });
+    assert.equal(after.body.chat.messages.find((m) => m.id === "t20").wa, "972521112222");
+    assert.equal(after.body.chat.messages.find((m) => m.id === "t21").wa, undefined);
     // עריכה של הודעה שלא שמורה: כלום
     assert.equal(env.chats.telegramEvent(PHONE, { kind: "edit", bot: "RiderBot", id: 99, text: "x" }), false);
   } finally {

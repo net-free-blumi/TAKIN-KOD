@@ -811,7 +811,21 @@ window.createChats = function createChats(ctx) {
           () => native.openPoint(message.location.lat, message.location.lng), 'call')
         : null,
       h('div', { className: 'bubble-time' }, clock(message.at), message.me ? ticks(message.status || 0) : null),
-      message.buttons ? tgButtons(message) : null);
+      message.buttons ? tgButtons(message) : null,
+      message.wa ? approvedBox(message.wa) : null);
+  }
+
+  // הבוט שלח קישור וואטסאפ לסדרן = הסדרן אישר. הסדרן פונה בוואטסאפ, והשיחה מגיעה לצ'אטים כאן
+  function approvedBox(phone) {
+    const open = () => {
+      const chat = s.list.find((c) => c.phone === phone);
+      if (chat) show(chat.id);
+      else native.whatsapp(phone);
+    };
+    return h('div', { className: 'tg-approved' },
+      h('strong', null, '🎉 הסדרן אישר לך'),
+      h('span', null, 'הוא פונה אליך בוואטסאפ, והשיחה תופיע כאן בצ\'אטים'),
+      button([icon('chat'), h('span', null, ' לצ\'אט עם הסדרן')], open, 'tg-approved-go'));
   }
 
   // הכפתורים של בוט הטלגרם, כמו בטלגרם. נשלח רק כשהנהג לוחץ
@@ -992,6 +1006,21 @@ window.createChats = function createChats(ctx) {
       el.onmousedown = (event) => event.preventDefault();
       return el;
     };
+    // טלגרם: זמן הגעה בלחיצה אחת. נשלח רק כשהנהג לוחץ
+    const etaKey = (minutes) => {
+      const text = `${minutes} דקות`;
+      const el = button([h('b', null, String(minutes)), h('span', null, 'דק\'')], async () => {
+        try {
+          await sendText(text, false);
+          toast(`נשלח: ${text}`);
+        } catch (err) {
+          toast(err.message || 'לא נשלח');
+        }
+      }, 'quick-key eta', text);
+      el.onmousedown = (event) => event.preventDefault();
+      return el;
+    };
+    const etaKeys = h('div', { className: 'quick-keys tg-eta' }, [3, 5, 7, 10, 15].map(etaKey));
     // הסדר שביקשו: ק, מ, ס
     const quickKeys = h('div', { className: 'quick-keys' },
       quick('ק', 'קיבלתי'),
@@ -1020,7 +1049,7 @@ window.createChats = function createChats(ctx) {
           const chat = current();
           if (chat) hideSheet(chat);
         }, 'plain', 'מחק מהרשימה')),
-      parts.note, parts.customer, parts.thread, parts.smart, parts.quote, tg ? null : quickKeys,
+      parts.note, parts.customer, parts.thread, parts.smart, parts.quote, tg ? etaKeys : quickKeys,
       parts.recorder, parts.composer);
   }
 

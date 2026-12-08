@@ -77,5 +77,14 @@ await tm.pollTelegramOnce(pollClient, A, st);
 check("סריקה: צ'אט עם בוט פעיל נקרא", events.length === 1 && events[0].text === "הנסיעה שלך! 🎉");
 check("סריקה: בוט שלא ביקשת ממנו לא נקרא", !events.some((e) => e.bot === "OtherBot"));
 
+// 5. הסדרן אישר: קישור וואטסאפ לסדרן (בטקסט, מוסתר, או בכפתור)
+check("wa.me בטקסט", tm.whatsappPhoneOf({ message: "הסדרן התחיל איתך שיחה בפרטי https://wa.me/972521112222" }) === "972521112222");
+check("קישור מוסתר", tm.whatsappPhoneOf({ message: "לחץ כאן", entities: [{ url: "https://api.whatsapp.com/send?phone=0521112222&text=x" }] }) === "972521112222");
+check("כפתור קישור", tm.whatsappPhoneOf({ message: "x", replyMarkup: { rows: [{ buttons: [{ text: "וואטסאפ", url: "https://wa.me/+972521112222" }] }] } }) === "972521112222");
+check("בלי קישור", tm.whatsappPhoneOf({ message: "תוך כמה זמן?" }) === undefined);
+events.length = 0;
+await handle(client({ 55: BOT }), pm(55, "✅ הסדרן התחיל איתך שיחה בפרטי", { entities: [{ url: "https://wa.me/972521112222" }] }));
+check("האישור עובר לאפליקציה עם המספר של הסדרן", events[0]?.wa === "972521112222");
+
 console.log(failed ? `\n❌ ${failed} נכשלו` : "\n✅ הכול עבר");
 process.exit(failed ? 1 : 0);
