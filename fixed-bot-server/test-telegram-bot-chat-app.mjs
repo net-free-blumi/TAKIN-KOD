@@ -179,6 +179,19 @@ test("טלגרם: \"תן\" בפרטי לסדרן בקבוצת טלגרם פות�
   }
 });
 
+test("טלגרם: פתיחה מ-/start או בלי מזהה (לחיצה על כפתור בקבוצה)", async () => {
+  const env = pairChats({ telegram: telegramFake() });
+  try {
+    assert.equal(env.chats.telegramEvent(PHONE, { kind: "start", bot: "riderbot_il_bot", id: 5, text: "/start r_1" }), true);
+    assert.equal(env.chats.telegramEvent(PHONE, { kind: "start", bot: "otherbot", at: 1000, text: "🚕 לחצת" }), true);
+    const sync = await env.op("sync", { rev: 0, chat: "tg:riderbot_il_bot" });
+    assert.equal(sync.body.chat.messages[0].text, "🚕 ביקשת את הנסיעה");
+    assert.ok(sync.body.chats.some((c) => c.id === "tg:otherbot"));
+  } finally {
+    env.done();
+  }
+});
+
 for (const [name, fn] of tests) {
   try {
     await fn();
