@@ -725,3 +725,5 @@ button.voice-play .icon { width: 22px; height: 22px; fill: currentColor; }
 .setup-later { text-align: center; font-size: .85rem; }
 .confirm-manual { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line, rgba(0,0,0,.08)); }
 .confirm-manual p { margin: 0; font-size: .9rem; }
+.setup { position: relative; }
+.setup-skip { position: absolute; top: 16px; inset-inline-end: 20px; padding: 4px 8px; }

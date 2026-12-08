@@ -355,6 +355,8 @@
     const items = setupItems();
     const left = items.filter((item) => !item.done).length;
     root.replaceChildren(h('div', { className: 'setup' },
+      // דילוג קטן למעלה, בלי לגלול עד הסוף
+      left ? button('דלג', () => finishSetup(), 'link setup-skip') : null,
       h('div', { className: 'mark' }, icon('car')),
       h('h1', null, left ? 'כמה אישורים, ומתחילים' : 'הכול מוכן!'),
       h('p', { className: 'muted' }, left
