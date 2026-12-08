@@ -123,6 +123,9 @@ import {
   setTelegramSystemCallbacks,
   claimTelegramRide,
   sendTelegramBotStart,
+  sendTelegramBotText,
+  pressTelegramBotButton,
+  markTelegramBotRead,
   hasPendingTelegramVerification,
   sendRideAlertToTelegram,
   getTelegramDialogs,
@@ -4041,6 +4044,10 @@ const driverApp = createDriverApp({
     verify: (phone, code, password) => verifyTelegramCode(phone, code || null, password).then((r) => telegramLinkedNotice(phone, r)),
     disconnect: (phone) => disconnectTelegram(phone),
     botLink: (phone) => getBotLinkStatus(phone),
+    // צ'אט עם בוט של תחנה באפליקציה: רק מה שהנהג שולח או לוחץ
+    botSend: (phone, bot, text) => sendTelegramBotText(phone, bot, text),
+    botPress: (phone, bot, msgId, row, col) => pressTelegramBotButton(phone, bot, msgId, row, col),
+    botRead: (phone, bot) => markTelegramBotRead(phone, bot),
   },
   // מדריך הטלגרם עם הקישור האישי לבוט, ישירות למספר של הנהג
   sendTelegramGuide: async (phone) => {
@@ -4430,6 +4437,9 @@ async function boot() {
     filterRide: driverApp.filterRide,
     // חלון הקבוצה באפליקציה: גם הודעות מקבוצות טלגרם
     groupMessage: driverApp.groupMessage,
+    // שיחה עם בוט של תחנה (אחרי "ת" על נסיעה עם קישור טלגרם): לצ'אטים באפליקציה
+    botChat: driverApp.botChat,
+    botChatActive: driverApp.botChatActive,
     deliverRideAlert,
     cleanSpamFromRide,
     detectNonRide,

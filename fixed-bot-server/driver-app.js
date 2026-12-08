@@ -177,6 +177,8 @@ export function createDriverApp({
     // הודעות פרטיות רק בזמן חיפוש או הפצה, אלא אם הנהג ביקש לקבל תמיד
     acceptPrivate: (phone) => store.driver(phone).chatsAnytime === true || Boolean(getSearch().get(phone)?.active) || publishActive(phone),
     extraOps: telegramOps,
+    // צ'אט עם בוט של תחנה בטלגרם: שליחה ולחיצה מהטלגרם של הנהג, רק כשהנהג שולח
+    telegram: telegram?.botSend ? { send: telegram.botSend, press: telegram.botPress, read: telegram.botRead } : null,
     onError,
     now,
   });
@@ -1201,5 +1203,15 @@ export function createDriverApp({
     for (const waiter of [...waiters.values()]) if (waiter.phone === phone) waiter.finish();
   }
 
-  return { handle, addRide, linkAlert, moveRideGroup, supportChanged, markRequested, setOutcomeByAlert, feeInfoByAlert, setFeeByAlert, setDefaultFee, defaultFeeOf, monthStats, filterRide, dedupeMinutesOf, recentRides, ingestChats, groupMessage, publishEvent, publishChanged, shutdown, weekStats, isWeeklyOff, setWeeklyOff, getStyle, setStyle, styleState, favoritesOf, setFavorite, isFavorite, setGroupBlocked, dispatcherBlocksOf, blocksDispatchers, setDispatcherBlocked, preferredGroupsOf, setGroupPreferred, blockedGroupsOf: (p) => { const phone = normalizeMobile(p); return phone ? readFilters(store.driver(phone).filters).blockedGroups : []; } };
+  // מטלגרם: הודעה מבוט של תחנה / האם לקלוט ממנו עכשיו
+  const botChat = (p, event) => {
+    const phone = normalizeMobile(p);
+    return phone ? chats.telegramEvent(phone, event) : false;
+  };
+  const botChatActive = (p, bot) => {
+    const phone = normalizeMobile(p);
+    return phone ? chats.telegramActive(phone, bot) : false;
+  };
+
+  return { handle, botChat, botChatActive, addRide, linkAlert, moveRideGroup, supportChanged, markRequested, setOutcomeByAlert, feeInfoByAlert, setFeeByAlert, setDefaultFee, defaultFeeOf, monthStats, filterRide, dedupeMinutesOf, recentRides, ingestChats, groupMessage, publishEvent, publishChanged, shutdown, weekStats, isWeeklyOff, setWeeklyOff, getStyle, setStyle, styleState, favoritesOf, setFavorite, isFavorite, setGroupBlocked, dispatcherBlocksOf, blocksDispatchers, setDispatcherBlocked, preferredGroupsOf, setGroupPreferred, blockedGroupsOf: (p) => { const phone = normalizeMobile(p); return phone ? readFilters(store.driver(phone).filters).blockedGroups : []; } };
 }

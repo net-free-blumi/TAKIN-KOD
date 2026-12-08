@@ -728,3 +728,22 @@ button.voice-play .icon { width: 22px; height: 22px; fill: currentColor; }
 .setup { position: relative; }
 .setup-skip { position: absolute; top: 16px; inset-inline-end: 20px; padding: 4px 8px; }
 .whats-new { min-height: 0; padding: 0; font-size: inherit; }
+/* צ'אט עם בוט של תחנה בטלגרם: כחול של טלגרם, שלא יתבלבל עם הסדרנים בוואטסאפ */
+.avatar.tg { background: var(--tg); color: var(--tg-text); font-size: 1.4rem; }
+.chat-row.tg { background: color-mix(in srgb, var(--tg) 9%, var(--bg)); box-shadow: inset -4px 0 0 var(--tg); }
+.chat-row.tg strong { color: var(--tg); }
+.tg-tag {
+  flex: none; margin-inline-start: 6px; padding: 1px 7px; border-radius: 9px;
+  background: var(--tg); color: var(--tg-text); font-size: .7rem; font-weight: bold; white-space: nowrap;
+}
+.thread-head.tg { background: var(--tg); color: var(--tg-text); }
+.chat-page.tg .bubble.in { border-inline-start: 3px solid var(--tg); }
+.tg-buttons { display: flex; flex-direction: column; gap: 5px; margin-top: 6px; }
+.tg-row { display: flex; gap: 5px; }
+button.tg-button {
+  flex: 1; min-height: 40px; padding: 4px 8px; border: 0; border-radius: 8px;
+  background: color-mix(in srgb, var(--tg) 16%, var(--bg)); color: var(--tg); font-weight: bold; font-size: .92rem; white-space: nowrap;
+}
+.chat-page.tg .bubble:has(.tg-buttons) { min-width: min(82%, 280px); }
+.chat-page.tg .composer button.send { background: var(--tg); }
+button.tg-button.busy { opacity: .5; }

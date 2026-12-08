@@ -64,6 +64,9 @@ let systemCallbacks = {
   deduper: { check: () => ({ duplicate: false }) },
   loadUsersData: () => ({ approvedUsers: [] }),
   saveUsersData: () => {},
+  // צ'אט באפליקציה עם בוט של תחנה: (phone, event) -> נשמר? / (phone, bot) -> לקלוט ממנו עכשיו?
+  botChat: () => false,
+  botChatActive: () => false,
 };
 
 export function setTelegramSystemCallbacks(cbs) {
@@ -520,6 +523,11 @@ async function handleIncomingTelegramMessage(client, driverPhone, message, sourc
       return; // כבר עובד במאזין המקביל או בסריקה
     }
     bumpTgStat(driverPhone, sourceEvent === "poll" ? "poll" : "push");
+    // צ'אט פרטי (בוט של תחנה שהנהג ביקש ממנו נסיעה מהאפליקציה): לא נסיעה, אלא שיחה לאפליקציה
+    if (isPrivatePeer(peer)) {
+      await handleBotChatMessage(client, driverPhone, message, "message");
+      return bumpTgStat(driverPhone, "notGroup");
+    }
     if (text.length < 5) return bumpTgStat(driverPhone, "short");
 
     // בדיקה האם לנהג זה יש חיפוש פעיל
@@ -686,6 +694,120 @@ async function handleIncomingTelegramMessage(client, driverPhone, message, sourc
 }
 
 // חילוץ כל ההודעות מכל עדכון טלגרם אפשרי (כולל חבילות ערוצים מרוכזות: Updates, UpdatesCombined וכו')
+
+// ==========================================
+// 4.5. צ'אט עם בוט של תחנה (נסיעה עם קישור t.me/<בוט>?start=...)
+// אחרי "ת" באפליקציה הבוט שואל בפרטי (למשל זמן הגעה). ההודעות מוצגות בצ'אטים באפליקציה,
+// והנהג עונה משם. שום דבר לא נשלח לבוט בלי שהנהג שלח או לחץ
+// ==========================================
+export function isPrivatePeer(peer) {
+  if (!peer) return false;
+  if (peer.className) return peer.className === "PeerUser";
+  return Boolean(peer.userId) && !peer.channelId && !peer.chatId;
+}
+
+// כפתורים בהודעה של בוט: רק כפתורי callback וכפתורי מקלדת עם טקסט. בלי קישורים, ובלי שיתוף טלפון / מיקום
+export function telegramButtonsOf(markup) {
+  const rows = markup?.rows;
+  if (!Array.isArray(rows)) return undefined;
+  const isInline = markup.className ? markup.className === "ReplyInlineMarkup" : rows.some((r) => (r.buttons || []).some((b) => b?.data));
+  const out = [];
+  rows.forEach((row, r) => {
+    const list = [];
+    (row?.buttons || []).forEach((b, c) => {
+      const t = String(b?.text || "").trim();
+      if (!t) return;
+      const cls = String(b?.className || "");
+      if (isInline) {
+        if (b.data && (!cls || cls === "KeyboardButtonCallback")) list.push({ t, k: "c", r, c });
+      } else if (!cls || cls === "KeyboardButton") {
+        list.push({ t, k: "k", r, c });
+      }
+    });
+    if (list.length) out.push(list);
+  });
+  return out.length ? out : undefined;
+}
+
+function botChatText(message) {
+  const text = String(message?.message || message?.text || "").trim();
+  if (text) return text;
+  if (message?.media) return message.media.className === "MessageMediaPhoto" ? "📷 תמונה" : "📎 קובץ";
+  return "";
+}
+
+async function botEntityOf(client, message) {
+  const peer = message?.peerId;
+  try {
+    const user = await client.getEntity(peer);
+    if (user?.bot && user.username) return user;
+  } catch {}
+  return null;
+}
+
+async function handleBotChatMessage(client, driverPhone, message, kind) {
+  try {
+    const bot = await botEntityOf(client, message);
+    if (!bot) return;
+    const msgDateSec = Number(message.date) || 0;
+    if (kind === "message" && msgDateSec && Date.now() / 1000 - msgDateSec > 3 * 60 * 60) return;
+    systemCallbacks.botChat(cleanPhone(driverPhone), {
+      kind,
+      bot: bot.username,
+      name: [bot.firstName, bot.lastName].filter(Boolean).join(" ") || bot.username,
+      id: message.id,
+      me: Boolean(message.out),
+      at: msgDateSec ? msgDateSec * 1000 : Date.now(),
+      text: botChatText(message),
+      buttons: telegramButtonsOf(message.replyMarkup),
+    });
+  } catch (e) {
+    console.log(`⚠️ [טלגרם נהג ${cleanPhone(driverPhone)}] הודעה מבוט לא נקלטה לאפליקציה: ${e?.message}`);
+  }
+}
+
+function connectedClient(driverPhone) {
+  const client = activeTelegramClients.get(cleanPhone(driverPhone));
+  return client && client.connected !== false ? client : null;
+}
+
+// הנהג כתב באפליקציה בצ'אט עם הבוט: נשלח מהטלגרם שלו
+export async function sendTelegramBotText(driverPhone, botUsername, text) {
+  const client = connectedClient(driverPhone);
+  if (!client) return { ok: false, reason: "הטלגרם שלך לא מחובר כרגע" };
+  const sent = await client.sendMessage(botUsername, { message: String(text) });
+  return { ok: true, id: sent?.id, at: (Number(sent?.date) || 0) * 1000 || Date.now() };
+}
+
+// הנהג לחץ באפליקציה על כפתור של הבוט: אותה לחיצה בדיוק כמו בטלגרם
+export async function pressTelegramBotButton(driverPhone, botUsername, msgId, row, col) {
+  const client = connectedClient(driverPhone);
+  if (!client) return { ok: false, reason: "הטלגרם שלך לא מחובר כרגע" };
+  const msgs = await client.getMessages(botUsername, { ids: [Number(msgId)] });
+  const msg = msgs?.[0];
+  const btn = msg?.replyMarkup?.rows?.[row]?.buttons?.[col];
+  const allowed = telegramButtonsOf(msg?.replyMarkup)?.flat().find((b) => b.r === row && b.c === col);
+  if (!btn || !allowed) return { ok: false, reason: "הכפתור כבר לא קיים בהודעה" };
+  if (allowed.k === "k") {
+    const sent = await client.sendMessage(botUsername, { message: allowed.t });
+    return { ok: true, id: sent?.id, at: (Number(sent?.date) || 0) * 1000 || Date.now(), text: allowed.t };
+  }
+  const { Api } = await import("telegram");
+  try {
+    const answer = await client.invoke(new Api.messages.GetBotCallbackAnswer({ peer: botUsername, msgId: msg.id, data: btn.data }));
+    return { ok: true, answer: answer?.message || "" };
+  } catch (e) {
+    // הבוט לא ענה על הלחיצה עצמה (רק עדכן את ההודעה): הלחיצה עברה
+    if (/BOT_RESPONSE_TIMEOUT|timeout/i.test(String(e?.errorMessage || e?.message))) return { ok: true, answer: "" };
+    throw e;
+  }
+}
+
+export async function markTelegramBotRead(driverPhone, botUsername) {
+  const client = connectedClient(driverPhone);
+  if (client) await client.markAsRead(botUsername).catch(() => {});
+}
+
 function extractMessagesFromTelegramUpdate(update) {
   const list = [];
   if (!update) return list;
@@ -719,6 +841,11 @@ async function attachTelegramMessageListener(client, driverPhone) {
   // חיוני לערוצים כמו "כל הנסיעות" (2.7K מנויים) שנשלחים בעדכונים מרוכזים ב-MTProto
   client.addEventHandler(async (update) => {
     try {
+      // הבוט של התחנה עדכן הודעה בפרטי (למשל "הנסיעה שלך" / "עברה לנהג אחר")
+      if (update?.className === "UpdateEditMessage" && isPrivatePeer(update.message?.peerId)) {
+        await handleBotChatMessage(client, driverPhone, update.message, "edit");
+        return;
+      }
       const msgs = extractMessagesFromTelegramUpdate(update);
       for (const msg of msgs) {
         await handleIncomingTelegramMessage(client, driverPhone, msg, "raw_channel_update");
@@ -784,15 +911,20 @@ export async function pollTelegramOnce(client, driverPhone, st) {
   const dialogs = await client.getDialogs({ limit: 100 });
   let fetched = 0;
   for (const d of dialogs || []) {
-    if (!(d?.isGroup || d?.isChannel)) continue;
-    const key = telegramGroupKey(d.id);
+    // צ'אט פרטי עם בוט של תחנה שהנהג פעיל בו באפליקציה: גם הוא נסרק, אם push פספס
+    const botName = d?.isUser && d.entity?.bot ? d.entity.username : null;
+    if (botName && !systemCallbacks.botChatActive(p, botName)) continue;
+    if (!botName && !(d?.isGroup || d?.isChannel)) continue;
+    const key = botName ? `bot:${botName.toLowerCase()}` : telegramGroupKey(d.id);
     const top = Number(d.message?.id) || 0;
     if (!key || !top) continue;
-    const prev = st.lastTop.get(key);
+    let prev = st.lastTop.get(key);
     st.lastTop.set(key, top);
+    // בוט: הצ'אט נפתח עכשיו באפליקציה. נקראות גם ההודעות האחרונות (כפילות נבלעת לפי המזהה)
+    if (prev === undefined && botName) prev = Math.max(0, top - 6);
     // פעם ראשונה שרואים את הקבוצה: רק נקודת התחלה, בלי לשלוח הודעות ישנות
     if (prev === undefined || top <= prev) continue;
-    if (isBotAlertGroupTitle(d.title || d.name)) continue;
+    if (!botName && isBotAlertGroupTitle(d.title || d.name)) continue;
     if (fetched >= TG_POLL_MAX_FETCH) {
       st.lastTop.set(key, prev); // ייקרא בסבב הבא
       continue;
@@ -1220,6 +1352,22 @@ export const __tgTest = { handleIncomingTelegramMessage };
 export async function sendTelegramBotStart(driverPhone, botUsername, payload) {
   const client = activeTelegramClients.get(cleanPhone(driverPhone));
   if (!client || !client.connected) return { ok: false, reason: "הטלגרם של הנהג לא מחובר" };
-  await client.sendMessage(botUsername, { message: `/start ${payload}` });
+  // הצ'אט עם הבוט נפתח באפליקציה לפני השליחה, כדי שהתשובה הראשונה של הבוט לא תפוספס
+  let name = botUsername;
+  try {
+    const ent = await client.getEntity(botUsername);
+    name = [ent?.firstName, ent?.lastName].filter(Boolean).join(" ") || botUsername;
+  } catch {}
+  const sent = await client.sendMessage(botUsername, { message: `/start ${payload}` });
+  try {
+    systemCallbacks.botChat(cleanPhone(driverPhone), {
+      kind: "start",
+      bot: botUsername,
+      name,
+      id: sent?.id,
+      at: (Number(sent?.date) || 0) * 1000 || Date.now(),
+      text: "🚕 ביקשת את הנסיעה (ת)",
+    });
+  } catch {}
   return { ok: true };
 }
