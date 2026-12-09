@@ -162,6 +162,12 @@ test("טלגרם: הבוט עדכן את ההודעה (עברה לנהג אחר)
     env.chats.telegramEvent(PHONE, { kind: "message", bot: "RiderBot", id: 22, text: "אישר", wa: "0521113333" });
     const local = (await env.op("sync", { rev: 0 })).body.chats.find((c) => c.phone === "972521113333");
     assert.ok(local, "מספר מקומי (05x) הופך למזהה של וואטסאפ");
+    // הכפתור של הבוט לוואטסאפ של הסדרן יורד (במקומו "לצ'אט עם הסדרן" שנפתח באפליקציה). כפתורים אחרים נשארים
+    env.chats.telegramEvent(PHONE, { kind: "message", bot: "RiderBot", id: 23, text: "הסדרן אישר", wa: "972521114444",
+      buttons: [[{ t: "💬 צ'אט עם הסדרן", k: "u", u: "https://wa.me/972521114444", r: 0, c: 0 }], [{ t: "🚀 שדרג", k: "u", u: "https://example.com/x", r: 1, c: 0 }]] });
+    const t23 = (await env.op("sync", { rev: 0, chat: "tg:riderbot" })).body.chat.messages.find((m) => m.id === "t23");
+    assert.deepEqual(t23.buttons.flat().map((b) => b.t), ["🚀 שדרג"]);
+    assert.equal(t23.wa, "972521114444");
     // עריכה של הודעה שלא שמורה: כלום
     assert.equal(env.chats.telegramEvent(PHONE, { kind: "edit", bot: "RiderBot", id: 99, text: "x" }), false);
   } finally {
