@@ -192,6 +192,43 @@ test("טלגרם: פתיחה מ-/start או בלי מזהה (לחיצה על כ�
   }
 });
 
+test("הסתרת צ'אט מההגדרות: וואטסאפ וטלגרם לא מגיעים לאפליקציה בכלל, ואפשר להחזיר", async () => {
+  let rings = 0;
+  const env = pairChats({ telegram: telegramFake(), acceptPrivate: () => true, onIncoming: () => rings++ });
+  try {
+    const at = Math.floor(Date.now() / 1000);
+    const wa = (id, text) => env.chats.ingest(env.sock, { type: "notify", messages: [{ key: { id, remoteJid: "972500000000@s.whatsapp.net", fromMe: false }, message: { conversation: text }, messageTimestamp: at }] }, PHONE);
+    wa("W1", "נסיעה: שמש ים 70");
+    assert.ok((await env.op("sync", { rev: 0 })).body.chats.some((c) => c.id === "972500000000@s.whatsapp.net"));
+    env.chats.telegramEvent(PHONE, { kind: "message", bot: "u777", name: "בוט נסיעות", id: 5, text: "נסיעה חדשה" });
+
+    const hidWa = await env.op("hideChat", { chat: "972500000000@s.whatsapp.net", name: "הבוט" });
+    assert.equal(hidWa.status, 200, JSON.stringify(hidWa.body));
+    await env.op("hideChat", { chat: "tg:u777" });
+    const ringsBefore = rings;
+    wa("W2", "עוד נסיעה");
+    assert.equal(env.chats.telegramEvent(PHONE, { kind: "message", bot: "u777", id: 6, text: "עוד נסיעה" }), false);
+    assert.equal(rings, ringsBefore, "בלי התראה מצ'אט מוסתר");
+    let sync = await env.op("sync", { rev: 0 });
+    assert.ok(!sync.body.chats.some((c) => c.id === "972500000000@s.whatsapp.net" || c.id === "tg:u777"));
+    assert.deepEqual(sync.body.hidden.map((x) => [x.id, x.name]).sort(), [["972500000000@s.whatsapp.net", "הבוט"], ["tg:u777", "בוט נסיעות"]]);
+
+    // הנהג ביקש נסיעה מבוט מוסתר: השיחה הזו כן מוצגת
+    await env.op("hideChat", { chat: "tg:riderbot", name: "ריידר" });
+    assert.equal(env.chats.telegramEvent(PHONE, { kind: "start", bot: "RiderBot", id: 10 }), true);
+    assert.equal(env.chats.telegramEvent(PHONE, { kind: "message", bot: "RiderBot", id: 11, text: "זמן?" }), true);
+
+    // החזרה
+    await env.op("hideChat", { chat: "972500000000@s.whatsapp.net", on: false });
+    wa("W3", "נסיעה שלישית");
+    sync = await env.op("sync", { rev: 0 });
+    assert.ok(sync.body.chats.some((c) => c.id === "972500000000@s.whatsapp.net"));
+    assert.equal((await env.op("hideChat", { chat: "../x" })).status, 400);
+  } finally {
+    env.done();
+  }
+});
+
 for (const [name, fn] of tests) {
   try {
     await fn();

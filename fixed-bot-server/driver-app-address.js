@@ -530,15 +530,35 @@ export function rideWhen(text) {
   const joined = normalizeText(lines.join(" "));
   for (const line of lines) {
     const m = line.match(TIME);
-    if (m && !/\d{5,}/.test(line)) return { kind: "at", label: `${m[1].padStart(2, "0")}:${m[2]}` };
+    if (m && !/\d{5,}/.test(line)) {
+      // "עד 17.00 למסור": משלוח עד שעה, לא נסיעה בשעה
+      const until = new RegExp(`(?:^|\\s)עד\\s*${m[1]}[:.]${m[2]}`).test(line);
+      return { kind: "at", label: `${until ? "עד " : ""}${m[1].padStart(2, "0")}:${m[2]}` };
+    }
   }
   const inMin = lines.map((l) => l.match(/^(?:עוד\s+|בעוד\s+)?(\d{1,2})\s*(?:דק|דקות)/)).find(Boolean);
   if (inMin) return { kind: "in", label: `בעוד ${inMin[1]} דק'` };
-  if (/(?:^|\s)(מיידי|מידי|מידיי|מיידית|דחוף|עכשיו)(?:\s|$)/.test(joined)) return { kind: "now", label: "מיידי" };
+  // "יש 15" / "יש 15 דק'" / "עוד 10" / "תוך 20": הנסיעה בעוד כך וכך דקות (לא מיידי)
+  // המספר בסוף השורה או עם "דק'", כדי ש"יש 4 נוסעים" לא ייחשב
+  // ("תוך" לא: אצל סדרנים "בתוך רמה ד" = פנימי)
+  const hasMin = lines.map((l) => normalizeText(l).match(/(?:^|\s)(?:יש|עוד|בעוד)\s+(\d{1,2})(?:\s*(?:דק|דקות|דקה)(?=\s|$)|$)/)).find(Boolean);
+  if (hasMin && Number(hasMin[1]) >= 3 && Number(hasMin[1]) <= 90) return { kind: "in", label: `בעוד ${hasMin[1]} דק'` };
+  const hasWords = joined.match(/(?:^|\s)(?:יש|עוד|בעוד)\s+(רבע שעה|חצי שעה|שעה)(?=\s|$)/);
+  if (hasWords) return { kind: "in", label: `בעוד ${hasWords[1]}` };
+  // "נחת" / "בנחת" = לא דחוף, בדרך כלל משלוח שאפשר לעשות כשנוח. גובר על "מיידי" שלא נכתב
+  // אבל "נחת עכשיו" / "נוחת שדה" = מטוס נחת, נסיעה מהשדה (דחוף), לא "בנחת"
+  const flight = /(?:^|\s)(נחת עכשיו|נוחת|נחתה|נחיתה|לנחות|מטוס|מהמטוס|טיסה|שדה|נתבג)(?:\s|$)/.test(joined);
+  if (!flight && /(?:^|\s)(נחת|בנחת)(?:\s|$)/.test(joined)) return { kind: "calm", label: "נחת" };
+  // "ביט מיידי" = תשלום מיידי בביט, לא דחיפות
+  const urgent = joined.replace(/(?:^|\s)ביט (מיידי|מידי|מידיי|מיידית)(?=\s|$)/g, " ");
+  if (/(?:^|\s)(מיידי|מידי|מידיי|מיידית|דחוף|עכשיו)(?:\s|$)/.test(urgent)) return { kind: "now", label: "מיידי" };
   if (/(?:^|\s)זמן קצר(?:\s|$)/.test(joined)) return { kind: "soon", label: "זמן קצר" };
   // "יש זמן" רק כשהסדרן כתב את זה במפורש. "זמן" / "זמנים" לבד = הסדרן מחכה שתכתוב לו תוך כמה דקות תגיע (דחוף)
   if (/(?:^|\s)(יש זמן|יש זמנים|לא דחוף|שלא דחוף|לא לחוץ|שלא לחוץ)(?:\s|$)/.test(joined)) return { kind: "time", label: "יש זמן" };
+  if (/(?:^|\s)עד מחר(?:\s|$)/.test(joined)) return { kind: "calm", label: "נחת · עד מחר" };
   if (/(?:^|\s)(זמן|זמנים|זמןן|זמנים\?|זמן\?)(?:\s|$)/.test(joined)) return { kind: "eta", label: "שלח זמן הגעה" };
+  // "בחוץ": הנוסע כבר מחכה בחוץ
+  if (/(?:^|\s)בחוץ(?:\s|$)/.test(joined)) return { kind: "now", label: "מיידי · בחוץ" };
   if (/(?:^|\s)מחר(?:\s|$)/.test(joined)) return { kind: "later", label: "מחר" };
   // לא כתוב זמן: הנסיעה מיידית
   return lines.length ? { kind: "now", label: "מיידי", implied: true } : null;

@@ -585,6 +585,14 @@ final class Bridge {
         if (wa || tg || web) activity.runOnUiThread(() -> activity.openExternal(url));
     }
 
+    /** A page from a Telegram bot's button (a link or the bot's web app with the driver's sign-in): https only. */
+    @JavascriptInterface
+    public void openWeb(String url) {
+        if (url != null && url.length() <= 4096 && url.matches("https://[A-Za-z0-9.-]{3,100}([/?#]\\S*)?") && !url.matches("(?s).*[\\s<>\"].*")) {
+            activity.runOnUiThread(() -> activity.openExternal(url));
+        }
+    }
+
     /** The latest app from our own site, never another address. */
     @JavascriptInterface
     public void openUpdate() {

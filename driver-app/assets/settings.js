@@ -5,7 +5,7 @@ window.createSettings = function createSettings(ctx) {
   const { h, icon, button, toggle, segments, toast, sheet, closeSheet, native, api, local } = ctx;
   const TITLES = {
     filters: 'נסיעות וסינון', groups: 'קבוצות', claim: 'בקשת נסיעה', location: 'מיקום ומרחק',
-    speech: 'הקראה קולית', alerts: 'התראות', display: 'תצוגה', help: 'מדריכים', telegram: 'טלגרם', colors: 'צבעים', chatMute: 'התראות מצ\'אטים',
+    speech: 'הקראה קולית', alerts: 'התראות', display: 'תצוגה', help: 'מדריכים', telegram: 'טלגרם', colors: 'צבעים', chatMute: 'התראות מצ\'אטים', chatHide: 'צ\'אטים מוסתרים',
     tgGroups: 'קבוצות וערוצים בטלגרם', report: 'דיווח על תקלה', replies: 'תשובות מוכנות בצ\'אט',
     subscription: 'מנוי ותשלום', week: 'השבוע שלי', style: 'נוסח ההודעות', support: 'פנייה למנהל / דיווח על תקלה',
   };
@@ -754,6 +754,37 @@ window.createSettings = function createSettings(ctx) {
       ];
     },
 
+    // צ'אטים (וואטסאפ וטלגרם) שהנהג לא רוצה לראות באפליקציה בכלל, למשל הבוט ששולח לו את כל הנסיעות
+    chatHide() {
+      if (!ctx.chatsPaired()) return [h('p', { className: 'notice' }, 'קודם חבר את הצ\'אטים בלשונית וואטסאפ.')];
+      const hidden = ctx.hiddenChats();
+      const list = ctx.chatList();
+      const kind = (c) => (c.telegram ? '✈️ טלגרם' : '🟢 וואטסאפ');
+      const nameOf = (c) => String(c.name || (c.phone ? ctx.local(c.phone) : 'צ\'אט')).replace(/^✈️ טלגרם · /, '');
+      const act = (id, name, on) => async () => {
+        try {
+          await ctx.hideChat(id, name, on);
+          toast(on ? 'הוסתר. לא יגיע יותר לאפליקציה' : 'הוחזר. הודעות חדשות יופיעו שוב');
+          ctx.render();
+        } catch (err) {
+          toast(err.message || 'לא הצלחתי לשמור');
+        }
+      };
+      return [
+        h('p', { className: 'notice' }, 'צ\'אט מוסתר לא מופיע באפליקציה בכלל, בלי התראות. בוואטסאפ ובטלגרם עצמם לא משתנה כלום. אם תבקש נסיעה מבוט מוסתר, השיחה על הנסיעה הזו כן תופיע.'),
+        section(
+          h('h2', null, `מוסתרים (${hidden.length})`),
+          hidden.length
+            ? hidden.map((c) => item(`${nameOf(c) || c.id}`, kind(c), button('החזר', act(c.id, c.name, false), 'chip')))
+            : h('p', { className: 'muted' }, 'אין צ\'אטים מוסתרים.')),
+        section(
+          h('h2', null, 'להסתיר צ\'אט'),
+          list.length
+            ? list.map((c) => item(ctx.chatTitle(c).replace(/^✈️ טלגרם · /, ''), kind(c), button('🚫 הסתר', act(c.id, ctx.chatTitle(c), true), 'chip')))
+            : h('p', { className: 'muted' }, 'עוד אין צ\'אטים. הם יופיעו כאן כשיגיעו הודעות.')),
+      ];
+    },
+
     help() {
       const guide = (title, ...lines) => h('details', { className: 'guide' }, h('summary', null, title),
         h('ol', null, lines.map((line) => h('li', null, line))));
@@ -1143,6 +1174,10 @@ window.createSettings = function createSettings(ctx) {
         return [n ? `${n} תשובות` : 'בלי תשובות', r?.auto ? 'עם הצעות אוטומטיות' : ''].filter(Boolean).join(' · ');
       })()),
       link('colors', 'צבע לכל כפתור ולנסיעות טלגרם'),
+      ctx.chatsPaired() ? link('chatHide', (() => {
+        const n = ctx.hiddenChats().length;
+        return n ? `${n} מוסתרים · וואטסאפ וטלגרם` : 'בוטים וצ\'אטים שלא תראה באפליקציה';
+      })()) : null,
       me?.features?.style ? link('style', 'איך נראות ההתראות והנסיעות שאתה מפיץ') : null,
       head('חיבורים וחשבון'),
       button([

@@ -737,7 +737,9 @@
     sheet(rideCard(ride, { full: true }), button('סגור', closeSheet, 'link wide'));
   }
 
-  const WHEN_ICON = { at: '⏰', now: '⚡', eta: '⚡', soon: '⏳', in: '⏳', time: '🕐', later: '📅' };
+  const WHEN_ICON = { at: '⏰', now: '⚡', eta: '⚡', soon: '⏳', in: '⏳', time: '🕐', calm: '🐢', later: '📅' };
+  // משלוח (שקית, קרטון, חבילה): תגית בולטת ליד הזמן
+  const isDelivery = (ride) => Array.isArray(ride.speech?.extras) && ride.speech.extras.includes('משלוח');
 
   // הכותרת: "פנימי שמש" קטן, ומתחת בגדול מאיפה לאן. בין ערים: הערים בגדול והכתובות מתחת
   function headlineOf(ride) {
@@ -827,7 +829,11 @@
           head || h('div', { className: 'route' }, route),
           price ? h('div', { className: 'price' }, `₪${price}`) : null)
         : null,
-      checked && ride.when && live ? h('div', { className: `when ${ride.whenKind || ''}` }, WHEN_ICON[ride.whenKind] || '🕐', ` ${ride.when}`) : null,
+      checked && live && (ride.when || isDelivery(ride))
+        ? h('div', { className: 'when-row' },
+          isDelivery(ride) ? h('div', { className: 'when delivery' }, '📦 משלוח') : null,
+          ride.when && !(isDelivery(ride) && ride.whenKind === 'now' && ride.whenImplied) ? h('div', { className: `when ${ride.whenKind || ''}` }, WHEN_ICON[ride.whenKind] || '🕐', ` ${ride.when}`) : null)
+        : null,
       // מסלול אמיתי שחושב מחליף את ההערכה, ולא נוסף לידה
       real
         ? h('div', { className: 'distance' }, icon('pin'), `${kmText(real.km)} ממך · ${real.minutes} דק' נסיעה`,
@@ -1669,6 +1675,9 @@
     h, icon, button, toggle, segments, toast, sheet, closeSheet, native, api, secure, local, clock, device, savedMark,
     pref, setPref, applySize, render, load, layout, toggleSpeech, voiceHelp, speak, composeSpeech, rideCard,
     chatList: () => chats.list(),
+    hiddenChats: () => chats.hiddenAlways(),
+    hideChat: (id, name, on) => chats.hideAlways(id, name, on),
+    chatTitle: (chat) => chats.chatTitle(chat),
     secure: (op, args) => secure(op, args),
     sendFile: (chat, caption, onProgress, source) => sendFile(chat, caption, onProgress, source),
     chatsPaired: () => chats.isPaired(),

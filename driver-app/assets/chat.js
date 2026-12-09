@@ -48,6 +48,8 @@ window.createChats = function createChats(ctx) {
     s.rev = body.rev;
     s.connected = body.connected;
     s.list = body.chats;
+    // צ'אטים שהנהג הסתיר תמיד (בשרת): לא מגיעים בכלל, ומופיעים רק בהגדרות להחזרה
+    s.hiddenAlways = Array.isArray(body.hidden) ? body.hidden : [];
     lookupNames(s.list);
     if (body.chat && s.open) {
       s.open = body.chat.id; // מספר מוסתר יכול להתחלף במספר האמיתי
@@ -132,10 +134,35 @@ window.createChats = function createChats(ctx) {
     return s.list.filter((c) => !isHidden(c, hidden));
   };
 
+  // הסתרה קבועה בשרת: שום הודעה מהצ'אט הזה לא מגיעה יותר לאפליקציה (גם לא התראה). on=false מחזיר
+  async function hideAlways(id, name, on = true) {
+    const body = await secure('hideChat', { chat: id, name, on });
+    s.hiddenAlways = body.hidden || [];
+    if (on) {
+      s.list = s.list.filter((c) => c.id !== id);
+      if (s.open === id) show(null);
+    }
+    s.rev = 0;
+    run++;
+    loop();
+    update();
+    ctx.changed();
+  }
+
   function hideSheet(chat) {
     sheet(
       h('h2', null, `למחוק את ${title(chat)} מהרשימה?`),
-      h('p', { className: 'muted' }, 'רק מהאפליקציה. בוואטסאפ עצמו לא נמחק כלום. כשתגיע הודעה חדשה הצ\'אט יחזור.'),
+      h('p', { className: 'muted' }, 'רק מהאפליקציה. בוואטסאפ ובטלגרם עצמם לא נמחק כלום.'),
+      button('🚫 להסתיר תמיד (לא יופיע יותר)', async () => {
+        closeSheet();
+        try {
+          await hideAlways(chat.id, title(chat));
+          toast('הצ\'אט הוסתר. אפשר להחזיר בהגדרות > צ\'אטים מוסתרים');
+        } catch (err) {
+          toast(err.message || 'לא הצלחתי להסתיר');
+        }
+      }, 'dark wide'),
+      h('p', { className: 'muted' }, 'או רק למחוק מהרשימה: כשתגיע הודעה חדשה הצ\'אט יחזור.'),
       button('מחק מהרשימה', () => {
         const hidden = hiddenMap();
         hidden[chat.id] = Math.max(Number(chat.at) || 0, Date.now());
@@ -148,7 +175,7 @@ window.createChats = function createChats(ctx) {
         else update();
         ctx.changed();
         toast('הצ\'אט נמחק מהרשימה');
-      }, 'dark wide'),
+      }, 'wide'),
       button('ביטול', closeSheet, 'link wide'));
   }
   // השם כמו באנשי הקשר בטלפון (נשאר בטלפון), ואם אין: השם שהוא קבע לעצמו בוואטסאפ
@@ -805,6 +832,10 @@ window.createChats = function createChats(ctx) {
       message.quote ? h('div', { className: 'bubble-quote' }, message.quote) : null,
       info ? mediaView(message) : null,
       text ? h('div', { className: 'bubble-text' }, text) : null,
+      // הודעה מהבוט שאי אפשר להציג כאן: פתיחה ישירה בטלגרם, כדי לא לפספס
+      !message.me && /^⚠️ הבוט שלח הודעה/.test(message.text || '') && current()?.bot && native.openTelegram
+        ? button([icon('external'), h('span', null, ' פתח בטלגרם')], () => native.openTelegram(`https://t.me/${current().bot}`), 'call')
+        : null,
       (message.phones || []).map(callButton),
       message.location
         ? button([icon('nav'), h('span', null, 'ניווט ב-Waze')],
@@ -828,19 +859,45 @@ window.createChats = function createChats(ctx) {
       button([icon('chat'), h('span', null, ' לצ\'אט עם הסדרן')], open, 'tg-approved-go'));
   }
 
+  // קישור מכפתור של בוט: t.me בטלגרם, אחר בדפדפן (גם אפליקציית הרשת של הבוט, עם הכניסה של הנהג)
+  function openTgUrl(url) {
+    if (/^https:\/\/t\.me\//i.test(url) && native.openClaimLink) native.openClaimLink(url);
+    else if (native.openWeb) native.openWeb(url);
+    else if (native.openClaimLink) native.openClaimLink(url);
+  }
+  function openBotInTelegram(note) {
+    const bot = String(s.open || '').replace(/^tg:/, '');
+    if (/^[A-Za-z0-9_]{3,64}$/.test(bot) && native.openTelegram) {
+      native.openTelegram(`https://t.me/${bot}`);
+      toast(note);
+    } else toast(`${note}. פתח את הצ'אט בטלגרם.`);
+  }
+
   // הכפתורים של בוט הטלגרם, כמו בטלגרם. נשלח רק כשהנהג לוחץ
   let pressing = false;
   function tgButtons(message) {
     return h('div', { className: 'tg-buttons' }, message.buttons.map((row) => h('div', { className: 'tg-row' },
       row.map((b) => {
-        const el = button(b.t, async () => {
+        const el = button(b.k === 'u' || b.k === 'w' ? `${b.t} ↗` : b.t, async () => {
           if (pressing) return;
+          // קישור / העתקה / כפתור של טלגרם בלבד: בטלפון, בלי לשלוח כלום לבוט
+          if (b.k === 'u' && b.u) return openTgUrl(b.u);
+          if (b.k === 'y') {
+            native.copy(b.u || b.t);
+            return toast('הועתק');
+          }
+          if (b.k === 'x') return openBotInTelegram('הכפתור הזה נפתח רק בטלגרם');
           pressing = true;
           el.classList.add('busy');
           const chat = s.open;
           try {
             const body = await secure('tgPress', { chat, id: message.id, r: b.r, c: b.c });
-            toast(body.answer || `נשלח: ${b.t}`);
+            if (body.url) openTgUrl(body.url);
+            else if (body.copy) {
+              native.copy(body.copy);
+              toast('הועתק');
+            } else if (body.telegram) openBotInTelegram('הכפתור הזה נפתח רק בטלגרם');
+            else toast(body.answer || `נשלח: ${b.t}`);
             if (s.open === chat) {
               s.rev = 0;
               run++;
@@ -1209,6 +1266,10 @@ window.createChats = function createChats(ctx) {
     isOpen: () => Boolean(s.open && s.ready),
     unread: () => visible().filter((c) => c.unread).length,
     list: () => visible(),
+    // להגדרות: הצ'אטים שהוסתרו תמיד, והסתרה / החזרה
+    hiddenAlways: () => s.hiddenAlways || [],
+    hideAlways: (id, name, on) => hideAlways(id, name, on),
+    chatTitle: (chat) => title(chat),
     isPaired: () => paired(),
     // ממסך הפתיחה: מתחילים את החיבור ישר
     async startPairing() {
