@@ -155,6 +155,13 @@ test("טלגרם: הבוט עדכן את ההודעה (עברה לנהג אחר)
     const after = await env.op("sync", { rev: 0, chat: "tg:riderbot" });
     assert.equal(after.body.chat.messages.find((m) => m.id === "t20").wa, "972521112222");
     assert.equal(after.body.chat.messages.find((m) => m.id === "t21").wa, undefined);
+    // הצ'אט עם הסדרן כבר קיים (ריק), כדי ש"לצ'אט עם הסדרן" יפתח אותו באפליקציה
+    const disp = after.body.chats.find((c) => c.phone === "972521112222");
+    assert.ok(disp, "נפתח צ'אט עם הסדרן");
+    assert.match(disp.name, /הסדרן/);
+    env.chats.telegramEvent(PHONE, { kind: "message", bot: "RiderBot", id: 22, text: "אישר", wa: "0521113333" });
+    const local = (await env.op("sync", { rev: 0 })).body.chats.find((c) => c.phone === "972521113333");
+    assert.ok(local, "מספר מקומי (05x) הופך למזהה של וואטסאפ");
     // עריכה של הודעה שלא שמורה: כלום
     assert.equal(env.chats.telegramEvent(PHONE, { kind: "edit", bot: "RiderBot", id: 99, text: "x" }), false);
   } finally {

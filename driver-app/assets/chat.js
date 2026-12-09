@@ -861,6 +861,10 @@ window.createChats = function createChats(ctx) {
 
   // קישור מכפתור של בוט: t.me בטלגרם, אחר בדפדפן (גם אפליקציית הרשת של הבוט, עם הכניסה של הנהג)
   function openTgUrl(url) {
+    // קישור וואטסאפ לסדרן (wa.me): הצ'אט איתו כאן באפליקציה, אם הוא קיים
+    const wa = /^https:\/\/(?:wa\.me|api\.whatsapp\.com\/send\/?\?phone=)\/?(\d{9,15})/i.exec(url)?.[1];
+    const local = wa && s.list.find((c) => c.phone === (wa.startsWith('0') ? `972${wa.slice(1)}` : wa));
+    if (local) return show(local.id);
     if (/^https:\/\/t\.me\//i.test(url) && native.openClaimLink) native.openClaimLink(url);
     else if (native.openWeb) native.openWeb(url);
     else if (native.openClaimLink) native.openClaimLink(url);
