@@ -6,13 +6,19 @@ let TelegramClientClass = null;
 let StringSessionClass = null;
 let NewMessageClass = null;
 import { getTelegramBotInfo, sendRideViaBot } from "./telegram-bot.js";
+import { useNewTelegramLayer, setTelegramLayerNumber } from "./telegram-layer.js";
+// לפני כל טעינה של הספרייה (גם import("telegram") במקומות אחרים בקובץ)
+const TG_LAYER = useNewTelegramLayer();
 
 async function getTelegramModules() {
   if (TelegramClientClass && StringSessionClass && NewMessageClass) {
     return { TelegramClient: TelegramClientClass, StringSession: StringSessionClass, NewMessage: NewMessageClass };
   }
   try {
+    // סכמה חדשה של טלגרם לפני שהספרייה נטענת, כדי שהודעות חדשות (דרייבוט) יגיעו עם הטקסט שלהן
     const tg = await import("telegram");
+    setTelegramLayerNumber(TG_LAYER);
+    if (TG_LAYER) console.log(`✈️ [טלגרם] שכבת API ${TG_LAYER}`);
     const sessions = await import("telegram/sessions/index.js");
     const events = await import("telegram/events/index.js");
     TelegramClientClass = tg.TelegramClient;
