@@ -799,9 +799,54 @@ function telegramMediaOf(message) {
   return { label: "⚠️ הבוט שלח הודעה שאי אפשר להציג כאן. פתח את הבוט בטלגרם כדי לראות אותה", unsupported: true };
 }
 
-function botChatText(message) {
-  const text = String(message?.message || message?.text || "").trim();
+// "הודעה עשירה" של טלגרם (שכבה 227 ומעלה, למשל דרייבוט: כותרות, ציטוט, קו מפריד): הטקסט יושב בבלוקים ולא ב-message
+function richTextOf(rt) {
+  if (!rt || typeof rt !== "object") return "";
+  const cls = String(rt.className || "");
+  if (cls === "TextPlain") return String(rt.text ?? "");
+  if (cls === "TextConcat") return (rt.texts || []).map(richTextOf).join("");
+  if (cls === "TextCustomEmoji") return String(rt.alt ?? "");
+  if (cls === "TextMath") return String(rt.source ?? "");
+  if (cls === "TextEmpty" || cls === "TextImage") return "";
+  return richTextOf(rt.text);
+}
+
+function richBlockLines(block, out, depth = 0) {
+  if (!block || typeof block !== "object" || depth > 8) return;
+  const cls = String(block.className || "");
+  const push = (s, prefix = "") => {
+    const t = String(s || "").trim();
+    if (t) out.push(prefix + t);
+  };
+  const caption = (c) => (c?.className === "PageCaption" ? richTextOf(c.text) : richTextOf(c));
+  if (cls === "PageBlockDivider") return void out.push("―――");
+  if (cls === "PageBlockMath") return push(block.source);
+  if (cls === "PageBlockCover") return richBlockLines(block.cover, out, depth + 1);
+  if (block.title) push(richTextOf(block.title));
+  if (block.text) push(richTextOf(block.text), /Blockquote|Pullquote/.test(cls) ? "┃ " : "");
+  if (block.author) push(richTextOf(block.author));
+  for (const item of block.items || []) {
+    if (String(item?.className || "").startsWith("PageBlock")) richBlockLines(item, out, depth + 1);
+    else if (item?.text) push(richTextOf(item.text), item.num ? `${item.num} ` : "• ");
+    else for (const b of item?.blocks || []) richBlockLines(b, out, depth + 1);
+  }
+  for (const b of block.blocks || []) richBlockLines(b, out, depth + 1);
+  for (const row of block.rows || []) push((row?.cells || []).map((c) => richTextOf(c?.text).trim()).filter(Boolean).join(" | "));
+  if (block.caption) push(caption(block.caption));
+}
+
+function richMessageText(message) {
+  const rich = message?.richMessage;
+  if (!rich?.blocks?.length) return "";
+  const out = [];
+  for (const b of rich.blocks) richBlockLines(b, out);
+  return out.join("\n").trim();
+}
+
+export function botChatText(message) {
+  const text = String(message?.message || message?.text || "").trim() || richMessageText(message);
   const media = telegramMediaOf(message);
+  if (media?.unsupported && text) return text;
   if (media && text) return `${media.label}\n${text}`;
   if (text) return text;
   return media?.label || "";
@@ -834,8 +879,8 @@ async function handleBotChatMessage(client, driverPhone, message, kind) {
       kind = "start";
     }
     // אבחון: הודעה מבוט בלי טקסט. נרשם סוג ההודעה (לא התוכן), פעם אחת לכל סוג
-    if (!String(message?.message || "").trim() && message?.media) {
-      const cls = String(message.media.className || "?");
+    if (!String(message?.message || "").trim() && (message?.media || message?.richMessage)) {
+      const cls = [message.media?.className, message.richMessage && `RichMessage(${richMessageText(message) ? "עם טקסט" : "ריקה"})`].filter(Boolean).join("+") || "?";
       const seen = `${telegramPeerKey(bot)}|${cls}`;
       if (!loggedMediaKinds.has(seen) && loggedMediaKinds.size < 500) {
         loggedMediaKinds.add(seen);
