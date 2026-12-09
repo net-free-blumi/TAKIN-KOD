@@ -201,6 +201,12 @@ async function baileysDownload(sock, key, src) {
   });
 }
 
+// wa.me/972..., api.whatsapp.com/send?phone=... -> 972...
+export function waLinkPhone(url) {
+  const m = /(?:wa\.me\/|api\.whatsapp\.com\/send\/?\?phone=|whatsapp:\/\/send\?phone=)\+?(\d{9,15})/i.exec(String(url || ""));
+  return m ? (m[1].startsWith("0") ? `972${m[1].slice(1)}` : m[1]) : undefined;
+}
+
 const MAX_WA_BUTTONS = 24;
 const parseJson = (s) => {
   try {
@@ -809,11 +815,18 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
       const msgId = kind === "start" && !event.id ? `ts${Math.trunc(Number(event.at) || now())}` : `t${Math.trunc(Number(event.id) || 0)}`;
       if (msgId === "t0") return false;
       const text = String(event.text ?? "").slice(0, MAX_TEXT);
-      const buttons = cleanTelegramButtons(event.buttons);
+      let buttons = cleanTelegramButtons(event.buttons);
       // קישור וואטסאפ לסדרן בהודעה של הבוט = הסדרן אישר ויפנה בוואטסאפ
       let wa = /^\d{9,15}$/.test(String(event.wa || "")) ? String(event.wa) : undefined;
       // 05x -> 9725x, כמו המזהה של הצ'אט בוואטסאפ (כך האפליקציה מוצאת את הצ'אט עם הסדרן)
       if (wa && /^0\d{8,9}$/.test(wa)) wa = `972${wa.slice(1)}`;
+      // הכפתור של הבוט עם הקישור לוואטסאפ של הסדרן פותח את וואטסאפ. במקומו הכפתור הירוק "לצ'אט עם הסדרן",
+      // שפותח את הצ'אט איתו כאן באפליקציה
+      if (wa && buttons) {
+        const toDispatcher = (b) => b.k === "u" && waLinkPhone(b.u) === wa;
+        buttons = buttons.map((row) => row.filter((b) => !toDispatcher(b))).filter((row) => row.length);
+        if (!buttons.length) buttons = undefined;
+      }
       const at = Number(event.at) || now();
 
       if (kind === "start") {
