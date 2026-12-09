@@ -21,7 +21,7 @@ const check = (name, fn) => {
 
 check("השכבה החדשה נטענה ונשלחת בחיבור", () => {
   assert.equal(layer, telegramLayerSchema().layer);
-  assert.ok(layer >= 222);
+  assert.ok(layer >= 228);
   assert.equal(require("telegram/tl/AllTLObjects.js").LAYER, layer);
   assert.ok(Api.KeyboardButtonStyle && Api.MessageMediaToDo);
 });
@@ -45,5 +45,25 @@ check("הודעת בוט עם כפתורים צבעוניים: טקסט וכפת
   ]);
 });
 
-console.log(`\n${passed}/2 עברו`);
+check("הודעה עשירה של דרייבוט (כותרת, קו מפריד, ציטוט, רשימה): הטקסט מגיע לאפליקציה", () => {
+  assert.ok(layer >= 228 && Api.RichMessage);
+  const plain = (text) => new Api.TextPlain({ text });
+  const msg = new Api.Message({
+    id: 8, peerId: new Api.PeerUser({ userId: 55n }), date: 1, message: "",
+    media: new Api.MessageMediaUnsupported(),
+    richMessage: new Api.RichMessage({ photos: [], documents: [], blocks: [
+      new Api.PageBlockHeader({ text: new Api.TextBold({ text: plain("נסיעה ממיקומך") }) }),
+      new Api.PageBlockDivider(),
+      new Api.PageBlockBlockquote({ text: new Api.TextConcat({ texts: [plain("זיהוי הכתובת "), new Api.TextItalic({ text: plain("עובד ב-90%") })] }), caption: new Api.TextEmpty() }),
+      new Api.PageBlockList({ items: [new Api.PageListItemText({ text: plain("בני ברק ← ירושלים") })] }),
+    ] }),
+  });
+  const back = new BinaryReader(msg.getBytes()).tgReadObject();
+  assert.equal(back.className, "Message");
+  assert.equal(tm.botChatText(back), "נסיעה ממיקומך\n―――\n┃ זיהוי הכתובת עובד ב-90%\n• בני ברק ← ירושלים");
+  // הודעה רגילה לא משתנה
+  assert.equal(tm.botChatText(new Api.Message({ id: 9, peerId: new Api.PeerUser({ userId: 55n }), date: 1, message: "שלום" })), "שלום");
+});
+
+console.log(`\n${passed}/3 עברו`);
 process.exit(0);
