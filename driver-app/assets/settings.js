@@ -565,7 +565,7 @@ window.createSettings = function createSettings(ctx) {
       const info = ctx.device();
       const on = info.location && info.locationAllowed;
       return [section(
-        item('הצג מרחק מהנסיעה', 'המיקום נשאר בטלפון ולא נשלח לשרת',
+        item('הצג מרחק מהנסיעה', 'המיקום נשאר בטלפון. רק "חפש סביבי" שולח לשרת את הנקודה, כשלוחצים',
           toggle(on, () => { native.setLocation(!on); ctx.render(); }, 'הצג מרחק מהנסיעה')),
         info.location && !info.locationAllowed
           ? h('div', { className: 'banner' }, h('p', null, 'הטלפון לא אישר גישה למיקום.'),

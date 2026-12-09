@@ -139,7 +139,9 @@ export function addOrStageUserSearch(phone, newParsedQuery) {
   const exists = current.searches.some(
     (s) => s.mode === newParsedQuery.mode &&
            s.origin === newParsedQuery.origin &&
-           s.destination === newParsedQuery.destination
+           s.destination === newParsedQuery.destination &&
+           // חיפוש לפי מיקום: אותו שם ורדיוס אבל נקודה אחרת הוא חיפוש חדש
+           (s.mode !== "near" || (Math.abs(s.lat - newParsedQuery.lat) < 0.003 && Math.abs(s.lng - newParsedQuery.lng) < 0.003))
   );
 
   if (exists) {
@@ -182,6 +184,8 @@ export function confirmPendingSearch(phone, replace = false) {
   if (replace) {
     current.searches = [added];
   } else {
+    // מיקום אחד בכל פעם: חיפוש לפי מיקום חדש מחליף את הקודם
+    if (added.mode === "near") current.searches = current.searches.filter((s) => s.mode !== "near");
     current.searches.push(added);
   }
   current.pendingSearch = null;

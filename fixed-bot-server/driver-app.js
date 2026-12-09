@@ -918,7 +918,7 @@ export function createDriverApp({
       phone: device.phone,
       ...getProfile(device.phone),
       search: getSearch().get(device.phone),
-      features: { multiSearch: true, filters: true, chats: true, report: true, telegramGroups: true, publish: Boolean(getPublisher()), week: true, style: true, billing: Boolean(billing), support: Boolean(support) },
+      features: { multiSearch: true, nearSearch: true, filters: true, chats: true, report: true, telegramGroups: true, publish: Boolean(getPublisher()), week: true, style: true, billing: Boolean(billing), support: Boolean(support) },
       // גרסה חדשה של האפליקציה (לא חובה לעדכן)
       appUpdate: updateFor(appVersion),
       support: support ? { unread: support.driverUnread(device.phone) } : null,

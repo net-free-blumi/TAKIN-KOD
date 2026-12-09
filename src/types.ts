@@ -40,7 +40,7 @@ export interface ErrorReport {
 
 export interface DriverState {
   active: boolean;
-  mode: 'internal' | 'from' | 'route' | 'reduce' | null;
+  mode: 'internal' | 'from' | 'route' | 'reduce' | 'near' | null;
   origin: string | null;
   destination: string | null;
   displayText: string;
