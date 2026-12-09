@@ -142,10 +142,11 @@ function toSingleSelect(buttonText, sections) {
  */
 // הודעות כפתורים שנשלחו לאחרונה: אם הטלפון של הנמען לא מצליח לפענח אחת מהן ("בהמתנה להודעה זו"),
 // שולחים לו את אותו תוכן כטקסט רגיל (index.js מאזין לבקשות הפענוח החוזר של וואטסאפ)
-export const recentInteractive = new Map(); // messageId -> { jid, text, at, fallbackSent }
-function rememberInteractive(id, jid, text) {
+export const recentInteractive = new Map(); // messageId -> { jid, text, at, fallbackSent, body, nativeButtons }
+function rememberInteractive(id, jid, text, extra = {}) {
   if (!id) return;
-  recentInteractive.set(id, { jid, text, at: Date.now(), fallbackSent: false });
+  // body + nativeButtons: לצ'אט עם הבוט באפליקציה (הטקסט בלי רשימת "אפשר לכתוב", והכפתורים עצמם)
+  recentInteractive.set(id, { jid, text, at: Date.now(), fallbackSent: false, ...extra });
   if (recentInteractive.size > 2000) recentInteractive.delete(recentInteractive.keys().next().value);
 }
 
@@ -191,7 +192,7 @@ export async function relayNativeFlow(sock, jid, { title = "", body = "", footer
   if (!isGroup && cfg.botNode) additionalNodes.push({ tag: "bot", attrs: { biz_bot: "1" } });
 
   // נרשם לפני השליחה: העותק שמגיע למכשיר המקושר של הנהג יכול להגיע עוד לפני ש-relayMessage חוזר
-  rememberInteractive(waMsg.key.id, jid, fallbackText || body);
+  rememberInteractive(waMsg.key.id, jid, fallbackText || body, { body, nativeButtons });
   await sock.relayMessage(jid, waMsg.message, { messageId: waMsg.key.id, additionalNodes });
   console.log(`🔘 [כפתורים] נשלחה הודעה אינטראקטיבית (וריאנט ${variant}, ${nativeButtons.map((b) => b.name).join("+")}) ל-${jid} id=${waMsg.key.id}`);
   return waMsg;

@@ -6,7 +6,7 @@ import { EventEmitter } from "node:events";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { MEDIA_PART, createDriverChats, describeMedia, mediaMessageOf, uploadContent } from "./driver-app-chats.js";
+import { MEDIA_PART, createDriverChats, describeMedia, mediaMessageOf, uploadContent, waButtons } from "./driver-app-chats.js";
 import { open, seal } from "./driver-app-secure.js";
 import { createDriverApp } from "./driver-app.js";
 import { describeRoute } from "./driver-app-route.js";
@@ -529,6 +529,49 @@ test("כרטיס נסיעה של הבוט (כפתורים) מגיע בלי תו�
     assert.equal(botChat.some((m) => /חד פעמית/.test(m.text || "")), false);
     const disp = (await env.op("sync", { rev: 0, chat: `${DISPATCHER}@s.whatsapp.net` })).body.chat.messages;
     assert.match(disp.find((m) => m.id === "V9").text, /חד פעמית/);
+  } finally {
+    env.done();
+  }
+});
+
+test("כרטיס של הבוט: הכפתורים מוצגים באפליקציה, ולחיצה שולחת לבוט את הפקודה", async () => {
+  const qr = (t, id) => ({ name: "quick_reply", buttonParamsJson: JSON.stringify({ display_text: t, id }) });
+  const menu = { name: "single_select", buttonParamsJson: JSON.stringify({ title: "תפריט", sections: [{ title: "", rows: [{ title: "📋 החיפושים שלי", id: "החיפושים שלי" }, { title: "🛑 תפוס", id: "תפוס" }] }] }) };
+  const copy = { name: "cta_copy", buttonParamsJson: JSON.stringify({ display_text: "העתק קוד", copy_code: "ABCD1234" }) };
+  const sent = new Map([["B1", { text: "📍 *המיקום נקלט* (ליד *חשמונאים*).", buttons: waButtons([qr("📍 3 ק\"מ", "סביבי 3"), qr("📍 5 ק\"מ", "סביבי 5")]) }]]);
+  const env = pairChats({ downloadMedia: async () => Buffer.from("x"), getSentText: (id) => sent.get(id) || null });
+  const out = [];
+  env.sock.sendMessage = async (jid, content) => {
+    out.push([jid, content.text]);
+    return { key: { id: `S${out.length}`, remoteJid: jid, fromMe: true } };
+  };
+  try {
+    const bot = "972500000000@s.whatsapp.net";
+    const at = Math.floor(Date.now() / 1000);
+    // בלי תוכן (כמו שמגיע למכשיר מקושר): מהזיכרון של הבוט
+    env.chats.ingest(env.sock, { type: "notify", messages: [{ key: { id: "B1", remoteJid: bot, isViewOnce: true }, messageTimestamp: at }] }, PHONE);
+    // עם תוכן: הכפתורים מתוך ההודעה. תפריט ליד כפתורים = כפתור אחד; העתקה נשארת בטלפון
+    env.chats.ingest(env.sock, { type: "notify", messages: [{ key: { id: "B2", remoteJid: bot }, message: { viewOnceMessage: { message: { interactiveMessage: { body: { text: "✅ *מחפש לך:*" }, nativeFlowMessage: { buttons: [qr("🛑 תפוס", "תפוס"), copy, menu] } } } } }, messageTimestamp: at + 1 }] }, PHONE);
+    // תפריט לבד: כל שורה כפתור
+    env.chats.ingest(env.sock, { type: "notify", messages: [{ key: { id: "B3", remoteJid: bot }, message: { interactiveMessage: { body: { text: "תפריט" }, nativeFlowMessage: { buttons: [menu] } } }, messageTimestamp: at + 2 }] }, PHONE);
+    const msgs = (await env.op("sync", { rev: 0, chat: bot })).body.chat.messages;
+    const by = (id) => msgs.find((m) => m.id === id);
+    assert.equal(by("B1").text, "📍 המיקום נקלט (ליד חשמונאים).");
+    assert.deepEqual(by("B1").buttons.flat().map((b) => b.t), ["📍 3 ק\"מ", "📍 5 ק\"מ"]);
+    assert.equal(by("B2").text, "✅ מחפש לך:");
+    assert.deepEqual(by("B2").buttons.flat().map((b) => [b.t, b.k]), [["🛑 תפוס", "c"], ["העתק קוד", "y"], ["☰ תפריט", "c"]]);
+    assert.deepEqual(by("B3").buttons.flat().map((b) => b.t), ["📋 החיפושים שלי", "🛑 תפוס"]);
+    // לחיצה: הפקודה נשלחת לבוט מהוואטסאפ של הנהג, ובצ'אט רואים את התווית
+    const b = by("B1").buttons[1][0];
+    const press = await env.op("tgPress", { chat: bot, id: "B1", r: b.r, c: b.c });
+    assert.equal(press.body.sent, true, JSON.stringify(press));
+    assert.deepEqual(out, [[bot, "סביבי 5"]]);
+    const after = (await env.op("sync", { rev: 0, chat: bot })).body.chat.messages;
+    assert.equal(after.find((m) => m.id === "S1")?.me, true);
+    assert.equal(after.find((m) => m.id === "S1")?.text, "📍 5 ק\"מ");
+    const copyBtn = by("B2").buttons[1][0];
+    assert.equal((await env.op("tgPress", { chat: bot, id: "B2", r: copyBtn.r, c: copyBtn.c })).body.copy, "ABCD1234");
+    assert.equal(out.length, 1);
   } finally {
     env.done();
   }
