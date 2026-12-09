@@ -268,6 +268,11 @@ function streetKeys(city, streets) {
   return map;
 }
 
+// כל היישובים עם נקודה (לחיפוש לפי מיקום: היישוב הקרוב לנהג)
+export function townPoints() {
+  return { ...towns(), ...CITY_POINTS };
+}
+
 export function cityPoint(city) {
   const p = CITY_POINTS[city] || towns()[city];
   return p ? { lat: p[0], lng: p[1], precision: "city", approx: true } : null;

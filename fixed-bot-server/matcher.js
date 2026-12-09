@@ -11,6 +11,12 @@ const PREFIX_LETTERS = new Set("בלמהוכש");
 // דירוג עוצמת התאמה: כינוי עיר חזק משכונה, ושכונה חזקה מרחוב
 const KIND_RANK = { street: 1, village: 2, neighborhood: 3, alias: 4 };
 
+// חיפוש לפי מיקום (mode "near"): הבדיקה ב-near-search.js, שנרשם כאן כשהוא נטען (בלי ייבוא מעגלי)
+let nearMatcher = null;
+export function setNearMatcher(fn) {
+  nearMatcher = typeof fn === "function" ? fn : null;
+}
+
 // מילים נפוצות בהודעות נסיעה שאסור לזהות בטעות כרחובות/מקומות
 const GENERIC_EXCLUDE_WORDS = new Set([
   "זמן", "זמנים", "מידי", "מיידי", "בחוץ", "ביט", "העברה", "מזומן", "דקות", "דק", "שעות",
@@ -702,6 +708,8 @@ export function createMatcher(citiesData, streetsData = {}, ilData = null) {
 
     // ניקוי חתימת תחנה וקישורים כדי ששם התחנה בתחתית ההודעה לא יזהם את זיהוי המקומות
     const matchText = stripStationAndLinks(text) || text;
+    // "סביב חשמונאים 5": כל נסיעה שהאיסוף שלה ברדיוס, לא משנה לאן ולא משנה מאיזו עיר
+    if (state.mode === "near") return nearMatcher ? nearMatcher(matchText, state, groupName) : no("חיפוש לפי מיקום לא נטען");
     const places = findPlaces(matchText);
     const home = state.origin;
 

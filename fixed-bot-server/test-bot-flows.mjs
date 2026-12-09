@@ -586,6 +586,16 @@ try {
   check("אתר: משפט עם סגור לא עוצר ולא מחליף חיפוש", res.ok === false && um.getUserSearch(DRIVER).active && /שמש/.test(um.getUserSearch(DRIVER).displayText), JSON.stringify(res));
   res = await api("/search", { phone: DRIVER, command: "תפוס!" });
   check("אתר: תפוס! עוצר", res.ok === true && !um.getUserSearch(DRIVER).active);
+  // חיפוש לפי מיקום מהאפליקציה / מהאתר: נקודה, ואחר כך "פנוי" + origin (המתג באפליקציה ישנה)
+  res = await api("/search", { phone: DRIVER, command: "סביב 31.92612,35.02213 5" });
+  let nearSaved = um.getUserSearch(DRIVER).searches[0];
+  check("אתר/אפליקציה: סביב נקודה -> חיפוש מיקום שנשמר עם הנקודה", res.ok && nearSaved?.mode === "near" && nearSaved.lat === 31.92612 && nearSaved.place === "חשמונאים" && res.search?.searches?.[0]?.mode === "near", JSON.stringify(nearSaved));
+  res = await api("/search", { phone: DRIVER, command: `פנוי ${nearSaved.origin}` });
+  nearSaved = um.getUserSearch(DRIVER).searches[0];
+  check("אתר/אפליקציה: \"פנוי\" + השם של חיפוש המיקום מפעיל אותו שוב", res.ok && nearSaved?.mode === "near" && nearSaved.radiusKm === 5, JSON.stringify(res));
+  res = await api("/search", { phone: DRIVER, command: "סביב 40.1,35.0 5" });
+  check("אתר/אפליקציה: נקודה מחוץ לישראל נדחית", res.ok === false, JSON.stringify(res));
+  await api("/search", { phone: DRIVER, command: "תפוס" });
 
   globalThis.__mainUp = false;
   res = await api("/search", { phone: DRIVER, command: "פנוי ים" });
@@ -759,6 +769,40 @@ try {
     check("קבוצה מועדפת: ת יוצא בקבוצה המועדפת", prefSent.length === 1 && prefSent[0].jid === G2 && prefSent[0].quoted?.key?.id === "PREF2", JSON.stringify(prefSent.map((m) => m.jid)));
     r = await type(DRIVER, "הסר קבוצה מועדפת 2");
     check("קבוצה מועדפת: הסרה", /כבר לא מועדפת/.test(textOf(r)), textOf(r));
+
+    // ---------- חיפוש לפי מיקום ----------
+    um.stopUserSearch(DRIVER);
+    // המיקום שנשלח קודם מהאפליקציה (סביב נקודה) כבר ידוע לבוט
+    r = await type(DRIVER, "סביבי 5");
+    check("סביבי: משתמש במיקום ששלח מהאפליקציה", um.getUserSearch(DRIVER).searches[0]?.place === "חשמונאים", textOf(r));
+    um.stopUserSearch(DRIVER);
+    r = await receive(DRIVER, { locationMessage: { degreesLatitude: 31.9261, degreesLongitude: 35.0221 } });
+    check("סיכת מיקום: כרטיס עם כפתורי רדיוס", /המיקום נקלט/.test(textOf(r)) && /חשמונאים/.test(textOf(r)) && ids(r).includes("סביבי 5"), textOf(r));
+    check("סיכת מיקום: לא מפעילה חיפוש לבד", !um.getUserSearch(DRIVER).active);
+    r = await tap(DRIVER, "סביבי 5");
+    const nearNow = um.getUserSearch(DRIVER).searches[0];
+    check("סביבי 5: חיפוש לפי מיקום עם הנקודה והרדיוס", nearNow?.mode === "near" && nearNow.radiusKm === 5 && Math.abs(nearNow.lat - 31.9261) < 0.001 && ids(r).includes("תפוס"), JSON.stringify(nearNow));
+    const nearRide = (id, text) => bot.__handle(dsock, { messages: [{
+      key: { remoteJid: G1, id, fromMe: false, participant: "972544440001@s.whatsapp.net" },
+      pushName: "סדרן", messageTimestamp: Math.floor(Date.now() / 1000), message: { conversation: text },
+    }] }, { isMainBot: false, driverPhone: DRIVER });
+    mark = out.length;
+    await nearRide("NEAR1", "מוע לבב 150");
+    await nearRide("NEAR2", "שמש ים 170");
+    await nearRide("NEAR3", "מכבים לנתבג 120");
+    await sleep(200);
+    const nearOut = textOf(out.slice(mark).filter((m) => m.jid.startsWith(DRIVER)));
+    check("סביבי: נסיעה ממודיעין עילית (2 ק\"מ) מגיעה", /מוע לבב 150/.test(nearOut), nearOut);
+    check("סביבי: נסיעה ממודיעין לנתב\"ג מגיעה", /מכבים לנתבג 120/.test(nearOut), nearOut);
+    check("סביבי: נסיעה מבית שמש לא מגיעה", !/שמש ים 170/.test(nearOut), nearOut);
+    r = await type(DRIVER, "פ סביב בית שמש 10");
+    check("חיפוש מיקום שני: שואל להוסיף / להחליף", ids(r).includes("הוסף"), textOf(r));
+    await tap(DRIVER, "הוסף");
+    const nearList = um.getUserSearch(DRIVER).searches;
+    check("מיקום אחד בכל פעם: החדש מחליף את הקודם", nearList.length === 1 && nearList[0].place === "בית שמש" && nearList[0].radiusKm === 10, JSON.stringify(nearList));
+    r = await type(DRIVER, "סביב בלבלה 5");
+    check("מקום לא מוכר: הודעה ברורה, החיפוש לא שונה", /לא מצאתי את המקום/.test(textOf(r)) && um.getUserSearch(DRIVER).searches[0].place === "בית שמש", textOf(r));
+    um.stopUserSearch(DRIVER);
 
     // נוסח משלך להודעת החיוב, ושם משלך לרשימה
     r = await type(DRIVER, "נוסח הודעה");

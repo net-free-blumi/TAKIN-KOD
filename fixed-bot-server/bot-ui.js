@@ -211,7 +211,7 @@ function searchLines(searches = []) {
 // מזהה יציב לחיפוש: כפתור "הסר" בהודעה ישנה לא ימחק בטעות חיפוש אחר שקיבל את אותו מספר סידורי
 export function searchToken(s) {
   let h = 0;
-  for (const ch of `${s.mode}|${s.origin}|${s.destination || ""}`) h = (Math.imul(h, 31) + ch.codePointAt(0)) >>> 0;
+  for (const ch of `${s.mode}|${s.origin}|${s.destination || ""}${s.mode === "near" ? `|${s.lat}|${s.lng}` : ""}`) h = (Math.imul(h, 31) + ch.codePointAt(0)) >>> 0;
   return String(h);
 }
 
@@ -526,6 +526,8 @@ export function howSearchCard() {
       `*פנוי שמש*\nבתוך העיר וגם ממנה החוצה\n\n` +
       `*פנוי שמש פנימי*\nרק בתוך העיר\n\n` +
       `*פ שמש ים*\nרק ממקום אחד לשני\n\n` +
+      `📍 *סביב חשמונאים 5*\nכל נסיעה שיוצאת עד 5 ק"מ מחשמונאים, לכל יעד\n` +
+      `או שלח *מיקום* (📎 ← מיקום) ובחר רדיוס\n\n` +
       `אפשר כך עם כל עיר. חיפוש נוסף? פשוט כתוב אותו.`,
     buttons: [BTN.menu],
   };
@@ -738,6 +740,26 @@ export function disconnectedTgCard() {
 
 export function searchStartedCard({ search }) {
   return { text: `✅ *מחפש לך:*\n${searchLines(search.searches)}`, buttons: [BTN.stop], menu: MAIN_MENU };
+}
+
+// הנהג שלח סיכת מיקום: חיפוש סביבו בלחיצה (המיקום משמש גם ל"מרחק")
+export function nearPinCard({ place }) {
+  const where = place ? ` (ליד *${place}*)` : "";
+  return {
+    text: `📍 *המיקום נקלט*${where}.\n\nלחפש נסיעות שיוצאות מסביבך, לכל יעד?\nבחר רדיוס, או כתוב למשל *סביבי 8*.`,
+    buttons: [
+      { id: "סביבי 3", text: "📍 3 ק\"מ" },
+      { id: "סביבי 5", text: "📍 5 ק\"מ" },
+      { id: "סביבי 10", text: "📍 10 ק\"מ" },
+    ],
+  };
+}
+
+export function nearNeedsLocationCard() {
+  return {
+    text: `📍 *לא ידוע איפה אתה.*\n\nשלח מיקום (📎 ← מיקום ← המיקום הנוכחי), או כתוב שם של מקום:\n*סביב חשמונאים 5*`,
+    buttons: [BTN.menu],
+  };
 }
 
 export function searchStoppedCard() {

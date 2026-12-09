@@ -13,7 +13,9 @@
     ['settings', 'הגדרות', 'sliders'],
   ];
   const STATUS = { requested: 'הבקשה נשלחה, ממתין לסדרן', got: 'קיבלתי', done: 'בוצעה', missed: 'לא קיבלתי' };
-  const MODES = [['city_all', 'מהעיר ובתוכה'], ['internal', 'רק פנימי'], ['route', 'מעיר לעיר']];
+  const MODES = [['city_all', 'מהעיר ובתוכה'], ['internal', 'רק פנימי'], ['route', 'מעיר לעיר'], ['near', 'לפי מיקום']];
+  // חיפוש לפי מיקום: כל נסיעה שיוצאת ברדיוס, לא משנה לאן
+  const NEAR_RADII = [3, 5, 10, 15, 20];
 
   // הערים שהבוט מזהה בפקודת חיפוש (CITY_ALIAS_MAP ב-matcher.js), הנפוצות קודם
   const CITIES = [
@@ -70,7 +72,7 @@
   const state = {
     tab: 'rides', view: 'new', me: null, rides: [], mine: [], loaded: false, offline: false,
     phone: '', challenge: null, resendAt: 0,
-    searchDraft: '', builder: { mode: 'city_all', origin: '', destination: '' },
+    searchDraft: '', builder: { mode: 'city_all', origin: '', destination: '', radius: 5 },
   };
   const root = document.getElementById('app');
   const busyRides = new Set();
@@ -203,7 +205,7 @@
     settings.reset();
     Object.assign(state, {
       tab: 'rides', view: 'new', me: null, rides: [], mine: [], loaded: false, challenge: null, setup: false,
-      searchDraft: '', builder: { mode: 'city_all', origin: '', destination: '' },
+      searchDraft: '', builder: { mode: 'city_all', origin: '', destination: '', radius: 5 },
     });
   }
 
@@ -320,7 +322,7 @@
       },
       {
         key: 'location', glyph: '📍', title: 'מיקום, למרחק עד הנסיעה',
-        why: 'מציג כמה רחוקה כל נסיעה. המיקום לא נשמר בשרת.',
+        why: 'מציג כמה רחוקה כל נסיעה. המיקום נשלח לשרת רק כשמחפשים סביבך.',
         done: info.location && info.locationAllowed, action: () => native.setLocation(true),
       },
       has('micAllowed') ? {
@@ -377,6 +379,7 @@
   const searchKey = (s) => `${s.mode}|${s.origin}|${s.destination || ''}`;
 
   function searchLabel(s) {
+    if (s.mode === 'near') return `📍 ${s.place || 'סביבי'} · ${s.radiusKm || 5} ק"מ`;
     if (s.mode === 'route' && s.destination) return `${s.origin} ← ${s.destination}`;
     if (s.mode === 'internal') return `${s.origin}, פנימי`;
     return s.origin || s.displayText || 'חיפוש';
@@ -384,6 +387,8 @@
 
   function searchCommand(s) {
     const name = (city) => COMMAND_NAME[city] || city;
+    // origin של חיפוש מיקום הוא כבר פקודה: "סביב חשמונאים 5 ק"מ"
+    if (s.mode === 'near') return `פנוי ${s.origin}`;
     if (s.mode === 'route') return `פנוי ${name(s.origin)} ${name(s.destination)}`;
     if (s.mode === 'internal') return `פנוי ${name(s.origin)} פנימי`;
     return `פנוי ${name(s.origin)}`;
@@ -507,6 +512,36 @@
     state.me.search = result.search;
     noteSearches();
     render();
+  }
+
+  // המיקום מהטלפון, נשלח לשרת רק עכשיו (לחיצה על "חפש סביבי"), מעוגל ל-1 מטר בערך
+  function currentPoint() {
+    try {
+      const raw = typeof native.here === 'function' ? native.here() : '';
+      const [lat, lng] = String(raw || '').split(',').map(Number);
+      return Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
+    } catch (err) {
+      return null;
+    }
+  }
+
+  async function searchAroundMe(radius) {
+    if (typeof native.here !== 'function') throw new Error('צריך לעדכן את האפליקציה. בינתיים כתוב: סביב חשמונאים 5');
+    const info = device();
+    if (!info.location || !info.locationAllowed) {
+      native.setLocation(true);
+      throw new Error('צריך לאשר מיקום, ואז ללחוץ שוב');
+    }
+    let point = currentPoint();
+    // מיקום ראשון אחרי הדלקה: מחכים עד 10 שניות
+    for (let i = 0; !point && i < 20; i++) {
+      if (i === 0) toast('מאתר את המיקום שלך...');
+      await new Promise((r) => setTimeout(r, 500));
+      point = currentPoint();
+    }
+    if (!point) throw new Error('לא הצלחתי לאתר מיקום. בדוק שהמיקום בטלפון דלוק ונסה שוב.');
+    const command = `סביב ${point.lat.toFixed(5)},${point.lng.toFixed(5)} ${radius}`;
+    return chooseSearch(command, `📍 ${radius} ק"מ סביבך`);
   }
 
   function cityPicker(title, choose) {
@@ -1292,6 +1327,8 @@
     search() {
       const b = state.builder;
       const saved = savedSearches();
+      const nearOk = Boolean(state.me?.features?.nearSearch);
+      if (b.mode === 'near' && !nearOk) b.mode = 'city_all';
       const ready = b.origin && (b.mode !== 'route' || (b.destination && b.destination !== b.origin));
       const draft = { mode: b.mode, origin: b.origin, destination: b.mode === 'route' ? b.destination : '' };
       const isSaved = saved.some((s) => searchKey(s) === searchKey(draft));
@@ -1302,6 +1339,21 @@
 
       const go = button('התחל לחפש', () => chooseSearch(searchCommand(draft), searchLabel(draft)), 'primary wide');
       go.disabled = !ready;
+
+      // לפי מיקום: רדיוס, ואז סביבי (מהטלפון) או סביב עיר שבוחרים
+      const radius = NEAR_RADII.includes(b.radius) ? b.radius : 5;
+      const nearPart = () => [
+        h('p', { className: 'muted' }, 'רדיוס'),
+        segments(NEAR_RADII.map((r) => [r, `${r} ק"מ`]), radius, (r) => { b.radius = r; render(); }),
+        h('p', { className: 'preview' }, `כל נסיעה שיוצאת עד ${radius} ק"מ ממך, לא משנה לאן.`),
+        button([icon('pin'), 'חפש סביבי'], () => searchAroundMe(radius), 'primary wide'),
+        button(`או סביב עיר${b.origin ? `: ${b.origin}` : ''}`, () => cityPicker('סביב איזו עיר?', (city) => {
+          b.origin = city;
+          const command = `סביב ${COMMAND_NAME[city] || city} ${radius}`;
+          chooseSearch(command, `📍 ${radius} ק"מ סביב ${city}`).catch((err) => toast(err.message));
+        }), 'wide'),
+        h('p', { className: 'muted' }, 'יישוב שלא ברשימה? בחיפוש בהקלדה כתוב למשל: סביב חשמונאים 5'),
+      ];
 
       let preview = 'בחר עיר, והבוט יחפש בשבילך.';
       if (b.mode === 'route' && b.origin && b.origin === b.destination) preview = 'בחר שתי ערים שונות.';
@@ -1331,12 +1383,13 @@
         switchSection(),
         h('section', { className: 'section' },
           h('h2', null, 'חיפוש חדש'),
-          segments(MODES, b.mode, (mode) => { b.mode = mode; render(); }),
+          segments(nearOk ? MODES : MODES.filter(([m]) => m !== 'near'), b.mode, (mode) => { b.mode = mode; render(); }),
+          b.mode === 'near' ? nearPart() : [
           field(b.mode === 'route' ? 'מאיפה' : 'עיר', 'origin'),
           b.mode === 'route' ? field('לאן', 'destination') : null,
           h('p', { className: 'preview' }, preview),
-          go,
-          ready && !isSaved ? button('שמור כקיצור', () => {
+          go],
+          b.mode !== 'near' && ready && !isSaved ? button('שמור כקיצור', () => {
             setPref('saved', [draft, ...saved].slice(0, 20));
             toast('הקיצור נשמר');
             render();

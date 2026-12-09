@@ -135,6 +135,7 @@ import {
 import { startTelegramBot, getBotLinkStatus, getTelegramBotInfo } from "./telegram-bot.js";
 import { runBroadcast, runStatus } from "./broadcast-media.js";
 import { claimLinkOf, claimPageOf, describeRoute, oldAppOpens } from "./driver-app-route.js";
+import { parseNearCommand, lastLocation, rememberLocation } from "./near-search.js";
 import { CONFIRM_RE } from "./driver-app-secure.js";
 import { createDriverApp } from "./driver-app.js";
 import { normalizeMobile } from "./driver-app-auth.js";
@@ -1550,6 +1551,7 @@ function describeMode(state) {
   if (state.mode === "internal") return `נסיעות פנימיות בתוך ${state.origin} בלבד`;
   if (state.mode === "city_all" || state.mode === "reduce") return `נסיעות בתוך ומחוץ ל-${state.origin}`;
   if (state.mode === "route") return `רק נסיעות מ-${state.origin} ל-${state.destination}`;
+  if (state.mode === "near") return `כל נסיעה שהאיסוף שלה עד ${state.radiusKm} ק"מ מ${state.place}, לכל יעד`;
   return `נסיעות מ-${state.origin}`;
 }
 
@@ -1848,25 +1850,17 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
       continue;
     }
 
-    // 0.5. זיהוי מיקום GPS שנשלח ע"י הנהג (סיכת מיקום בוואטסאפ)
+    // 0.5. סיכת מיקום מהנהג בפרטי לבוט: נשמרת (ל"מרחק" ול"סביבי"), והבוט מציע חיפוש סביבה.
+    // הטיפול אחרי זיהוי המספר האמיתי של הנהג (סיכה ממספר מוסתר), בחלק של ההודעות הפרטיות
     const locMsg = m.message?.locationMessage || m.message?.liveLocationMessage;
-    if (locMsg && !isGroup && sessionContext.isMainBot) {
-      let senderPhone = cleanPhone(jid);
-      setDriverLocation(senderPhone, {
-        lat: locMsg.degreesLatitude,
-        lng: locMsg.degreesLongitude,
-        label: "מיקום GPS חי",
-      });
-      await sock.sendMessage(jid, {
-        text: `📍 *מיקומך נקלט בהצלחה במערכת!*\n\nהקואורדינטות שלך עודכנו. מעכשיו בכל שאלה של *"מרחק"* או *"איפה זה"* הבוט יחשב קילומטרים וזמן הגעה מדויקים מהרכב שלך! 🚕`,
-      });
-      continue;
-    }
+    const pinned = locMsg && !isGroup && sessionContext.isMainBot && Number.isFinite(locMsg.degreesLatitude) && Number.isFinite(locMsg.degreesLongitude)
+      ? { lat: locMsg.degreesLatitude, lng: locMsg.degreesLongitude }
+      : null;
 
-    const text = extractMessageText(m);
+    const text = pinned ? "" : extractMessageText(m);
     // תמונה בפרטי לבוט הראשי (אולי צילום של תשלום מנוי): ממשיכה גם בלי כיתוב
     const privateImage = !isGroup && sessionContext.isMainBot && !m.key.fromMe && Boolean(unwrapMessage(m.message)?.imageMessage);
-    if (!text && !privateImage) continue;
+    if (!text && !privateImage && !pinned) continue;
     // הודעה פרטית לנהג על נסיעה שהפיץ ("השב בפרטי", או "ת" בפרטי): מגיעה אליו כמבקש
     if (!isGroup && !sessionContext.isMainBot && sessionContext.driverPhone && !m.key.fromMe) {
       try {
@@ -2113,6 +2107,15 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
           blockedNoticeAt.set(senderPhone, Date.now());
           await sendCard(sock, jid, billingCard("expired", senderPhone));
         }
+        continue;
+      }
+
+      // סיכת מיקום: נשמרת ל"מרחק" ול"סביבי", והבוט מציע חיפוש סביבה בכפתורים
+      if (pinned) {
+        const loc = rememberLocation(senderPhone, pinned);
+        setDriverLocation(senderPhone, { lat: pinned.lat, lng: pinned.lng, label: loc?.label || "המיקום ששלחת" });
+        recordEvent("command", `נהג ${senderPhone} שלח מיקום${loc?.label ? ` (ליד ${loc.label})` : ""}`);
+        await sendCard(sock, jid, ui.nearPinCard({ place: loc?.label || "" }));
         continue;
       }
 
@@ -2586,10 +2589,17 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
       }
 
       // 3. זיהוי פקודת חיפוש חדשה
-      const isSearchCmd = isSearchCommand(text);
+      // "סביב חשמונאים 5" / "סביבי 10" (אחרי סיכת מיקום): כל נסיעה שהאיסוף שלה ברדיוס, לכל יעד
+      const near = parseNearCommand(text, { here: lastLocation(senderPhone) });
+      if (near?.error) {
+        if (near.error === "needLocation") await sendCard(sock, jid, ui.nearNeedsLocationCard());
+        else await sock.sendMessage(jid, { text: `⚠️ ${near.error}` });
+        continue;
+      }
+      const isSearchCmd = Boolean(near) || isSearchCommand(text);
 
       if (isSearchCmd) {
-        const parsed = processDriverCommand(text);
+        const parsed = near ? near.search : processDriverCommand(text);
         const stageResult = addOrStageUserSearch(senderPhone, parsed);
 
         if (stageResult.status === "already_exists") {

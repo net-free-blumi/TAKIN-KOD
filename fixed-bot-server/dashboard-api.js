@@ -8,6 +8,7 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync } from "
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createBroadcastMedia, MAX_FILES as MAX_BROADCAST_FILES } from "./broadcast-media.js";
+import { parseNearCommand, lastLocation, rememberLocation, sameNear } from "./near-search.js";
 import { 
   loadUsersData, 
   saveUsersData, 
@@ -1433,6 +1434,29 @@ export function startDashboard(runtime) {
       recordEvent("command", `חיפוש הופסק (תפוס) עבור ${cleanP}`);
       const driverNotice = await notifyDriverOfSiteChange(cleanP, before, empty);
       return { ok: true, success: true, message: `החיפוש הופסק (תפוס) · ${NOTICE_TEXT[driverNotice]}`, driverNotice, search: empty };
+    }
+
+    // "סביב חשמונאים 5" / מהאפליקציה "סביב 31.9,35.0 5": כל נסיעה שהאיסוף שלה ברדיוס
+    const near = parseNearCommand(cmd, { here: lastLocation(cleanP) });
+    if (near?.error) {
+      return { ok: false, error: near.error === "needLocation" ? 'לא ידוע איפה אתה. כתוב שם של מקום, למשל: סביב חשמונאים 5' : near.error };
+    }
+    if (near?.search) {
+      const parsed = near.search;
+      if (Number.isFinite(parsed.lat)) rememberLocation(cleanP, { lat: parsed.lat, lng: parsed.lng, label: parsed.place });
+      // השדות של המיקום נשמרים רק בתוך searches (בלי זה המעבר לפורמט החדש משאיר רק עיר)
+      const item = { id: `s_${crypto.randomBytes(5).toString("hex")}`, ...parsed, addedAt: new Date().toISOString() };
+      let nextState = { active: true, searches: [item] };
+      if (add && before?.active && before.searches?.length) {
+        if (before.searches.some((s) => sameNear(s, parsed))) return { ok: false, error: "החיפוש הזה כבר פעיל" };
+        // מיקום אחד בכל פעם: חיפוש מיקום חדש מחליף את הקודם
+        nextState = { active: true, searches: [...before.searches.filter((s) => s.mode !== "near"), item] };
+      }
+      const saved = ctx?.setUserSearch?.(cleanP, nextState);
+      if (saved) nextState = saved;
+      recordEvent("command", `הופעל חיפוש לפי מיקום עבור ${cleanP}: ${parsed.displayText}`);
+      const driverNotice = await notifyDriverOfSiteChange(cleanP, before, saved);
+      return { ok: true, success: true, message: `חיפוש הופעל: ${nextState.displayText} · ${NOTICE_TEXT[driverNotice]}`, driverNotice, search: nextState };
     }
 
     let parsedCommand = cmd;

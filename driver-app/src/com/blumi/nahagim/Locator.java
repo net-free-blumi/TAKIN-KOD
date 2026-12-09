@@ -17,7 +17,7 @@ import java.util.Set;
 
 import org.json.JSONObject;
 
-/** The driver's location. It stays on the phone and is never sent to the server. */
+/** The driver's location. It stays on the phone; only "search around me" sends one point, when the driver taps it. */
 final class Locator {
     private static final long MAX_AGE_MS = 10 * 60 * 1000;
     // Updates come only after 100 m of movement. While we listen and none came, the driver is standing still,

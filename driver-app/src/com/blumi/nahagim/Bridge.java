@@ -302,6 +302,14 @@ final class Bridge {
         if (km >= 0 && km <= 300) settings.setMaxKm(km);
     }
 
+    /** "lat,lng" of the current location, or "" when unknown. Read only when the driver taps "search around me". */
+    @JavascriptInterface
+    public String here() {
+        android.location.Location location = Locator.get(activity).here();
+        if (location == null) return "";
+        return String.format(Locale.US, "%.5f,%.5f", location.getLatitude(), location.getLongitude());
+    }
+
     @JavascriptInterface
     public double distance(double lat, double lng) {
         return Locator.get(activity).km(lat, lng);
