@@ -257,6 +257,7 @@ const WHEN_SPOKEN = {
   now: () => "מיידי",
   soon: () => "בעוד זמן קצר",
   time: () => "יש זמן",
+  calm: () => "נחת, לא דחוף",
   eta: () => "מבקש זמן הגעה",
   later: () => "מחר",
 };
@@ -274,7 +275,8 @@ function rideExtras(text) {
   if (seats) out.push(`רכב ${seats[1]} מקומות`);
   else if (/(^|\s)(מיניק|מיניבוס|מיני בוס|ואן)(\s|$)/.test(n)) out.push("מיניבוס");
   if (/(^|\s)(נהגת|נהגות)(\s|$)/.test(n)) out.push("נהגת בלבד");
-  if (/(^|\s)(משלוח|חבילה)(\s|$)/.test(n)) out.push("משלוח");
+  // לא "משלוחים": זו חתימה של קבוצות ("נסיעות ומשלוחים")
+  if (/(^|\s)(משלוח|חבילה|חבילות|שקית|קרטון|מעטפה|מעטפות|מסירה|למסור)(\s|$)/.test(n)) out.push("משלוח");
   if (/(^|\s)(מטען|מזוודות|מזוודה)(\s|$)/.test(n)) out.push("עם מטען");
   if (/(^|\s)(כסא גלגלים|כיסא גלגלים)(\s|$)/.test(n)) out.push("כסא גלגלים");
   if (/(^|\s)(תינוק|תינוקות|סלקל|כסא תינוק)(\s|$)/.test(n)) out.push("עם תינוק");
@@ -285,7 +287,7 @@ const placeOf = (s) => (s?.label ? [spokenLabel(s.label), s.hood ? spokenLabel(s
 const sentence = (parts) => parts.filter(Boolean).join(". ").replace(/\s+/g, " ").trim();
 
 // דחיפות ("מבקש זמן הגעה", "מיידי") מול תזמון ("בשעה 8:30", "בעוד 20 דקות", "יש זמן", "מחר"): כל אחד במתג משלו בהגדרות
-const WHEN_GROUP = { eta: "eta", now: "eta", soon: "time", at: "time", in: "time", time: "time", later: "time" };
+const WHEN_GROUP = { eta: "eta", now: "eta", soon: "time", at: "time", in: "time", time: "time", calm: "time", later: "time" };
 
 /**
  * חלקי ההקראה, כדי שהאפליקציה תרכיב לפי ההגדרות של הנהג:
@@ -426,6 +428,7 @@ export function describeRoute(fullText, { group = "" } = {}) {
     drop: addr.drop?.point && addr.drop.precision !== "city" ? { lat: addr.drop.point.lat, lng: addr.drop.point.lng, precision: addr.drop.precision } : null,
     when: addr.when ? addr.when.label : "",
     whenKind: addr.when ? addr.when.kind : "",
+    whenImplied: Boolean(addr.when?.implied),
     price: base.price || addr.price || null,
     waze: wazeFor(addr) || base.waze,
     pickupCity: addr.fromCity || base.pickupCity,

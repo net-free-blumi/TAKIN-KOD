@@ -161,6 +161,11 @@ nav .count {
 .when { display: inline-block; margin-top: 6px; padding: 2px 10px; border-radius: 9px; background: var(--soft); font-size: .98rem; font-weight: bold; }
 .when.now, .when.eta { background: var(--taxi-soft); }
 .when.at { background: var(--ok-soft); color: var(--ok); }
+.when-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.when-row .when { margin-top: 6px; }
+/* נחת = לא דחוף, משלוח: בולטים, כדי שלא יתבלבלו עם מיידי */
+.when.calm { background: #e3f4e8; color: #1b6b35; font-weight: 900; font-size: 1.05rem; }
+.when.delivery { background: #fdecc8; color: #7a4a00; font-weight: 900; font-size: 1.05rem; }
 .price {
   flex: none; margin-inline-start: 10px; padding: 3px 10px; border-radius: 10px;
   background: var(--taxi-soft); font-size: 1.2rem; font-weight: bold;

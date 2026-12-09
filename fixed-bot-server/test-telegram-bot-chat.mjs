@@ -43,7 +43,7 @@ await handle(client({ 55: BOT }), pm(55, "תוך כמה זמן?", {
   ] }] },
 }));
 check("הודעה מבוט עוברת לצ'אט באפליקציה", events.length === 1 && events[0].bot === "RiderBot" && events[0].text === "תוך כמה זמן?" && events[0].kind === "message" && events[0].me === false);
-check("רק כפתור ה-callback (בלי קישור)", JSON.stringify(events[0].buttons) === JSON.stringify([[{ t: "5 דק'", k: "c", r: 0, c: 0 }]]));
+check("כל הכפתורים: callback וגם קישור", JSON.stringify(events[0].buttons) === JSON.stringify([[{ t: "5 דק'", k: "c", r: 0, c: 0 }, { t: "אתר", k: "u", r: 0, c: 1, u: "https://x" }]]));
 check("הודעה פרטית לא נשלחת כנסיעה", delivered.length === 0);
 // הודעה קצרה מהבוט ("✅") לא נבלעת
 await handle(client({ 55: BOT }), pm(55, "✅"));
@@ -57,7 +57,22 @@ check("הודעה פרטית מאדם לא יוצאת לאפליקציה", event
 const kb = tm.telegramButtonsOf({ className: "ReplyKeyboardMarkup", rows: [
   { buttons: [{ className: "KeyboardButton", text: "10 דקות" }, { className: "KeyboardButtonRequestPhone", text: "שתף טלפון" }] },
 ] });
-check("מקלדת: טקסט כן, שיתוף טלפון לא", JSON.stringify(kb) === JSON.stringify([[{ t: "10 דקות", k: "k", r: 0, c: 0 }]]));
+check("מקלדת: טקסט נשלח, שיתוף טלפון מוצג ונפתח רק בטלגרם", JSON.stringify(kb) === JSON.stringify([[{ t: "10 דקות", k: "k", r: 0, c: 0 }, { t: "שתף טלפון", k: "x", r: 0, c: 1 }]]));
+const menu = tm.telegramButtonsOf({ className: "ReplyInlineMarkup", rows: [
+  { buttons: [{ className: "KeyboardButtonWebView", text: "💎 בחירת מנוי", url: "https://app.example/sub" }] },
+  { buttons: [{ className: "KeyboardButtonCallback", text: "תפריט ראשי", data: Buffer.from("m") }] },
+  { buttons: [{ className: "KeyboardButtonCopy", text: "העתק קוד", copyText: "1234" }] },
+] });
+check("תפריט בוט: אפליקציית רשת, callback והעתקה", JSON.stringify(menu) === JSON.stringify([[{ t: "💎 בחירת מנוי", k: "w", r: 0, c: 0 }], [{ t: "תפריט ראשי", k: "c", r: 1, c: 0 }], [{ t: "העתק קוד", k: "y", r: 2, c: 0, u: "1234" }]]));
+{
+  const before = events.length;
+  await handle(client({ 55: BOT }), pm(55, "", { media: { className: "MessageMediaVenue", geo: { className: "GeoPoint", lat: 31.75, long: 34.99 }, title: "איסוף", address: "נהר הירדן 5" } }));
+  check("מיקום מהבוט: כתובת וניווט, לא 'קובץ'", events.length === before + 1 && events.at(-1).text === "📍 איסוף, נהר הירדן 5" && events.at(-1).location?.lat === 31.75 && events.at(-1).location?.lng === 34.99);
+  await handle(client({ 55: BOT }), pm(55, "", { media: { className: "MessageMediaDocument", document: { attributes: [{ className: "DocumentAttributeFilename", fileName: "הסבר.pdf" }] } } }));
+  check("קובץ מהבוט: עם השם שלו", events.at(-1).text === "📄 הסבר.pdf");
+  await handle(client({ 55: BOT }), pm(55, "", { media: { className: "MessageMediaContact", firstName: "סדרן", lastName: "", phoneNumber: "0501234567" } }));
+  check("איש קשר מהבוט: שם ומספר", events.at(-1).text === "👤 סדרן 0501234567");
+}
 check("בלי כפתורים", tm.telegramButtonsOf(null) === undefined);
 check("isPrivatePeer", tm.isPrivatePeer({ className: "PeerUser", userId: 1 }) && !tm.isPrivatePeer({ className: "PeerChannel", channelId: 1 }) && !tm.isPrivatePeer({ channelId: 7 }));
 

@@ -713,7 +713,11 @@ export function isPrivatePeer(peer) {
   return Boolean(peer.userId) && !peer.channelId && !peer.chatId;
 }
 
-// כפתורים בהודעה של בוט: רק כפתורי callback וכפתורי מקלדת עם טקסט. בלי קישורים, ובלי שיתוף טלפון / מיקום
+// כל הכפתורים בהודעה של בוט, כמו בטלגרם. k = כפתור מקלדת (שולח את הטקסט), c = callback,
+// u = קישור (נפתח בטלפון), w = אפליקציית רשת של הבוט (Web App), y = העתקה, x = נפתח רק בטלגרם (שיתוף טלפון / מיקום וכו').
+// שום כפתור לא נלחץ בלי שהנהג לחץ עליו בעצמו
+const URL_BUTTONS = new Set(["KeyboardButtonUrl", "KeyboardButtonUrlAuth"]);
+const WEBVIEW_BUTTONS = new Set(["KeyboardButtonWebView", "KeyboardButtonSimpleWebView"]);
 export function telegramButtonsOf(markup) {
   const rows = markup?.rows;
   if (!Array.isArray(rows)) return undefined;
@@ -725,11 +729,12 @@ export function telegramButtonsOf(markup) {
       const t = String(b?.text || "").trim();
       if (!t) return;
       const cls = String(b?.className || "");
-      if (isInline) {
-        if (b.data && (!cls || cls === "KeyboardButtonCallback")) list.push({ t, k: "c", r, c });
-      } else if (!cls || cls === "KeyboardButton") {
-        list.push({ t, k: "k", r, c });
-      }
+      if (isInline && b.data && (!cls || cls === "KeyboardButtonCallback")) list.push({ t, k: "c", r, c });
+      else if (!isInline && (!cls || cls === "KeyboardButton")) list.push({ t, k: "k", r, c });
+      else if (URL_BUTTONS.has(cls) && b.url) list.push({ t, k: "u", r, c, u: String(b.url) });
+      else if (WEBVIEW_BUTTONS.has(cls)) list.push({ t, k: "w", r, c });
+      else if (cls === "KeyboardButtonCopy" && b.copyText) list.push({ t, k: "y", r, c, u: String(b.copyText) });
+      else list.push({ t, k: "x", r, c });
     });
     if (list.length) out.push(list);
   });
@@ -748,11 +753,52 @@ export function whatsappPhoneOf(message) {
   return undefined;
 }
 
+// מה מוצג בבועה: הטקסט של הבוט, ולהודעה בלי טקסט תיאור של מה שנשלח (מיקום, איש קשר, קובץ...) במקום "קובץ" סתמי
+function telegramMediaOf(message) {
+  const media = message?.media;
+  const cls = String(media?.className || "");
+  if (!media || cls === "MessageMediaWebPage" || cls === "MessageMediaEmpty") return null;
+  const point = (geo) => (Number.isFinite(Number(geo?.lat)) && Number.isFinite(Number(geo?.long)) && geo?.className !== "GeoPointEmpty" ? { lat: Number(geo.lat), lng: Number(geo.long) } : undefined);
+  if (cls === "MessageMediaVenue") return { label: `📍 ${[media.title, media.address].filter(Boolean).join(", ") || "מיקום"}`, location: point(media.geo) };
+  if (cls === "MessageMediaGeo" || cls === "MessageMediaGeoLive") return { label: cls === "MessageMediaGeoLive" ? "📍 מיקום חי" : "📍 מיקום", location: point(media.geo) };
+  if (cls === "MessageMediaContact") {
+    const name = [media.firstName, media.lastName].filter(Boolean).join(" ") || "איש קשר";
+    return { label: `👤 ${name}${media.phoneNumber ? ` ${media.phoneNumber}` : ""}` };
+  }
+  if (cls === "MessageMediaPhoto") return { label: "📷 תמונה" };
+  if (cls === "MessageMediaPoll") {
+    const poll = media.poll;
+    const q = String(poll?.question?.text ?? poll?.question ?? "");
+    return { label: [`📊 סקר: ${q}`.trim(), ...(poll?.answers || []).map((a) => `• ${a?.text?.text ?? a?.text ?? ""}`)].join("\n") };
+  }
+  if (cls === "MessageMediaDice") return { label: `${media.emoticon || "🎲"} ${media.value ?? ""}`.trim() };
+  if (cls === "MessageMediaInvoice") return { label: `🧾 ${media.title || "חשבונית"}${media.description ? `\n${media.description}` : ""}` };
+  if (cls === "MessageMediaGame") return { label: `🎮 ${media.game?.title || "משחק"}` };
+  if (cls === "MessageMediaDocument") {
+    const attrs = media.document?.attributes || [];
+    const has = (name) => attrs.find((a) => a?.className === name);
+    const sticker = has("DocumentAttributeSticker");
+    if (sticker) return { label: `${sticker.alt || "🙂"} מדבקה` };
+    const audio = has("DocumentAttributeAudio");
+    if (media.voice || audio?.voice) return { label: "🎤 הודעה קולית" };
+    if (has("DocumentAttributeAnimated")) return { label: "🎞️ GIF" };
+    if (media.round || has("DocumentAttributeVideo")?.roundMessage) return { label: "🎥 הודעת וידאו" };
+    if (media.video || has("DocumentAttributeVideo")) return { label: "🎥 סרטון" };
+    if (audio) return { label: `🎵 ${[audio.performer, audio.title].filter(Boolean).join(" - ") || "קובץ שמע"}` };
+    const file = has("DocumentAttributeFilename")?.fileName;
+    return { label: `📄 ${file || "קובץ"}` };
+  }
+  if (cls === "MessageMediaStory") return { label: "📖 סטורי" };
+  // הודעה בסוג חדש שהספרייה של השרת עוד לא מכירה (טלגרם שולח אותה "לא נתמכת", בלי הטקסט)
+  return { label: "⚠️ הבוט שלח הודעה שאי אפשר להציג כאן. פתח את הבוט בטלגרם כדי לראות אותה", unsupported: true };
+}
+
 function botChatText(message) {
   const text = String(message?.message || message?.text || "").trim();
+  const media = telegramMediaOf(message);
+  if (media && text) return `${media.label}\n${text}`;
   if (text) return text;
-  if (message?.media) return message.media.className === "MessageMediaPhoto" ? "📷 תמונה" : "📎 קובץ";
-  return "";
+  return media?.label || "";
 }
 
 async function botEntityOf(client, message, driverPhone) {
@@ -767,6 +813,7 @@ async function botEntityOf(client, message, driverPhone) {
   return null;
 }
 
+const loggedMediaKinds = new Set();
 async function handleBotChatMessage(client, driverPhone, message, kind) {
   try {
     const bot = await botEntityOf(client, message, driverPhone);
@@ -780,6 +827,15 @@ async function handleBotChatMessage(client, driverPhone, message, kind) {
       if (msgDateSec && Date.now() / 1000 - msgDateSec > 10 * 60) return;
       kind = "start";
     }
+    // אבחון: הודעה מבוט בלי טקסט. נרשם סוג ההודעה (לא התוכן), פעם אחת לכל סוג
+    if (!String(message?.message || "").trim() && message?.media) {
+      const cls = String(message.media.className || "?");
+      const seen = `${telegramPeerKey(bot)}|${cls}`;
+      if (!loggedMediaKinds.has(seen) && loggedMediaKinds.size < 500) {
+        loggedMediaKinds.add(seen);
+        console.log(`🔎 [טלגרם נהג ${cleanPhone(driverPhone)}] הודעה בלי טקסט מהבוט ${telegramPeerKey(bot)}: ${cls}`);
+      }
+    }
     systemCallbacks.botChat(cleanPhone(driverPhone), {
       kind,
       bot: telegramPeerKey(bot),
@@ -790,6 +846,7 @@ async function handleBotChatMessage(client, driverPhone, message, kind) {
       text: botChatText(message),
       buttons: telegramButtonsOf(message.replyMarkup),
       wa: whatsappPhoneOf(message),
+      location: telegramMediaOf(message)?.location,
     });
   } catch (e) {
     console.log(`⚠️ [טלגרם נהג ${cleanPhone(driverPhone)}] הודעה מבוט לא נקלטה לאפליקציה: ${e?.message}`);
@@ -823,10 +880,21 @@ export async function pressTelegramBotButton(driverPhone, botUsername, msgId, ro
     const sent = await client.sendMessage(peer, { message: allowed.t });
     return { ok: true, id: sent?.id, at: (Number(sent?.date) || 0) * 1000 || Date.now(), text: allowed.t };
   }
+  // קישור, העתקה או כפתור שנפתח רק בטלגרם: האפליקציה מטפלת בהם בעצמה, בלי לשלוח כלום לבוט
+  if (allowed.k === "u" || allowed.k === "y" || allowed.k === "x") return { ok: true, url: allowed.k === "u" ? allowed.u : undefined, copy: allowed.k === "y" ? allowed.u : undefined, telegram: allowed.k === "x" };
   const { Api } = await import("telegram");
+  if (allowed.k === "w") {
+    // אפליקציית הרשת של הבוט (כמו "בחירת מנוי"): טלגרם נותן קישור חתום לנהג, והוא נפתח בדפדפן בטלפון
+    const bot = await client.getInputEntity(peer);
+    const inline = msg.replyMarkup?.className === "ReplyInlineMarkup";
+    const result = inline
+      ? await client.invoke(new Api.messages.RequestWebView({ peer, bot, url: btn.url, platform: "android" }))
+      : await client.invoke(new Api.messages.RequestSimpleWebView({ bot, url: btn.url, platform: "android" }));
+    return result?.url ? { ok: true, url: String(result.url) } : { ok: false, reason: "הבוט לא החזיר קישור. פתח בטלגרם." };
+  }
   try {
     const answer = await client.invoke(new Api.messages.GetBotCallbackAnswer({ peer, msgId: msg.id, data: btn.data }));
-    return { ok: true, answer: answer?.message || "" };
+    return { ok: true, answer: answer?.message || "", url: answer?.url ? String(answer.url) : undefined };
   } catch (e) {
     // הבוט לא ענה על הלחיצה עצמה (רק עדכן את ההודעה): הלחיצה עברה
     if (/BOT_RESPONSE_TIMEOUT|timeout/i.test(String(e?.errorMessage || e?.message))) return { ok: true, answer: "" };

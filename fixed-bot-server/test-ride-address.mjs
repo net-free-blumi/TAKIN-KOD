@@ -112,6 +112,40 @@ test("השרת שולח כותרת, כתובת, זמן ומיקום לאפליק
   assert.equal(`${r.from} ← ${r.to}`, r.title);
 });
 
+test("זמן: נחת, יש 15, 15 דק, בחוץ, ביט מיידי, עד שעה (לפי היסטוריית הנסיעות)", async () => {
+  const { rideWhen } = await import("./driver-app-address.js");
+  const w = (t) => { const r = rideWhen(t); return `${r.kind}|${r.label}`; };
+  assert.equal(w("*שמש ים 70 נחת*\n*ד לרשי*"), "calm|נחת");
+  assert.equal(w("ביתר ים (יעקב אליאב) 50 מעטפה בנחת"), "calm|נחת");
+  assert.equal(w("קרטון קטן נחת\nשמש ערד 150"), "calm|נחת");
+  // מטוס נחת = דחוף, לא "בנחת"
+  assert.notEqual(rideWhen("נחת עכשיו שדה ביתר 270ש").kind, "calm");
+  assert.notEqual(rideWhen("25 דקות נוחת שדה ים סיינה 350").kind, "calm");
+  assert.equal(w("יש 15\nשמש אלעד 200\nשדרות הירקון"), "in|בעוד 15 דק'");
+  assert.equal(w("15 דק\nשמש ים 150ש"), "in|בעוד 15 דק'");
+  assert.equal(w("שמש ים 80\nעוד חצי שעה"), "in|בעוד חצי שעה");
+  // לא זמן: מספר נוסעים, "בתוך" = פנימי, "ביט מיידי" = תשלום
+  assert.equal(rideWhen("שמש בב 120\nיש 4 נוסעים").implied, true);
+  assert.equal(rideWhen("פ שמש בתוך רמה ד 50").implied, true);
+  assert.equal(rideWhen("בב ים 220ש ביט מיידי").implied, true);
+  assert.equal(w("בב ים 220ש מיידי"), "now|מיידי");
+  assert.equal(w("שמש ים 80\nבחוץ"), "now|מיידי · בחוץ");
+  // "זמן"/"זמנים" לבד נשאר "שלח זמן הגעה" (כלל של המשתמש)
+  assert.equal(w("שמש ים 80\nבחוץ זמנים"), "eta|שלח זמן הגעה");
+  assert.equal(w("שמש לוד משלוח 80\nאבא הלל סילבר עד 17.00 למסור"), "at|עד 17:00");
+  assert.equal(w("שמש ים 70\nשקית עד מחר"), "calm|נחת · עד מחר");
+});
+
+test("משלוח: תגית לפי משלוח / שקית / קרטון / מעטפה / למסור, לא לפי החתימה 'נסיעות ומשלוחים'", async () => {
+  const { describeRoute } = await import("./driver-app-route.js");
+  const extras = (t) => describeRoute(t).speech?.extras || [];
+  assert.ok(extras("שמש לוד משלוח 80\nאבא הלל").includes("משלוח"));
+  assert.ok(extras("שמש ים 70 נחת שקית").includes("משלוח"));
+  assert.ok(extras("שמש ים 170₪ מעטפה ספיישל").includes("משלוח"));
+  assert.ok(!extras("שמש ים 70\n\"הנבחרת\" נסיעות ומשלוחים 🤝").includes("משלוח"));
+  assert.equal(describeRoute("יש 15\nשמש אלעד 200").whenImplied, false);
+});
+
 let passed = 0;
 for (const [name, fn] of tests) {
   try {
