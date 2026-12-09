@@ -783,6 +783,20 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
       });
   }
 
+  // הסדרן אישר בבוט הטלגרם (קישור וואטסאפ אליו): הצ'אט איתו נפתח כבר עכשיו, ריק, כדי שהכפתור "לצ'אט עם הסדרן"
+  // באפליקציה יפתח אותו כאן (ולא את וואטסאפ), ושההודעה שלו תיכנס גם בלי חיפוש פעיל
+  function dispatcherChat(d, wa, botName = "") {
+    const jid = privateJid(`${wa}@s.whatsapp.net`);
+    if (!jid) return;
+    const id = d.aliases[jid] || jid;
+    const fresh = !Object.hasOwn(d.chats, id);
+    const chat = chatOf(d, id);
+    chat.opened = now();
+    if (fresh) chat.at = now();
+    if (!chat.name) chat.name = `הסדרן${botName ? ` (${String(botName).slice(0, 40)})` : ""}`;
+    trim(d);
+  }
+
   // הודעה בצ'אט עם בוט של תחנה בטלגרם (מ-telegram-manager.js). נשמרת רק בצ'אט שנפתח מבקשת נסיעה
   // באפליקציה ("start"), ורק בזמן שהנהג פעיל בו. שום דבר לא נשלח מכאן לבוט
   function telegramEvent(phone, event) {
@@ -797,7 +811,9 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
       const text = String(event.text ?? "").slice(0, MAX_TEXT);
       const buttons = cleanTelegramButtons(event.buttons);
       // קישור וואטסאפ לסדרן בהודעה של הבוט = הסדרן אישר ויפנה בוואטסאפ
-      const wa = /^\d{9,15}$/.test(String(event.wa || "")) ? String(event.wa) : undefined;
+      let wa = /^\d{9,15}$/.test(String(event.wa || "")) ? String(event.wa) : undefined;
+      // 05x -> 9725x, כמו המזהה של הצ'אט בוואטסאפ (כך האפליקציה מוצאת את הצ'אט עם הסדרן)
+      if (wa && /^0\d{8,9}$/.test(wa)) wa = `972${wa.slice(1)}`;
       const at = Number(event.at) || now();
 
       if (kind === "start") {
@@ -831,7 +847,10 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
         if (text) existing.text = text;
         if (buttons) existing.buttons = buttons;
         else delete existing.buttons;
-        if (wa && !me) existing.wa = wa;
+        if (wa && !me) {
+          existing.wa = wa;
+          dispatcherChat(d, wa, chat.name);
+        }
         if (!textChanged && before === JSON.stringify(existing.buttons || null)) return false;
         if (!me) existing.phones = findPhones(existing.text);
         // הבוט עדכן את ההודעה (למשל "הנסיעה עברה לנהג אחר"): כמו הודעה חדשה
@@ -846,6 +865,7 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
       }
 
       if (!text && !buttons) return false;
+      if (wa && !me) dispatcherChat(d, wa, chat.name);
       const entry = { id: msgId, me, at, text: text || "📎" };
       if (me) entry.status = 1;
       if (buttons) entry.buttons = buttons;
