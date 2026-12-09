@@ -137,6 +137,7 @@ import { runBroadcast, runStatus } from "./broadcast-media.js";
 import { claimLinkOf, claimPageOf, describeRoute, oldAppOpens } from "./driver-app-route.js";
 import { parseNearCommand, lastLocation, rememberLocation } from "./near-search.js";
 import { CONFIRM_RE } from "./driver-app-secure.js";
+import { waButtons } from "./driver-app-chats.js";
 import { createDriverApp } from "./driver-app.js";
 import { normalizeMobile } from "./driver-app-auth.js";
 import { looksLikeStation, parseVehicleCommand, sameStation, VEHICLE_LABELS } from "./driver-app-filters.js";
@@ -4180,7 +4181,13 @@ const driverApp = createDriverApp({
   chatsDir: path.join(__dirname, "driver-app-chats"),
   getSession: getDriverSession,
   getBotPhone: () => cleanPhone(loadUsersData().botPhone || getMainBotStatus().phone),
-  getSentText: (id) => recentInteractive.get(id)?.text || null,
+  // כרטיס של הבוט: הטקסט והכפתורים, כדי שבאפליקציה אפשר ללחוץ עליהם כמו בוואטסאפ
+  getSentText: (id) => {
+    const sent = recentInteractive.get(id);
+    if (!sent) return null;
+    const buttons = waButtons(sent.nativeButtons);
+    return buttons && sent.body ? { text: sent.body, buttons } : sent.text || null;
+  },
   listGroups: listDriverGroups,
   getPublisher: () => publisher,
   // הקבוצות והערוצים של הנהג בטלגרם, לסינון. רק שמות ומזהים, בלי הודעות. null = טלגרם לא מחובר

@@ -201,6 +201,42 @@ async function baileysDownload(sock, key, src) {
   });
 }
 
+const MAX_WA_BUTTONS = 24;
+const parseJson = (s) => {
+  try {
+    return JSON.parse(s || "{}") || {};
+  } catch {
+    return {};
+  }
+};
+
+/**
+ * הכפתורים של כרטיס מהבוט (nativeFlow) בפורמט של כפתורי הבוט בטלגרם באפליקציה: [[{ t, k, r, c, i?, u? }]]
+ * k: "c" = לחיצה (נשלח i לבוט, כמו הקלדה), "u" = קישור, "y" = העתקה.
+ * תפריט נפתח: כשהוא לבד, כל שורה היא כפתור. ליד כפתורים אחרים, כפתור אחד שפותח את התפריט ("תפריט")
+ */
+export function waButtons(nativeButtons) {
+  if (!Array.isArray(nativeButtons) || !nativeButtons.length) return undefined;
+  const flat = [];
+  const others = nativeButtons.filter((b) => b?.name !== "single_select").length;
+  for (const b of nativeButtons) {
+    const p = parseJson(b?.buttonParamsJson);
+    if (b?.name === "quick_reply" && p.id) flat.push({ t: p.display_text || p.id, k: "c", i: String(p.id) });
+    else if (b?.name === "cta_url" && /^https:\/\/\S{3,500}$/i.test(String(p.url || ""))) flat.push({ t: p.display_text || "קישור", k: "u", u: String(p.url) });
+    else if (b?.name === "cta_copy" && p.copy_code) flat.push({ t: p.display_text || "העתק", k: "y", u: String(p.copy_code).slice(0, 500) });
+    else if (b?.name === "single_select") {
+      const rows = (p.sections || []).flatMap((s) => s?.rows || []).filter((r) => r?.id);
+      if (others) flat.push({ t: `☰ ${p.title || "תפריט"}`, k: "c", i: "תפריט" });
+      else for (const r of rows) flat.push({ t: r.title || r.id, k: "c", i: String(r.id) });
+    }
+  }
+  const out = flat.slice(0, MAX_WA_BUTTONS).map((b, r) => [{ ...b, t: String(b.t).slice(0, 60), r, c: 0 }]);
+  return out.length ? out : undefined;
+}
+
+// *מודגש* של וואטסאפ: האפליקציה מציגה טקסט רגיל, אז בלי הכוכביות
+export const plainWaText = (text) => String(text || "").replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,:!?]|$)/g, "$1$2");
+
 /** מה מציגים בבועה. null = הודעת מערכת שלא מציגים */
 export function describeMessage(message) {
   const m = unwrap(message);
@@ -244,6 +280,8 @@ export function describeMessage(message) {
   if (poll) return { text: [`📊 סקר: ${poll.name || ""}`.trim(), ...(poll.options || []).map((o) => `• ${o.optionName || ""}`)].join("\n") };
   if (m.eventMessage) return media(`📅 ${m.eventMessage.name || "אירוע"}`, m.eventMessage.description);
   const interactive = m.interactiveMessage?.body?.text;
+  const flowButtons = waButtons(m.interactiveMessage?.nativeFlowMessage?.buttons);
+  if (interactive && flowButtons) return { text: interactive, buttons: flowButtons };
   const text =
     interactive || m.buttonsMessage?.contentText || m.listMessage?.description ||
     m.templateMessage?.hydratedTemplate?.hydratedContentText || m.templateMessage?.hydratedFourRowTemplate?.hydratedContentText ||
@@ -398,6 +436,38 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
     return any;
   }
 
+  // לחיצה על כפתור של כרטיס מהבוט בצ'אט וואטסאפ: נשלחת לבוט הפקודה של הכפתור, מהוואטסאפ של הנהג (כמו הקלדה)
+  async function waPress(device, d, id, args) {
+    id = d.aliases[id] || id;
+    if (!privateJid(id) || !Object.hasOwn(d.chats, id)) throw new AppError(404, "הצ'אט לא נמצא");
+    const message = d.chats[id].messages.find((x) => x.id === String(args.id || "") && !x.me);
+    const r = Math.trunc(Number(args.r)), c = Math.trunc(Number(args.c));
+    const button = message?.buttons?.flat().find((b) => b.r === r && b.c === c);
+    if (!button) throw new AppError(404, "הכפתור כבר לא קיים");
+    if (button.k === "u") return { sent: false, url: button.u };
+    if (button.k === "y") return { sent: false, copy: button.u || button.t };
+    if (button.k !== "c" || !button.i) throw new AppError(400, "את הכפתור הזה פותחים בוואטסאפ");
+    const sock = ownSock(device.phone);
+    if (!sock) throw new AppError(409, "הוואטסאפ שלך לא מחובר כרגע");
+    const recent = (sendTimes.get(device.phone) || []).filter((t) => now() - t < 60000);
+    if (recent.length >= SENDS_PER_MINUTE) throw new AppError(429, "יותר מדי הודעות בדקה. נסה עוד רגע.");
+    sendTimes.set(device.phone, [...recent, now()]);
+    let sent;
+    try {
+      sent = await sock.sendMessage(id, { text: button.i, linkPreview: null }, { privateChat: true });
+    } catch {
+      throw new AppError(502, "הלחיצה לא נשלחה. נסה שוב.");
+    }
+    if (sent?.key?.id && keys.has(device.id)) {
+      record(device.phone, sock, {
+        key: { ...sent.key, remoteJid: id, fromMe: true },
+        message: { conversation: button.t },
+        messageTimestamp: Math.floor(now() / 1000),
+      }, true, { force: true });
+    }
+    return { sent: true, answer: "" };
+  }
+
   function ownSock(phone) {
     const session = getSession(phone);
     return session?.status === "connected" && accountOf(session.sock) === phone ? session.sock : null;
@@ -550,7 +620,14 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
       const sent = getSentText(key.id);
       const botPhone = String(getBotPhone() || "");
       const fromBot = !key.fromMe && botPhone && [id, key.remoteJid, key.remoteJidAlt, key.senderPn].some((j) => String(j || "").startsWith(`${botPhone}@`));
-      shown = sent ? { text: String(sent) } : fromBot ? null : { text: VIEW_ONCE_TEXT };
+      // { text, buttons }: כרטיס של הבוט עם הכפתורים שלו
+      if (sent && typeof sent === "object") shown = sent.text ? { text: String(sent.text), ...(sent.buttons ? { buttons: sent.buttons } : {}) } : null;
+      else shown = sent ? { text: String(sent) } : fromBot ? null : { text: VIEW_ONCE_TEXT };
+    }
+    // הודעה מהבוט (כרטיס או טקסט): בלי כוכביות של הדגשה
+    const botJid = `${String(getBotPhone() || "")}@`;
+    if (shown && !key.fromMe && (shown.buttons || (botJid.length > 1 && [id, key.remoteJid, key.remoteJidAlt, key.senderPn].some((j) => String(j || "").startsWith(botJid))))) {
+      shown = { ...shown, text: plainWaText(shown.text) };
     }
     if (!shown) return;
     if (d.chats[id]?.messages.some((x) => x.id === key.id)) return;
@@ -565,6 +642,7 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
     const me = Boolean(key.fromMe);
     const entry = { id: key.id, me, at, text: String(shown.text).slice(0, MAX_TEXT) };
     if (shown.quote) entry.quote = shown.quote;
+    if (shown.buttons && !me) entry.buttons = shown.buttons;
     if (shown.location) entry.location = shown.location;
     const media = describeMedia(m.message);
     if (media) entry.media = media.show;
@@ -1136,6 +1214,7 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
     async tgPress({ device, args }) {
       const d = data(device.phone);
       const id = String(args.chat || "");
+      if (!isTelegramChat(id)) return waPress(device, d, id, args);
       if (!isTelegramChat(id) || !Object.hasOwn(d.chats, id)) throw new AppError(404, "הצ'אט לא נמצא");
       const message = d.chats[id].messages.find((x) => x.id === String(args.id || ""));
       const r = Math.trunc(Number(args.r)), c = Math.trunc(Number(args.c));
