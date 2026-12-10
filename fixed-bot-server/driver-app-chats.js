@@ -250,9 +250,12 @@ export function describeMessage(message) {
   const media = (label, caption) => ({ text: caption ? `${label}\n${caption}` : label });
   const contacts = m.contactsArrayMessage?.contacts || (m.contactMessage ? [m.contactMessage] : null);
   if (contacts) {
+    // כל איש קשר בשורה: השם והמספר, כדי לראות את המספר בלי לפתוח (גם בכרטיס ששלחת)
+    const phonesOf = (c) => findPhones(String(c.vcard || "").split(/\r?\n/).filter((l) => /TEL/i.test(l)).map((l) => l.slice(l.lastIndexOf(":") + 1)).join(" , "));
+    const lines = contacts.map((c) => [c.displayName || "איש קשר", ...phonesOf(c)].join(" · "));
     return {
-      text: `👤 ${contacts.map((c) => c.displayName).filter(Boolean).join(", ") || "איש קשר"}`,
-      phones: findPhones(contacts.flatMap((c) => String(c.vcard || "").split(/\r?\n/).filter((l) => /TEL/i.test(l)).map((l) => l.slice(l.lastIndexOf(":") + 1))).join(" , ")),
+      text: `👤 ${lines.join("\n👤 ") || "איש קשר"}`,
+      phones: [...new Set(contacts.flatMap(phonesOf))],
     };
   }
   const location = m.locationMessage || m.liveLocationMessage;
