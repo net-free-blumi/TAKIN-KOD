@@ -813,6 +813,23 @@ test("רשימה חדשה בשם הפצה בוואטסאפ: הקבוצות נכ�
   }
 });
 
+test("תווית עם יותר קבוצות מהמקסימום: מעבר למהיר משלים את הקבוצות שנחתכו, וקבוצה חדשה בתווית נכנסת", async () => {
+  const t = setup({ limits: { maxGroups: 3 } });
+  try {
+    t.pub.onLabelEdit(PHONE, { id: "9", name: "הפצה" }, names);
+    for (let n = 1; n <= 5; n++) t.pub.onLabelAssociation(PHONE, { type: "add", association: { type: "label_jid", chatId: G(n).id, labelId: "9" } }, names);
+    await wait(30);
+    assert.equal(t.pub.getLists(PHONE)[0].groups.length, 3, "ברגיל: עד המקסימום");
+    t.pub.setSettings(PHONE, { speed: "fast" });
+    assert.deepEqual(t.pub.getLists(PHONE)[0].groups.map((g) => g.id), [1, 2, 3, 4, 5].map((n) => G(n).id));
+    t.pub.onLabelAssociation(PHONE, { type: "add", association: { type: "label_jid", chatId: G(6).id, labelId: "9" } }, names);
+    await wait(30);
+    assert.equal(t.pub.getLists(PHONE)[0].groups.length, 6, "במהיר קבוצה חדשה בתווית לא נעצרת במקסימום של רגיל");
+  } finally {
+    t.cleanup();
+  }
+});
+
 test("רשימה בשם אחר בוואטסאפ לא נוגעת בכלום", async () => {
   const t = setup();
   try {

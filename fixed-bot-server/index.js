@@ -2818,6 +2818,14 @@ async function cachedDriverGroups(phone) {
 }
 
 // כל הקבוצות של הנהג בוואטסאפ שלו (לאפליקציה ולרשימות ההפצה). null = לא מחובר
+// קבוצה שרק מנהלים שולחים בה (announce), והנהג לא מנהל בה: אי אפשר להפיץ אליה
+function groupLockedFor(g, sock) {
+  if (!g?.announce) return false;
+  const mine = new Set([sock?.user?.id, sock?.user?.lid].filter(Boolean).map((id) => String(id).split(/[:@]/)[0]));
+  const me = (g.participants || []).find((p) => [p?.id, p?.lid, p?.phoneNumber, p?.jid].some((id) => id && mine.has(String(id).split(/[:@]/)[0])));
+  return !(me?.admin === "admin" || me?.admin === "superadmin");
+}
+
 async function listDriverGroups(phone) {
   const session = getDriverSession(phone);
   const sock = session?.status === "connected" ? session.sock : null;
@@ -2833,7 +2841,7 @@ async function listDriverGroups(phone) {
     }
     return Object.values(all || {})
       .filter((g) => String(g?.id).endsWith("@g.us") && !g.isCommunity)
-      .map((g) => ({ id: g.id, name: g.subject || "קבוצה ללא שם", size: g.size || g.participants?.length || 0 }))
+      .map((g) => ({ id: g.id, name: g.subject || "קבוצה ללא שם", size: g.size || g.participants?.length || 0, locked: groupLockedFor(g, sock) }))
       .sort((a, b) => a.name.localeCompare(b.name, "he", { numeric: true }));
   } catch (err) {
     recordError("driver_app_groups", err);
@@ -2859,6 +2867,7 @@ const publisher = createRidePublisher({
   // אותו מראה כמו ההתראות, עם הנוסח של הנהג ("נוסח פרסום")
   formatPost: (phone, job) => buildPostText({ text: job.text, name: driverName(phone), phone, id: job.id }, driverApp.getStyle(phone).post),
   onChange: (phone) => driverApp.publishChanged(phone),
+  groupName: (id) => groupNameOf(id),
   onError: (err) => {
     console.error("הפצת נסיעה:", err?.message || err);
     try { recordError("ride_publisher", err); } catch (e) {}
