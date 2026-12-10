@@ -1,3 +1,6 @@
+// חיפוש שם קבוצה: בלי אימוג'י, ניקוד, פרחים ותווים נסתרים, כדי ש"שחור" ימצא את "🏵️שחור לבן🏵️"
+window.searchKey = (text) => String(text || '').normalize('NFKC').replace(/[^\p{L}\p{N}\s]/gu, '').replace(/\s+/g, ' ').trim().toLowerCase();
+window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchKey(q));
 (() => {
   'use strict';
 
@@ -1753,7 +1756,7 @@
       const box = h('div', { className: 'group-list group-pick' });
       let q = query;
       const draw = () => {
-        const found = groups.filter((g) => (!q || g.name.includes(q)) && !(hide && hide(g)));
+        const found = groups.filter((g) => (!q || nameMatches(g.name, q)) && !(hide && hide(g)));
         box.replaceChildren(...(found.length ? found.map((g) => {
           const text = note(g);
           return h('div', { className: 'item' },

@@ -2826,6 +2826,11 @@ function groupLockedFor(g, sock) {
   return !(me?.admin === "admin" || me?.admin === "superadmin");
 }
 
+// מיון לפי האותיות בלבד: אימוג'י, פרחים ותווים נסתרים בתחילת השם לא מזיזים את הקבוצה לראש הרשימה
+function groupSortKey(name) {
+  return String(name || "").normalize("NFKC").replace(/[^\p{L}\p{N}\s]/gu, "").replace(/\s+/g, " ").trim().toLowerCase() || "\uffff";
+}
+
 async function listDriverGroups(phone) {
   const session = getDriverSession(phone);
   const sock = session?.status === "connected" ? session.sock : null;
@@ -2852,9 +2857,40 @@ async function listDriverGroups(phone) {
       extra.push({ ...g, id });
     }
     if (extra.length) console.log(`[קבוצות נהג] ${phone}: ${live.length} מוואטסאפ + ${extra.length} מהמטמון: ${extra.map((g) => g.subject).join(" | ").slice(0, 400)}`);
-    return [...live, ...extra]
+    // קבוצה שוואטסאפ החזיר בלי שם: מהמטמון, משם הקהילה (קבוצת ההכרזות או הכללית של קהילה באה לפעמים בלי שם),
+    // ואם אין, שואלים את וואטסאפ על הקבוצה עצמה (עד 15, בלי לעכב את הרשימה יותר מ-5 שניות)
+    const byId = new Map(Object.values(all || {}).map((g) => [g?.id, g]));
+    const subjectOf = (id) => byId.get(id)?.subject || groupMetadataCache.get(id)?.subject || "";
+    const named = [...live, ...extra].map((g) => {
+      if (g.subject) return g;
+      const cached = groupMetadataCache.get(g.id)?.subject;
+      if (cached) return { ...g, subject: cached };
+      const parent = g.linkedParent && subjectOf(g.linkedParent);
+      if (parent) return { ...g, subject: g.isCommunityAnnounce ? `${parent} · הכרזות` : parent };
+      return g;
+    });
+    const unnamed = named.filter((g) => !g.subject).slice(0, 15);
+    if (unnamed.length && sock.groupMetadata) {
+      let wait;
+      const fetched = await Promise.race([
+        Promise.allSettled(unnamed.map((g) => sock.groupMetadata(g.id))),
+        new Promise((resolve) => { wait = setTimeout(() => resolve([]), 5000); }),
+      ]);
+      clearTimeout(wait);
+      for (const r of fetched) {
+        const meta = r.status === "fulfilled" ? r.value : null;
+        if (!meta?.id || !meta.subject) continue;
+        groupMetadataCache.set(meta.id, meta);
+        const g = named.find((x) => x.id === meta.id);
+        if (g) g.subject = meta.subject;
+      }
+      persistGroupMetadataSoon();
+      const still = named.filter((g) => !g.subject).length;
+      console.log(`[קבוצות נהג] ${phone}: ${unnamed.length} בלי שם, ${unnamed.length - still} הושלמו`);
+    }
+    return named
       .map((g) => ({ id: g.id, name: g.subject || "קבוצה ללא שם", size: g.size || g.participants?.length || 0, locked: groupLockedFor(g, sock) }))
-      .sort((a, b) => a.name.localeCompare(b.name, "he", { numeric: true }));
+      .sort((a, b) => groupSortKey(a.name).localeCompare(groupSortKey(b.name), "he", { numeric: true }));
   } catch (err) {
     recordError("driver_app_groups", err);
     return null;
