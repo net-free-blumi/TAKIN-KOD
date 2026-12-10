@@ -1013,6 +1013,9 @@ export function parseDestinationCommand(rawText) {
   return { mode: "to", origin: null, destination: city, displayText: `🎯 ל${city} (מכל מקום)` };
 }
 
+// עיר שנכתבה בשמה קובעת, לפני שכונה או רחוב של עיר אחרת: "פנוי רמות בית שמש" = בית שמש, לא רמות שבירושלים
+const mainPlace = (places) => places.find((p) => p.kind !== "neighborhood" && p.kind !== "street") || places[0];
+
 export function processDriverCommand(rawText) {
   const raw = String(rawText || "").trim();
   const norm = normalizeText(raw);
@@ -1048,7 +1051,7 @@ export function processDriverCommand(rawText) {
     let city = CITY_ALIAS_MAP[cleanWithoutInternal];
     if (!city) {
       const places = findPlaces(cleanWithoutInternal.length > 0 ? cleanWithoutInternal : raw);
-      city = places[0]?.city || "בית שמש";
+      city = mainPlace(places)?.city || "בית שמש";
     }
     return { mode: "internal", origin: city, destination: null, displayText: `${city} (פנימי בלבד)` };
   }
@@ -1058,7 +1061,7 @@ export function processDriverCommand(rawText) {
   let singleCity = CITY_ALIAS_MAP[cleanCmd.replace(/(^|\s)(צמצם|צמצום)(\s|$)/g, "").trim()];
   if (!singleCity) {
     const places = findPlaces(raw);
-    singleCity = places[0]?.city || (raw.length > 0 ? raw : "בית שמש");
+    singleCity = mainPlace(places)?.city || (raw.length > 0 ? raw : "בית שמש");
   }
 
   return { mode: "city_all", origin: singleCity, destination: null, displayText: `${singleCity} (בתוך ומחוץ לעיר)` };
