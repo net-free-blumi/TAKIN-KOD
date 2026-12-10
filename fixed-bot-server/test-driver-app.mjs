@@ -428,7 +428,7 @@ test("הפצה באפליקציה: רשימה, הפצה, מבקש כהתראה, 
     const empty = await call(env.app, "POST", "/api/app/publish/start", { text: "שמש ים 180" }, token);
     assert.equal(empty.status, 400);
     assert.match(empty.body.error, /ריקה/);
-    const tooMany = await call(env.app, "POST", "/api/app/publish/list", { no: 1, groups: Array.from({ length: 26 }, (_, i) => ({ id: `${i}@g.us`, name: "x" })) }, token);
+    const tooMany = await call(env.app, "POST", "/api/app/publish/list", { no: 1, groups: Array.from({ length: 51 }, (_, i) => ({ id: `${i}@g.us`, name: "x" })) }, token);
     assert.equal(tooMany.status, 400);
     const saved = await call(env.app, "POST", "/api/app/publish/list", { no: 1, groups: [{ id: "1@g.us", name: "א" }, { id: "2@g.us", name: "ב" }, { id: "not-a-group", name: "ג" }] }, token);
     assert.equal(saved.status, 200, JSON.stringify(saved.body));

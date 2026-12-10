@@ -121,8 +121,9 @@ test("מהירות הפצה: רגיל כמו תמיד, מהיר וטורבו ע�
   const env = setup({ limits: { minGapMs: 8000, maxGapMs: 15000 } });
   const { pub } = env;
   try {
-    const many = Array.from({ length: 30 }, (_, i) => G(10 + i));
-    assert.throws(() => pub.setList(PHONE, 1, many), /עד 25 קבוצות.*מהיר/);
+    const many = Array.from({ length: 51 }, (_, i) => G(10 + i));
+    assert.throws(() => pub.setList(PHONE, 1, many), /עד 50 קבוצות/);
+    pub.setList(PHONE, 1, many.slice(0, 50));
     assert.equal(pub.getSettings(PHONE).speed, "normal");
     pub.setList(PHONE, 1, [G(1), G(2)]);
     pub.start(PHONE, { text: "שמש ים 180" });
@@ -130,7 +131,7 @@ test("מהירות הפצה: רגיל כמו תמיד, מהיר וטורבו ע�
     assert.ok(env.sleeps.at(-1) >= 8000 && env.sleeps.at(-1) <= 15000, `רגיל: ${env.sleeps.at(-1)}`);
     await env.wake();
     pub.setSettings(PHONE, { speed: "turbo" });
-    pub.setList(PHONE, 1, many);
+    pub.setList(PHONE, 1, many.slice(0, 30));
     assert.equal(pub.getLists(PHONE)[0].groups.length, 30);
     pub.start(PHONE, { text: "שמש ים 200" });
     await tick();
@@ -283,7 +284,7 @@ test("מגבלות: רשימה ריקה, טקסט קצר, יותר מדי קבו
   const t = setup({ limits: { publishesPerHour: 2 } });
   try {
     assert.throws(() => t.pub.start(PHONE, { text: "שמש ים" }), /ריקה/);
-    assert.throws(() => t.pub.setList(PHONE, 1, Array.from({ length: 26 }, (_, i) => G(i + 10))), /עד 25/);
+    assert.throws(() => t.pub.setList(PHONE, 1, Array.from({ length: 51 }, (_, i) => G(i + 10))), /עד 50/);
     t.pub.setList(PHONE, 1, [G(1), G(2)]);
     assert.throws(() => t.pub.start(PHONE, { text: "ש" }), /פרטי הנסיעה/);
     const a = t.pub.start(PHONE, { text: "שמש ים 180" });
