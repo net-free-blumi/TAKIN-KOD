@@ -537,15 +537,14 @@ window.createPublish = function createPublish(ctx) {
     page = { list: no };
     filter = '';
     ctx.render();
-    if (!groups) {
-      try {
-        groups = (await api('GET', '/groups')).groups;
-        groupsError = '';
-      } catch (err) {
-        groupsError = err.message;
-      }
-      ctx.refreshTab('publish');
+    // תמיד טוענים מחדש (השרת שומר דקה), כדי שקבוצה חדשה או רשימה חלקית לא יישארו עד שסוגרים את האפליקציה
+    try {
+      groups = (await api('GET', '/groups')).groups;
+      groupsError = '';
+    } catch (err) {
+      if (!groups) groupsError = err.message;
     }
+    ctx.refreshTab('publish');
   }
 
   // ---------- סדר הקבוצות ברשימה: העליונה מקבלת ראשונה ----------
@@ -661,6 +660,7 @@ window.createPublish = function createPublish(ctx) {
     sheet(
       h('h2', null, `קבוצות ב"${list.name}"`),
       h('p', { className: 'muted' }, 'מתג דולק = הקבוצה ברשימה. חדשות נכנסות בסוף, ואת הסדר משנים בגרירה.'),
+      h('p', { className: 'notice' }, `👥 ${groups.length} קבוצות בוואטסאפ שלך${groups.some((g) => g.locked) ? ` · 🔇 ${groups.filter((g) => g.locked).length} שרק מנהלים שולחים בהן` : ''}`),
       count,
       picker.search,
       h('div', { className: 'item' }, h('div', null, 'להסתיר קבוצות שכבר ברשימה אחרת'), hide),
