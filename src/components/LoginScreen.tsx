@@ -129,10 +129,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
           <a
             href="/nahagim.apk"
-            download="תפסתי בוט 2.1.0.apk"
+            download="תפסתי בוט 2.2.0.apk"
             className="block w-full py-3 rounded-xl border border-amber-400/40 text-amber-300 hover:bg-amber-400/10 font-bold text-sm text-center transition-colors"
           >
-            📲 הורדת תפסתי בוט לאנדרואיד (2.1.0)
+            📲 הורדת תפסתי בוט לאנדרואיד (2.2.0)
           </a>
 
           <p className="text-[11px] text-slate-500 leading-relaxed text-center">
