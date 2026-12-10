@@ -118,7 +118,7 @@ test("היסטוריית שינויים: כל שינוי נרשם, ואפשר ל
 });
 
 test("מהירות הפצה: רגיל כמו תמיד, מהיר וטורבו עד 50 קבוצות ופחות הפסקה", async () => {
-  const env = setup({ limits: { minGapMs: 8000, maxGapMs: 15000 } });
+  const env = setup({ limits: { minGapMs: 8000, maxGapMs: 15000, maxGroups: 25 } });
   const { pub } = env;
   try {
     const many = Array.from({ length: 30 }, (_, i) => G(10 + i));
@@ -280,7 +280,8 @@ test("עצירה ובקשה מעירות את ההפסקה מיד: הסיכום 
 });
 
 test("מגבלות: רשימה ריקה, טקסט קצר, יותר מדי קבוצות ו-6 בשעה", async () => {
-  const t = setup({ limits: { publishesPerHour: 2 } });
+  assert.equal(LIMITS.maxGroups, 50, "ברירת המחדל: עד 50 קבוצות ברשימה גם ברגיל");
+  const t = setup({ limits: { publishesPerHour: 2, maxGroups: 25 } });
   try {
     assert.throws(() => t.pub.start(PHONE, { text: "שמש ים" }), /ריקה/);
     assert.throws(() => t.pub.setList(PHONE, 1, Array.from({ length: 26 }, (_, i) => G(i + 10))), /עד 25/);
@@ -825,6 +826,23 @@ test("תווית עם יותר קבוצות מהמקסימום: מעבר למה�
     t.pub.onLabelAssociation(PHONE, { type: "add", association: { type: "label_jid", chatId: G(6).id, labelId: "9" } }, names);
     await wait(30);
     assert.equal(t.pub.getLists(PHONE)[0].groups.length, 6, "במהיר קבוצה חדשה בתווית לא נעצרת במקסימום של רגיל");
+  } finally {
+    t.cleanup();
+  }
+});
+
+test("עלייה עם מגבלה גבוהה יותר: רשימה מוואטסאפ שנחתכה משלימה את עצמה מהתווית", async () => {
+  const t = setup({ limits: { maxGroups: 3 } });
+  try {
+    t.pub.onLabelEdit(PHONE, { id: "11", name: "הפצה" }, names);
+    for (let n = 1; n <= 5; n++) t.pub.onLabelAssociation(PHONE, { type: "add", association: { type: "label_jid", chatId: G(n).id, labelId: "11" } }, names);
+    await wait(30);
+    assert.equal(t.pub.getLists(PHONE)[0].groups.length, 3);
+    t.pub.shutdown?.();
+    const again = createRidePublisher({ file: path.join(t.dir, "pub.json"), limits: { ...LIMITS, maxGroups: 50 }, groupName: names, onError: (e) => { throw e; } });
+    assert.equal(again.getLists(PHONE)[0].groups.length, 5);
+    assert.equal(again.getLists(PHONE)[0].groups[4].name, names(G(5).id));
+    again.shutdown();
   } finally {
     t.cleanup();
   }

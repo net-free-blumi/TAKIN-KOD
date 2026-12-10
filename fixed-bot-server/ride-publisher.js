@@ -16,7 +16,7 @@ export const LIST_NAMES = [...LIST_LETTERS].map((l, i) => (i === 0 ? "הפצה" 
 export const listNoForLetter = (letter) => (letter ? LIST_LETTERS.indexOf(letter) + 1 : 1);
 const validListNo = (no) => Number.isInteger(Number(no)) && Number(no) >= 1 && Number(no) <= LIST_NAMES.length;
 export const LIMITS = {
-  maxGroups: 25, // בכל רשימה
+  maxGroups: 50, // בכל רשימה (בקשת הבעלים 10.12: לפחות 50 גם ברגיל)
   publishesPerHour: 6, // הפצות חדשות לנהג בשעה ("המשך" לא נספר)
   minGapMs: 8000,
   maxGapMs: 15000,
@@ -31,7 +31,7 @@ const JOB_STATES = new Set(["sending", "stopped", "done", "paused"]);
 
 // מהירות הפצה. "רגיל" לוקח את LIMITS (כמו תמיד). השאר: יותר קבוצות ופחות הפסקה, יותר סיכון שוואטסאפ יחסום
 export const SPEEDS = {
-  normal: { label: "רגיל", note: "עד 25 קבוצות, הפסקה של 8–15 שניות בין קבוצה לקבוצה. הכי בטוח למספר שלך." },
+  normal: { label: "רגיל", note: "עד 50 קבוצות, הפסקה של 8–15 שניות בין קבוצה לקבוצה. הכי בטוח למספר שלך." },
   fast: { label: "מהיר", maxGroups: 50, minGapMs: 3000, maxGapMs: 6000, note: "⚠️ עד 50 קבוצות, 3–6 שניות בין קבוצות. יותר סיכון שוואטסאפ יחסום את המספר." },
   turbo: { label: "טורבו", maxGroups: 50, minGapMs: 700, maxGapMs: 1500, note: "⚠️ עד 50 קבוצות, כמעט בלי הפסקה. הסיכון לחסימה הכי גבוה, על אחריותך." },
 };
@@ -234,7 +234,7 @@ export function createRidePublisher({
   }
 
   // ---------- מהירות הפצה ----------
-  // רגיל = כמו תמיד (עד 25, הפסקה של 8–15 שניות). מהיר / טורבו: יותר קבוצות ופחות הפסקה, יותר סיכון לחסימה
+  // רגיל = כמו תמיד (עד 50, הפסקה של 8–15 שניות). מהיר / טורבו: יותר קבוצות ופחות הפסקה, יותר סיכון לחסימה
   function speedOf(phone) {
     const s = state.drivers[phone]?.settings?.speed;
     return SPEEDS[s] ? s : "normal";
@@ -1093,6 +1093,7 @@ export function createRidePublisher({
   function refillFromLabels(phone) {
     const d = driver(phone);
     const max = maxGroupsFor(phone);
+    let filled = 0;
     for (const [no, list] of Object.entries(d.lists || {})) {
       if (list?.source !== "whatsapp" || !list.labelId || String(list.labelId).startsWith("ignored:")) continue;
       const groups = list.groups || [];
@@ -1101,7 +1102,9 @@ export function createRidePublisher({
       if (!missing.length) continue;
       list.groups = [...groups, ...missing].slice(0, max);
       list.updatedAt = now();
+      filled++;
     }
+    return filled;
   }
 
   function labelGroups(d, labelId, groupNames) {
@@ -1257,6 +1260,15 @@ export function createRidePublisher({
     for (const job of state.jobs) if (["sending", "queued"].includes(job.state)) job.state = "paused";
     for (const t of [...syncTimers.values(), ...linkTimers.values()]) clearTimeout(t);
     flush();
+  }
+
+  // רשימות מוואטסאפ שנחתכו במגבלה הישנה (25) מושלמות מהתווית בעלייה
+  try {
+    let filled = 0;
+    for (const phone of Object.keys(state.drivers || {})) filled += refillFromLabels(phone);
+    if (filled) save();
+  } catch (err) {
+    onError(err);
   }
 
   return {

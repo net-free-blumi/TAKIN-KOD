@@ -373,7 +373,7 @@ window.createPublish = function createPublish(ctx) {
         () => openList(l.no), 'field')),
       h('p', { className: 'muted' },
         'אפשר לבנות רשימה גם בוואטסאפ: במסננים שמעל הצ\'אטים לוחצים ➕ > רשימה חדשה, קוראים לה "הפצה" (או "הפצה ב", "הפצה ג" ועד "הפצה י") ומוסיפים קבוצות. הבוט מתעדכן לבד תוך דקה.'),
-      h('p', { className: 'muted' }, `עד ${data.limits?.maxGroups || 25} קבוצות ברשימה ועד ${data.limits?.perHour || 6} הפצות בשעה, כדי שוואטסאפ לא יחסום את המספר שלך.`));
+      h('p', { className: 'muted' }, `עד ${data.limits?.maxGroups || 50} קבוצות ברשימה ועד ${data.limits?.perHour || 6} הפצות בשעה, כדי שוואטסאפ לא יחסום את המספר שלך.`));
   }
 
   // ---------- תשלום ועמלה (גם מהגדרות) ----------
@@ -612,7 +612,7 @@ window.createPublish = function createPublish(ctx) {
   // שומרים פעם אחת: קבוצות שהודלקו נכנסות בסוף, וכיבוי מוציא מהרשימה. הסדר של מה שנשאר לא משתנה
   function groupsSheet(list) {
     if (!groups) throw new Error('הקבוצות עוד נטענות. נסה שוב בעוד רגע.');
-    const max = data.limits?.maxGroups || 25;
+    const max = data.limits?.maxGroups || 50;
     const inList = new Set(list.groups.map((g) => g.id));
     let hideUsed = false;
     const count = h('p', { className: 'notice pick-count' });
@@ -739,7 +739,7 @@ window.createPublish = function createPublish(ctx) {
 
   function listScreen() {
     const list = listOf(page.list);
-    const max = data.limits?.maxGroups || 25;
+    const max = data.limits?.maxGroups || 50;
     const blocked = blockedSet();
     // שם משלך לרשימה, מוצג באפליקציה ובבוט. הסנכרון מוואטסאפ ממשיך לפי השם הרגיל
     const title = h('input', { id: 'publish-list-title', maxLength: 24, value: list.name === list.syncName ? '' : list.name, placeholder: `שם לרשימה (עכשיו: ${list.syncName})` });
