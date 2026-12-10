@@ -16,7 +16,7 @@ export const LIST_NAMES = [...LIST_LETTERS].map((l, i) => (i === 0 ? "הפצה" 
 export const listNoForLetter = (letter) => (letter ? LIST_LETTERS.indexOf(letter) + 1 : 1);
 const validListNo = (no) => Number.isInteger(Number(no)) && Number(no) >= 1 && Number(no) <= LIST_NAMES.length;
 export const LIMITS = {
-  maxGroups: 50, // בכל רשימה (בקשת הבעלים 10.12: לפחות 50 גם ברגיל)
+  maxGroups: 50, // בכל רשימה (בכל המהירויות)
   publishesPerHour: 6, // הפצות חדשות לנהג בשעה ("המשך" לא נספר)
   minGapMs: 8000,
   maxGapMs: 15000,
@@ -234,7 +234,7 @@ export function createRidePublisher({
   }
 
   // ---------- מהירות הפצה ----------
-  // רגיל = כמו תמיד (עד 50, הפסקה של 8–15 שניות). מהיר / טורבו: יותר קבוצות ופחות הפסקה, יותר סיכון לחסימה
+  // רגיל = כמו תמיד (עד 50, הפסקה של 8–15 שניות). מהיר / טורבו: פחות הפסקה, יותר סיכון לחסימה
   function speedOf(phone) {
     const s = state.drivers[phone]?.settings?.speed;
     return SPEEDS[s] ? s : "normal";
