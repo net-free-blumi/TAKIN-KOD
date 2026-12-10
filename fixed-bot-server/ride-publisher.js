@@ -114,6 +114,8 @@ export function createRidePublisher({
   limits: customLimits = {},
   // מה יוצא לקבוצות: (phone, job) -> טקסט. index.js עוטף במראה של ride-alert-text.js (נוסח הנהג)
   formatPost = (phone, job) => job.text,
+  // שם קבוצה לפי id (index.js מעביר את groupNameOf), להשלמת רשימה מתווית בוואטסאפ
+  groupName = () => "קבוצה",
 } = {}) {
   // מה שלא הועבר נלקח מברירת המחדל
   const limits = { ...LIMITS, ...customLimits };
@@ -867,6 +869,8 @@ export function createRidePublisher({
     }
     d.settings = { ...current };
     delete d.settings.payInfo;
+    // מהירות עם יותר קבוצות: רשימות שמסונכרנות מוואטסאפ מקבלות את הקבוצות שנחתכו ב-25
+    if (speed !== undefined) refillFromLabels(phone);
     changed(phone);
     return current;
   }
@@ -1085,6 +1089,21 @@ export function createRidePublisher({
   // תוספת והסרה מתעדכנות לבד. רשימה שנמחקה או ששמה שונה: שואלים לפני שמוחקים.
   // בפעם הראשונה, כשבבוט כבר יש קבוצות ברשימה: שואלים אם להחליף, להוסיף או לא לגעת.
 
+  // רשימה מסונכרנת מתווית: משלימים מהתווית עד המקסימום הנוכחי (בסוף, בלי לשנות את הסדר הקיים)
+  function refillFromLabels(phone) {
+    const d = driver(phone);
+    const max = maxGroupsFor(phone);
+    for (const [no, list] of Object.entries(d.lists || {})) {
+      if (list?.source !== "whatsapp" || !list.labelId || String(list.labelId).startsWith("ignored:")) continue;
+      const groups = list.groups || [];
+      if (groups.length >= max) continue;
+      const missing = labelGroups(d, list.labelId, groupName).filter((g) => !groups.some((x) => x.id === g.id));
+      if (!missing.length) continue;
+      list.groups = [...groups, ...missing].slice(0, max);
+      list.updatedAt = now();
+    }
+  }
+
   function labelGroups(d, labelId, groupNames) {
     return (d.assoc[labelId] || []).filter((id) => id.endsWith("@g.us")).map((id) => ({ id, name: groupNames(id) }));
   }
@@ -1143,7 +1162,7 @@ export function createRidePublisher({
     d.lists[no] = { groups: fromWa.slice(0, maxGroupsFor(phone)), source: "whatsapp", labelId, updatedAt: now() };
     changed(phone);
     emit(phone, { type: "list-synced", no, name: LIST_NAMES[no - 1], linked: true, added: [], removed: [],
-      overflow: fromWa.length > limits.maxGroups, groups: d.lists[no].groups });
+      overflow: fromWa.length > maxGroupsFor(phone), groups: d.lists[no].groups });
   }
 
   function onLabelAssociation(phone, { type, association } = {}, groupNames = () => "קבוצה") {
@@ -1168,7 +1187,7 @@ export function createRidePublisher({
     const groups = list.groups || [];
     const notice = pendingNotice(phone, no);
     if (type === "add" && !groups.some((g) => g.id === chatId)) {
-      if (groups.length >= limits.maxGroups) {
+      if (groups.length >= maxGroupsFor(phone)) {
         notice.overflow = true;
       } else {
         groups.push({ id: chatId, name: groupNames(chatId) });

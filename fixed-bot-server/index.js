@@ -2859,6 +2859,7 @@ const publisher = createRidePublisher({
   // אותו מראה כמו ההתראות, עם הנוסח של הנהג ("נוסח פרסום")
   formatPost: (phone, job) => buildPostText({ text: job.text, name: driverName(phone), phone, id: job.id }, driverApp.getStyle(phone).post),
   onChange: (phone) => driverApp.publishChanged(phone),
+  groupName: (id) => groupNameOf(id),
   onError: (err) => {
     console.error("הפצת נסיעה:", err?.message || err);
     try { recordError("ride_publisher", err); } catch (e) {}
