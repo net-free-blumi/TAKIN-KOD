@@ -638,7 +638,7 @@ window.createPublish = function createPublish(ctx) {
       isOn: (g) => inList.has(g.id),
       note: (g) => {
         const others = otherLists(g.id, list.no);
-        return [blockedSet().has(g.id) ? '🚫 חסומה לקבלת נסיעות' : '', others.length ? `גם ב: ${others.join(', ')}` : ''].filter(Boolean).join(' · ');
+        return [g.locked ? '🔇 רק מנהלים שולחים בה, ההפצה לא תגיע' : '', blockedSet().has(g.id) ? '🚫 חסומה לקבלת נסיעות' : '', others.length ? `גם ב: ${others.join(', ')}` : ''].filter(Boolean).join(' · ');
       },
       hide: (g) => hideUsed && !inList.has(g.id) && otherLists(g.id, list.no).length > 0,
       onToggle: (g) => {

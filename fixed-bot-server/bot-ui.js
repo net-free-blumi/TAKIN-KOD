@@ -1220,9 +1220,10 @@ export function allGroupsCard({ groups, lists }) {
   const shown = groups.slice(0, 150);
   const legend = lists.filter((l) => l.used).map((l) => `[${LIST_LETTERS[l.no - 1]}] = ${l.name}`).join(" · ");
   let text = `👥 *הקבוצות שלך* (${groups.length})\n${legend ? `${legend}\n` : ""}\n`;
-  text += shown.map((g, i) => `${i + 1}. ${g.name}${marks(g.id) ? ` ${marks(g.id)}` : ""}`).join("\n");
+  text += shown.map((g, i) => `${i + 1}. ${g.name}${g.locked ? " 🔇" : ""}${marks(g.id) ? ` ${marks(g.id)}` : ""}`).join("\n");
   if (groups.length > shown.length) text += `\n... ועוד ${groups.length - shown.length}. את השאר מוסיפים באפליקציה או ברשימה בוואטסאפ.`;
   text += `\n\n*להוסיף:* הוסף להפצה 3 7 12\n*להסיר:* הסר מהפצה 3\nלרשימה אחרת (עד 10): *הוסף להפצה ב 4*, *הוסף להפצה ד 5*...\n⭐ *קבוצה מועדפת 4*: כשאותה נסיעה מגיעה מכמה קבוצות, ת יישלח במועדפת.`;
+  if (shown.some((g) => g.locked)) text += `\n🔇 = רק מנהלים שולחים בקבוצה, הפצה אליה לא תגיע.`;
   return { text, buttons: [{ id: CMD.publishLists, text: "📋 רשימות הפצה" }] };
 }
 
