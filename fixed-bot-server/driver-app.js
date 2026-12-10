@@ -579,7 +579,10 @@ export function createDriverApp({
   function publishActive(phone) {
     const p = getPublisher();
     if (!p) return false;
-    return p.jobs(phone).some((j) => j.state === "sending" || now() - j.createdAt < 30 * 60 * 1000);
+    // בזמן הפצה הנהג "פנוי": הודעות פרטיות נכנסות לאפליקציה. בזמן השליחה, חצי שעה אחריה,
+    // ועד 3 שעות כל עוד הנסיעה פתוחה (לא נסגרה ואף אחד לא ביצע), כי מבקשים עונים גם מאוחר
+    return p.jobs(phone).some((j) => j.state === "sending" || now() - j.createdAt < 30 * 60 * 1000
+      || (!j.closed && !j.doneBy && now() - j.createdAt < 3 * 60 * 60 * 1000));
   }
 
   function publishState(phone) {
