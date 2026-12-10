@@ -2826,6 +2826,8 @@ function groupLockedFor(g, sock) {
   return !(me?.admin === "admin" || me?.admin === "superadmin");
 }
 
+const groupSortKey = (name) => String(name || "").replace(/^[^\p{L}\p{N}]+/u, "") || String(name || "");
+
 async function listDriverGroups(phone) {
   const session = getDriverSession(phone);
   const sock = session?.status === "connected" ? session.sock : null;
@@ -2854,7 +2856,8 @@ async function listDriverGroups(phone) {
     if (extra.length) console.log(`[קבוצות נהג] ${phone}: ${live.length} מוואטסאפ + ${extra.length} מהמטמון: ${extra.map((g) => g.subject).join(" | ").slice(0, 400)}`);
     return [...live, ...extra]
       .map((g) => ({ id: g.id, name: g.subject || "קבוצה ללא שם", size: g.size || g.participants?.length || 0, locked: groupLockedFor(g, sock) }))
-      .sort((a, b) => a.name.localeCompare(b.name, "he", { numeric: true }));
+      // סדר לפי האות הראשונה של השם, בלי אימוג׳י וסימנים בהתחלה ("🏵️שחור לבן" נמצאת תחת ש)
+      .sort((a, b) => groupSortKey(a.name).localeCompare(groupSortKey(b.name), "he", { numeric: true }));
   } catch (err) {
     recordError("driver_app_groups", err);
     return null;
