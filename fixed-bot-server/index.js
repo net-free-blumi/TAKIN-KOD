@@ -2845,6 +2845,19 @@ async function listDriverGroups(phone) {
     // וואטסאפ לא תמיד מחזיר לחבר רגיל קבוצות של קהילה (למשל קבוצת ההכרזות).
     // משלימים מהמטמון קבוצות שהנהג רשום בהן כמשתתף. קבוצה שרק מנהלים כותבים בה מסומנת נעולה כרגיל
     const nameless = live.filter((g) => !g.subject);
+    // בלי שם וגם לא במטמון: שואלים את וואטסאפ על הקבוצה עצמה (פעם אחת, ונשמר במטמון לפעמים הבאות)
+    const unknown = nameless.filter((g) => !groupMetadataCache.get(g.id)?.subject).slice(0, 40);
+    if (unknown.length && sock.groupMetadata) {
+      await Promise.allSettled(unknown.map((g) => Promise.race([
+        sock.groupMetadata(g.id).then((meta) => {
+          if (meta?.subject) {
+            groupMetadataCache.set(g.id, meta);
+            persistGroupMetadataSoon();
+          }
+        }),
+        new Promise((resolve) => setTimeout(resolve, 8000)),
+      ])));
+    }
     if (nameless.length) console.log(`[קבוצות נהג] ${phone}: ${nameless.length} בלי שם מוואטסאפ: ${nameless.map((g) => `${g.id}=${groupMetadataCache.get(g.id)?.subject || (g.linkedParent ? "קהילה " + (all?.[g.linkedParent]?.subject || g.linkedParent) : "?")}`).join(" | ").slice(0, 600)}`);
     const have = new Set(live.map((g) => g.id));
     const meJid = `${phone}@s.whatsapp.net`;
