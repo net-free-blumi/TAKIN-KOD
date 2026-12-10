@@ -2839,8 +2839,20 @@ async function listDriverGroups(phone) {
     for (const g of Object.values(all || {})) {
       if (g?.id && g.subject && !groupMetadataCache.get(g.id)?.subject) groupMetadataCache.set(g.id, g);
     }
-    return Object.values(all || {})
-      .filter((g) => String(g?.id).endsWith("@g.us") && !g.isCommunity)
+    const live = Object.values(all || {}).filter((g) => String(g?.id).endsWith("@g.us") && !g.isCommunity);
+    // וואטסאפ לא תמיד מחזיר לחבר רגיל קבוצות של קהילה (למשל קבוצת ההכרזות).
+    // משלימים מהמטמון קבוצות שהנהג רשום בהן כמשתתף. קבוצה שרק מנהלים כותבים בה מסומנת נעולה כרגיל
+    const have = new Set(live.map((g) => g.id));
+    const meJid = `${phone}@s.whatsapp.net`;
+    const meLid = sock.user?.lid ? `${String(sock.user.lid).split("@")[0].split(":")[0]}@lid` : null;
+    const extra = [];
+    for (const [id, g] of groupMetadataCache.entries()) {
+      if (have.has(id) || !id.endsWith("@g.us") || !g?.subject || g.isCommunity) continue;
+      if (!(g.participants || []).some((p) => p?.id === meJid || p?.phoneNumber === meJid || (meLid && p?.id === meLid))) continue;
+      extra.push({ ...g, id });
+    }
+    if (extra.length) console.log(`[קבוצות נהג] ${phone}: ${live.length} מוואטסאפ + ${extra.length} מהמטמון: ${extra.map((g) => g.subject).join(" | ").slice(0, 400)}`);
+    return [...live, ...extra]
       .map((g) => ({ id: g.id, name: g.subject || "קבוצה ללא שם", size: g.size || g.participants?.length || 0, locked: groupLockedFor(g, sock) }))
       .sort((a, b) => a.name.localeCompare(b.name, "he", { numeric: true }));
   } catch (err) {

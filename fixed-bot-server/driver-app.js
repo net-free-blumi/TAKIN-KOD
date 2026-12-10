@@ -514,7 +514,8 @@ export function createDriverApp({
     const feed = () => publishFeed.get(device.phone) || { seq: 0, items: [] };
     const chatSignal = () => {
       const seq = chats.incomingSeq(device.id, device.phone);
-      return seq ? { seq, notify: Boolean(getSearch().get(device.phone)?.active) } : null;
+      // הפצה פעילה = כמו "פנוי": הודעות נכנסות בצ'אטים מקפיצות התראה
+      return seq ? { seq, notify: Boolean(getSearch().get(device.phone)?.active) || publishActive(device.phone) } : null;
     };
     // בלי חיפוש פעיל הטלפון עוצר את החיבור ברקע וחוסך סוללה
     // גם הפצה פעילה מחזיקה את החיבור, כדי שמבקשים יגיעו כהתראה
