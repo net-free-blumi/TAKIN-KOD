@@ -755,7 +755,7 @@ window.createPublish = function createPublish(ctx) {
       h('p', { className: 'muted' }, `בוואטסאפ הרשימה נשארת בשם "${list.syncName}".`));
     const rows = h('div', { className: 'group-order' });
     const draw = () => {
-      const shown = list.groups.map((g, i) => [g, i]).filter(([g]) => !filter || g.name.includes(filter));
+      const shown = list.groups.map((g, i) => [g, i]).filter(([g]) => !filter || window.nameMatches(g.name, filter));
       const items = shown.map(([g, i]) => {
         const grip = h('span', { className: 'grip' }, '⠿');
         grip.setAttribute('aria-hidden', 'true');
