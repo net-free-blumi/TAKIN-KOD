@@ -9,6 +9,7 @@ import { createRidePublisher, groupsWithPerson, listNoForName, quotedIdOf, split
 let passed = 0;
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
+const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jerusalem" }).format(new Date());
 const tick = () => new Promise((r) => setImmediate(r));
 const PHONE = "972501111111";
 const G = (n) => ({ id: `1203630000000${n}@g.us`, name: `קבוצה ${n}` });
@@ -374,6 +375,53 @@ test("תן לו שוב לאחר: הקודם מסומן לא לקח, וביצע /
     // בלי עמלה: רק תודה
     t.pub.setSettings(PHONE, { fee: 0 });
     assert.ok(!/עמלה/.test(t.pub.thanksText(PHONE, job.id, 1)));
+  } finally {
+    t.cleanup();
+  }
+});
+
+test("הסרת מבקש (לא רוצה לתת לו) ו\"בסוף לא\" אחרי ביצע: בלי הודעה אליו, בלי נ, ואפשר להחזיר", async () => {
+  const t = setup();
+  try {
+    t.pub.setList(PHONE, 1, [G(1)]);
+    const job = t.pub.start(PHONE, { text: "שמש ים 180\nריש לקיש 12" });
+    await tick();
+    t.pub.onGroupMessage(PHONE, { ...reply("M1"), groupJid: G(1).id, senderPhone: "972533333331" });
+    t.pub.onGroupMessage(PHONE, { ...reply("M1", { participant: "222@lid", name: "דוד", id: "R2" }), groupJid: G(1).id, senderPhone: "972533333332" });
+    t.pub.onGroupMessage(PHONE, { ...reply("M1", { participant: "333@lid", name: "משה", id: "R3" }), groupJid: G(1).id, senderPhone: "972533333333" });
+    const before = t.sent.length;
+    let j = t.pub.dismiss(PHONE, job.id, 2);
+    assert.equal(j.requesters[1].dismissed, true);
+    assert.equal(t.sent.length, before, "הסרה לא שולחת כלום");
+    // אותו אדם כותב שוב: נשאר מוסר, בלי מבקש חדש
+    t.pub.onGroupMessage(PHONE, { ...reply("M1", { participant: "222@lid", name: "דוד", id: "R4" }), groupJid: G(1).id, senderPhone: "972533333332" });
+    assert.equal(t.pub.jobs(PHONE)[0].requesters.length, 3);
+    assert.equal(t.pub.jobs(PHONE)[0].requesters[1].dismissed, true);
+    // נתתי ליוסי: "נ" רק למשה, לא לדוד שהוסר
+    j = await t.pub.give(PHONE, job.id, 1);
+    assert.equal(j.takenPending, 1);
+    await t.pub.sendTaken(PHONE, job.id);
+    assert.deepEqual(t.sent.slice(-1).map((m) => m.jid), ["972533333333@s.whatsapp.net"]);
+    // סימנתי ביצע, ובסוף לא הביא לו
+    j = t.pub.setOutcome(PHONE, job.id, 1, "done");
+    assert.equal(j.doneBy, 1);
+    assert.equal(t.pub.statsFor(PHONE, [today()]).done, 1);
+    j = t.pub.setOutcome(PHONE, job.id, 1, "cancelled");
+    assert.equal(j.doneBy, 0);
+    assert.equal(j.givenTo, 0);
+    assert.equal(t.pub.statsFor(PHONE, [today()]).done, 0, "המונה יורד");
+    // הסרה של מי שקיבל: "בסוף לא" והנסיעה פנויה
+    j = await t.pub.give(PHONE, job.id, 3);
+    j = t.pub.dismiss(PHONE, job.id, 3);
+    assert.equal(j.requesters[2].status, "cancelled");
+    assert.equal(j.givenTo, 0);
+    // החזרה
+    j = t.pub.dismiss(PHONE, job.id, 2, false);
+    assert.equal(j.requesters[1].dismissed, false);
+    // נתת למי שהוסר: חוזר לרשימה
+    t.pub.dismiss(PHONE, job.id, 3);
+    j = await t.pub.give(PHONE, job.id, 3);
+    assert.equal(j.requesters[2].dismissed, false);
   } finally {
     t.cleanup();
   }

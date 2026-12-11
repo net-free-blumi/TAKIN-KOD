@@ -47,6 +47,8 @@ export const CMD = {
   publishDelete: "מחק הפצה",
   publishDone: "ביצע",
   publishCancelled: "לא לקח",
+  publishDismiss: "הסר מבקש",
+  publishRestore: "החזר מבקש",
   publishThanks: "שלח תודה",
   publishClose: "סגור הפצה",
   publishSettings: "הגדרות הפצה",
@@ -122,7 +124,9 @@ const COMMAND_INFO = {
   publishEdit: ["✏️ ערוך הפצה", "הפצה", "עריכת נסיעה שהופצה"],
   publishDelete: ["🗑️ מחק הפצה", "הפצה", "מחיקת הפצה"],
   publishDone: ["✅ ביצע", "הפצה", "סימון שהנסיעה בוצעה"],
-  publishCancelled: ["🚫 לא לקח", "הפצה", "סימון שהמבקש לא לקח"],
+  publishCancelled: ["🚫 לא לקח", "הפצה", "סימון שהמבקש בסוף לא לקח / לא ביצע"],
+  publishDismiss: ["🗑️ הסר מבקש", "הפצה", "הסרת בקשה של נהג (לא רוצה לתת לו)"],
+  publishRestore: ["↩️ החזר מבקש", "הפצה", "החזרת בקשה שהוסרה"],
   publishThanks: ["🙏 שלח תודה", "הפצה", "הודעת תודה למבצע"],
   publishClose: ["🔒 סגור הפצה", "הפצה", "סגירת הפצה"],
 };
@@ -932,10 +936,10 @@ export function publishStartedCard({ job }) {
   };
 }
 
-const STATUS_MARK = { given: "🤝 קיבל ממך", done: "✅ ביצע", cancelled: "❌ לא לקח" };
+const STATUS_MARK = { given: "🤝 קיבל ממך", done: "✅ ביצע", cancelled: "❌ בסוף לא" };
 const requesterLine = (r) =>
   `${r.n}. *${r.name}*${r.phone ? ` ${localPhone(r.phone)}` : ""}` +
-  `${r.private ? " · בפרטי" : r.group ? ` · ${r.group}` : ""}${r.status ? ` · ${STATUS_MARK[r.status]}` : ""}${r.thanked ? " · 💰" : ""}${r.takenSent ? " · קיבל נ" : ""}`;
+  `${r.private ? " · בפרטי" : r.group ? ` · ${r.group}` : ""}${r.status ? ` · ${STATUS_MARK[r.status]}` : ""}${r.thanked ? " · 💰" : ""}${r.takenSent ? " · קיבל נ" : ""}${r.dismissed ? " · 🗑️ הוסר" : ""}`;
 
 export function publishRequestCard({ job, requester }) {
   const title = requester.private ? "🙋 *מבקש בפרטי*" : "🙋 *מבקש לנסיעה שלך*";
@@ -1027,7 +1031,7 @@ export function publishOutcomeCard({ job, n }) {
   const buttons = [{ id: `${CMD.publishJob} ${job.id}`, text: "🤝 לתת לאחר" }];
   if (job.pending) buttons.unshift({ id: `${CMD.publishResume} ${job.id}`, text: `▶️ המשך להפיץ (${job.pending})` });
   else buttons.unshift({ id: `${CMD.publishAgain} ${job.id}`, text: "🔁 הפץ שוב" });
-  return { text: `❌ *סימנתי ש${r?.name || "הוא"} לא לקח.*\nהנסיעה פנויה שוב.`, buttons };
+  return { text: `❌ *סימנתי: ${r?.name || "הוא"} בסוף לא.*\nהנסיעה פנויה שוב.`, buttons };
 }
 
 export function publishThanksSentCard({ job, n, text }) {
@@ -1067,18 +1071,23 @@ export function publishJobCard({ job }) {
   if (job.fee) text += ` · עמלה ${job.fee} ₪`;
   text += job.requesters.length ? `\n\n🙋 *ביקשו:*\n${job.requesters.map(requesterLine).join("\n")}` : `\n\nעוד אף אחד לא ביקש.`;
   text += `\n\n✏️ לעריכה: *ערוך הפצה ${job.id}* ואחריו הנוסח החדש.`;
+  if (job.requesters.length) {
+    text += `\n🗑️ להסרת מבקש (בלי הודעה אליו): *${CMD.publishDismiss} ${job.id} 1* (המספר שלו ברשימה).`;
+    if (job.requesters.some((r) => r.dismissed)) text += ` להחזרה: *${CMD.publishRestore} ${job.id} 1*.`;
+  }
 
   const rows = [];
   if (job.state === "sending" || job.state === "queued") rows.push(row(`${CMD.publishStop} ${job.id}`, "⏹️ עצור", "השליחה לשאר הקבוצות נעצרת"));
   else if (job.pending) rows.push(row(`${CMD.publishResume} ${job.id}`, "▶️ המשך לשאר", `${job.pending} קבוצות שעוד לא קיבלו`));
-  for (const r of job.requesters.slice(0, 5)) {
+  for (const r of job.requesters.filter((x) => !x.dismissed).slice(0, 5)) {
     if (r.status === "given") {
       rows.push(row(`${CMD.publishDone} ${job.id} ${r.n}`, `✅ ${r.name} ביצע`.slice(0, 24)));
-      rows.push(row(`${CMD.publishCancelled} ${job.id} ${r.n}`, `❌ ${r.name} לא לקח`.slice(0, 24)));
+      rows.push(row(`${CMD.publishCancelled} ${job.id} ${r.n}`, `❌ ${r.name} בסוף לא`.slice(0, 24)));
     } else if (r.status === "done" && !r.thanked) {
       rows.push(row(`${CMD.publishThanks} ${job.id} ${r.n}`, "💰 שלח תודה ועמלה", r.name));
+      rows.push(row(`${CMD.publishCancelled} ${job.id} ${r.n}`, `↩️ ${r.name} בסוף לא`.slice(0, 24), "לא ביצע בסוף"));
     } else if (!job.doneBy && r.status !== "given") {
-      rows.push(row(`${CMD.publishGive} ${job.id} ${r.n}`, `🤝 תן ל${r.name}`.slice(0, 24), r.status === "cancelled" ? "לא לקח קודם" : r.group || "בפרטי"));
+      rows.push(row(`${CMD.publishGive} ${job.id} ${r.n}`, `🤝 תן ל${r.name}`.slice(0, 24), r.status === "cancelled" ? "בסוף לא, קודם" : r.group || "בפרטי"));
     }
   }
   // הפעולות הקבועות תמיד נכנסות (עד 10 שורות בתפריט), והמבקשים ממלאים את השאר

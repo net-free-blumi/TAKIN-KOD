@@ -3092,6 +3092,11 @@ async function handlePublishCommand(sock, jid, rawPhone, text, norm) {
       await reply(ui.publishOutcomeCard({ job, n }));
       return true;
     }
+    // הסרת בקשה של נהג (לא רוצה לתת לו), או החזרה שלה. בלי הודעה אליו
+    if ((m = norm.match(/^(הסר מבקש|החזר מבקש) (\d{4,}) (\d+)$/))) {
+      await reply(ui.publishJobCard({ job: publisher.dismiss(phone, m[2], Number(m[3]), m[1] === "הסר מבקש") }));
+      return true;
+    }
     // "שלח תודה 12345 1", עם מחיר בסוף: "שלח תודה 12345 1 50", ועם עמלה שתקבע עכשיו: "שלח תודה 12345 1 עמלה 15"
     if ((m = norm.match(/^שלח תודה (\d{4,}) (\d+)(?: (\d{2,4}))?(?: עמלה (\d{1,4}(?: \d{1,2})?))?$/))) {
       const n = Number(m[2]);
