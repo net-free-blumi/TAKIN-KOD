@@ -1067,22 +1067,32 @@ window.createChats = function createChats(ctx) {
       el.onmousedown = (event) => event.preventDefault();
       return el;
     };
-    // טלגרם: זמן הגעה בלחיצה אחת. נשלח רק כשהנהג לוחץ
-    const etaKey = (minutes) => {
-      // לבוט נשלח רק המספר: בוטים של תחנות מבינים מספר, לא "דקות"
-      const text = String(minutes);
-      const el = button([h('b', null, String(minutes)), h('span', null, 'דק\'')], async () => {
+    // טלגרם: תשובה לבוט בלחיצה אחת. נשלח רק כשהנהג לוחץ
+    // הנהג עורך את הכפתורים בהגדרות: מה שכתוב על הכפתור הוא בדיוק מה שנשלח
+    const etaKey = (text) => {
+      // מספר: לבוט נשלח רק המספר (בוטים של תחנות מבינים מספר, לא "דקות"), ועל הכפתור כתוב גם דק'
+      const minutes = /^\d{1,3}$/.test(text);
+      const el = button(minutes ? [h('b', null, text), h('span', null, 'דק\'')] : h('span', { className: 'tg-key-text' }, text), async () => {
         try {
           await sendText(text, false);
           toast(`נשלח: ${text}`);
         } catch (err) {
           toast(err.message || 'לא נשלח');
         }
-      }, 'quick-key eta', text);
+      }, minutes ? 'quick-key eta' : 'quick-key eta text', text);
       el.onmousedown = (event) => event.preventDefault();
       return el;
     };
-    const etaKeys = h('div', { className: 'quick-keys tg-eta' }, [3, 5, 7, 10, 15].map(etaKey));
+    const etaKeys = h('div', { className: 'quick-keys tg-eta' });
+    // נבנה מחדש רק כשהנהג שינה את הכפתורים בהגדרות (הצ'אט נשאר פתוח ברקע)
+    parts.drawTgKeys = () => {
+      const keys = ctx.tgKeys();
+      const sig = JSON.stringify(keys);
+      if (etaKeys.dataset.sig === sig) return;
+      etaKeys.dataset.sig = sig;
+      etaKeys.replaceChildren(...keys.map(etaKey));
+    };
+    if (tg) parts.drawTgKeys();
     // הסדר שביקשו: ק, מ, ס
     const quickKeys = h('div', { className: 'quick-keys' },
       quick('ק', 'קיבלתי'),
@@ -1100,6 +1110,8 @@ window.createChats = function createChats(ctx) {
         tg ? h('div', { className: 'avatar small tg' }, '✈️') : h('div', { className: 'avatar small' }, icon('person')),
         h('div', { className: 'thread-title' }, h('div', { className: 'thread-name' }, parts.name, parts.saved), parts.number),
         // סדרן (אדם) בטלגרם: אין קישור t.me לפי מזהה, ולכן בלי כפתור
+        // בוט: עריכת כפתורי התשובה המהירה (0, 3, 5...)
+        tg && current()?.bot ? button(icon('sliders'), () => ctx.openSettings('tgKeys'), 'plain', 'עריכת כפתורי התשובה') : null,
         tg ? (current()?.bot ? button(icon('external'), () => {
           const bot = current()?.bot;
           if (bot && native.openTelegram) native.openTelegram(`https://t.me/${bot}`);
@@ -1150,6 +1162,7 @@ window.createChats = function createChats(ctx) {
     }
 
     const chat = current();
+    if (isTg(chat) && parts.drawTgKeys) parts.drawTgKeys();
     parts.name.textContent = title(chat);
     parts.saved.replaceChildren(...(isSaved(chat) ? [savedMark()] : []));
     parts.number.textContent = isTg(chat) ? (chat.tgUser ? 'טלגרם · בפרטי' : 'טלגרם · בוט התחנה') : chat?.phone ? local(chat.phone) : '';

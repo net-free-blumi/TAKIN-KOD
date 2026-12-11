@@ -98,6 +98,15 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
   }
   const setPref = (key, value) => native.setPref(key, JSON.stringify(value));
 
+  // כפתורי התשובה המהירה לבוט בטלגרם: הנהג עורך בהגדרות. מה שמוצג = מה שנשלח
+  const TG_KEYS_DEFAULT = ['0', '3', '5', '7', '10', '15'];
+  const TG_KEYS_MAX = 8;
+  function tgKeys() {
+    const saved = pref('tgKeys', null);
+    if (!Array.isArray(saved)) return TG_KEYS_DEFAULT.slice();
+    return saved.filter((t) => typeof t === 'string' && t.trim()).map((t) => t.trim()).slice(0, TG_KEYS_MAX);
+  }
+
   // טקסט מהקבוצות נכנס רק כ-text node, אף פעם לא כ-HTML
   function h(tag, props, ...children) {
     const el = document.createElement(tag);
@@ -1782,6 +1791,14 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
     openPerson: (jobId, n) => chats.openPerson(jobId, n),
     // הגדרות > תשלום ועמלה: אותו חלון של לשונית ההפצה
     openPayments: () => publish.paymentSheet(),
+    tgKeys,
+    TG_KEYS_DEFAULT,
+    TG_KEYS_MAX,
+    // פותח מסך הגדרות מסוים (למשל עריכת הכפתורים מתוך הצ'אט)
+    openSettings(name) {
+      state.tab = 'settings';
+      settings.go(name);
+    },
     isTab: (tab) => state.tab === tab && !state.hidden && Boolean(root.querySelector('.shell')),
     // מסך של לשונית מתעדכן רק כשהיא פתוחה ולא באמצע הקלדה
     refreshTab(tab) {
