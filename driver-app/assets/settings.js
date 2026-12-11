@@ -6,7 +6,7 @@ window.createSettings = function createSettings(ctx) {
   const TITLES = {
     filters: 'נסיעות וסינון', groups: 'קבוצות', claim: 'בקשת נסיעה', location: 'מיקום ומרחק',
     speech: 'הקראה קולית', alerts: 'התראות', display: 'תצוגה', help: 'מדריכים', telegram: 'טלגרם', colors: 'צבעים', chatMute: 'התראות מצ\'אטים', chatHide: 'צ\'אטים מוסתרים',
-    tgGroups: 'קבוצות וערוצים בטלגרם', report: 'דיווח על תקלה', replies: 'תשובות מוכנות בצ\'אט',
+    tgGroups: 'קבוצות וערוצים בטלגרם', report: 'דיווח על תקלה', replies: 'תשובות מוכנות בצ\'אט', tgKeys: 'כפתורי תשובה לבוט טלגרם',
     subscription: 'מנוי ותשלום', week: 'השבוע שלי', style: 'נוסח ההודעות', support: 'פנייה למנהל / דיווח על תקלה',
   };
   // נטען מהשרת כשנכנסים למסך
@@ -735,6 +735,54 @@ window.createSettings = function createSettings(ctx) {
       ];
     },
 
+    // הכפתורים מתחת לצ'אט עם בוט התחנה בטלגרם (0, 3, 5...): סדר, טקסט, הוספה ומחיקה. נשמר בטלפון
+    tgKeys() {
+      const keys = ctx.tgKeys();
+      const max = ctx.TG_KEYS_MAX;
+      const keep = (next) => { ctx.setPref('tgKeys', next); ctx.render(); };
+      const clean = (value) => String(value || '').replace(/\s+/g, ' ').trim();
+      const input = h('input', { className: 'reply-new', placeholder: 'למשל: 20 או "אני בדרך"', maxLength: 30, autocomplete: 'off' });
+      input.setAttribute('aria-label', 'כפתור חדש');
+      const add = () => {
+        const text = clean(input.value);
+        if (!text) return toast('כתוב מה יישלח');
+        if (keys.includes(text)) return toast('הכפתור הזה כבר קיים');
+        if (keys.length >= max) return toast(`אפשר עד ${max} כפתורים`);
+        keep([...keys, text]);
+      };
+      input.onkeydown = (event) => { if (event.key === 'Enter') add(); };
+      const move = (i, by) => {
+        const next = keys.slice();
+        [next[i], next[i + by]] = [next[i + by], next[i]];
+        keep(next);
+      };
+      const row = (text, i) => {
+        const up = button(icon('up'), () => move(i, -1), 'plain', 'הזז למעלה (ימינה בצ\'אט)');
+        const down = button(icon('down'), () => move(i, 1), 'plain', 'הזז למטה (שמאלה בצ\'אט)');
+        up.disabled = i === 0;
+        down.disabled = i === keys.length - 1;
+        return h('div', { className: 'reply-row tg-key-row' },
+          h('span', { className: 'tg-key-sample' }, text),
+          h('span', { className: 'reply-text muted' }, /^\d{1,3}$/.test(text) ? `${text} דק'` : ''),
+          up, down,
+          button(icon('edit'), () => ask('עריכת כפתור', 'מה שתכתוב יופיע על הכפתור ויישלח לבוט בדיוק כך', text, { maxLength: 30 }, (value) => {
+            const next = clean(value);
+            if (!next) throw new Error('כתוב מה יישלח');
+            if (next !== text && keys.includes(next)) throw new Error('הכפתור הזה כבר קיים');
+            ctx.setPref('tgKeys', keys.map((t, j) => (j === i ? next : t)));
+          }), 'plain', 'ערוך'),
+          button(icon('trash'), () => keep(keys.filter((_, j) => j !== i)), 'plain', 'מחק'));
+      };
+      const isDefault = JSON.stringify(keys) === JSON.stringify(ctx.TG_KEYS_DEFAULT);
+      return [
+        section(
+          h('p', { className: 'muted' }, 'הכפתורים מופיעים בצ\'אט עם בוט התחנה בטלגרם, לפי הסדר כאן (הראשון מימין). לחיצה שולחת לבוט מיד את מה שכתוב על הכפתור. מספר נשלח כמספר בלבד (למשל "5"), ועל הכפתור כתוב גם דק\'. אפשר להגיע לכאן גם מהכפתור למעלה בצ\'אט עם הבוט.'),
+          keys.length ? h('div', { className: 'reply-list' }, keys.map(row)) : h('p', { className: 'muted' }, 'אין כפתורים. בצ\'אט עם הבוט לא יופיעו כפתורים.'),
+          keys.length < max ? h('div', { className: 'reply-add' }, input, button('הוסף', add, 'primary')) : h('p', { className: 'muted' }, `הגעת למקסימום של ${max} כפתורים.`)),
+        isDefault ? null : button(`החזר לברירת המחדל (${ctx.TG_KEYS_DEFAULT.join(', ')})`, () => keep(ctx.TG_KEYS_DEFAULT.slice()), 'wide'),
+      ];
+    },
+
     chatMute() {
       const info = ctx.device();
       const muted = new Set(info.mutedChats);
@@ -1189,6 +1237,7 @@ window.createSettings = function createSettings(ctx) {
         const n = Array.isArray(r?.own) ? r.own.length : 0;
         return [n ? `${n} תשובות` : 'בלי תשובות', r?.auto ? 'עם הצעות אוטומטיות' : ''].filter(Boolean).join(' · ');
       })()),
+      link('tgKeys', ctx.tgKeys().join(' · ') || 'בלי כפתורים'),
       link('colors', 'צבע לכל כפתור ולנסיעות טלגרם'),
       ctx.chatsPaired() ? link('chatHide', (() => {
         const n = ctx.hiddenChats().length;
