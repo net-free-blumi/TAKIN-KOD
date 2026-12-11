@@ -696,6 +696,11 @@ try {
     const jobId = giveId.split(" ")[2];
     r = await tap(DRIVER, `לא לקח ${jobId} 2`);
     check("הפצה: לא לקח - אפשר להמשיך להפיץ", ids(r).some((id) => id === `המשך הפצה ${jobId}`), ids(r).join());
+    const beforeDismiss = driverOut.length;
+    r = await type(DRIVER, `הסר מבקש ${jobId} 1`);
+    check("הפצה: הסר מבקש - מסומן הוסר, בלי הודעה אליו", /1\. .*🗑️ הוסר/.test(textOf(r)) && driverOut.length === beforeDismiss, textOf(r));
+    r = await type(DRIVER, `החזר מבקש ${jobId} 1`);
+    check("הפצה: החזר מבקש", !/🗑️ הוסר/.test(textOf(r)), textOf(r));
     r = await tap(DRIVER, `ביצע ${jobId} 2`);
     check("הפצה: ביצע - כפתור תודה ועמלה", ids(r).includes(`שלח תודה ${jobId} 2`), ids(r).join());
     r = await type(DRIVER, "עמלה 6");

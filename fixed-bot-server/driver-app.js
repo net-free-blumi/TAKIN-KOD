@@ -1039,6 +1039,10 @@ export function createDriverApp({
     "POST /publish/outcome": ({ device, body }) => viaPublisher((p) => ({
       job: p.setOutcome(device.phone, String(body.id ?? ""), Number(body.n), String(body.status ?? "")),
     })),
+    // הסרת בקשה (לא רוצה לתת לו), או החזרה שלה: { id, n, on }
+    "POST /publish/dismiss": ({ device, body }) => viaPublisher((p) => ({
+      job: p.dismiss(device.phone, String(body.id ?? ""), Number(body.n), body.on !== false),
+    })),
     "POST /publish/thanks": ({ device, body }) => viaPublisher(async (p) => ({
       job: await p.sendThanks(device.phone, String(body.id ?? ""), Number(body.n), { price: body.price, fee: body.fee }),
     })),

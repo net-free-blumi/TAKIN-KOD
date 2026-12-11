@@ -186,6 +186,14 @@ export function createRidePublisher({
     const old = Object.keys(d.stats).sort().slice(0, -60);
     for (const k of old) delete d.stats[k];
   }
+  // ביטול של "ביצע": מורידים מהמונה של היום שבו סומן
+  // רק אם נספר ב-setOutcome (r.doneCounted), כדי לא להוריד ממונה שלא עלה
+  function undoDone(phone, r) {
+    if (!r.doneCounted) return;
+    r.doneCounted = false;
+    const day = driver(phone).stats?.[dayOf(r.doneAt || now())];
+    if (day?.done > 0) day.done--;
+  }
   /** סכום המונים בימים (YYYY-MM-DD) */
   function statsFor(phone, days = []) {
     const stats = state.drivers[phone]?.stats || {};
@@ -370,7 +378,8 @@ export function createRidePublisher({
 
   // ---------- הפצה ----------
   // מצב הפצה: queued (מחכה שהפצה אחרת תסיים) | sending | stopped | paused | done
-  // מצב מבקש: "" | given (קיבל ממך) | done (ביצע) | cancelled (לא לקח)
+  // מצב מבקש: "" | given (קיבל ממך) | done (ביצע) | cancelled (לא לקח / בסוף לא)
+  // ובנוסף dismissed: הנהג הסיר את הבקשה (לא רוצה לתת לו). לא מקבל "נ", ואפשר להחזיר
 
   const isLive = (job) => !job.deleted && !job.closedAt && now() - job.createdAt < limits.jobTtlMs;
 
@@ -391,7 +400,7 @@ export function createRidePublisher({
     requesters: job.requesters.map((r, i) => ({
       n: i + 1, name: r.name, phone: r.phone, group: r.groupName, text: r.text, at: r.at,
       private: Boolean(r.private), quoted: r.quoted !== false,
-      status: r.status || "", thanked: Boolean(r.thankedAt), takenSent: Boolean(r.takenAt), paidFee: r.fee || 0, canChat: Boolean(r.phone || r.jid),
+      status: r.status || "", dismissed: Boolean(r.dismissed), thanked: Boolean(r.thankedAt), takenSent: Boolean(r.takenAt), paidFee: r.fee || 0, canChat: Boolean(r.phone || r.jid),
     })),
     givenTo: job.givenTo || 0,
     price: job.price || 0,
@@ -785,6 +794,7 @@ export function createRidePublisher({
     for (const other of job.requesters) if (other !== r && other.status === "given") other.status = "cancelled";
     if (r.status !== "given") bump(phone, "given");
     r.status = "given";
+    r.dismissed = false;
     r.givenAt = now();
     job.givenTo = Number(n);
     if (job.state === "sending" || job.state === "queued") {
@@ -801,7 +811,12 @@ export function createRidePublisher({
     const job = findJob(phone, id);
     const r = findRequester(job, n);
     if (!["done", "cancelled"].includes(outcome)) throw new PublishError(400, "מצב לא תקין");
-    if (outcome === "done" && r.status !== "done") bump(phone, "done");
+    if (outcome === "done" && r.status !== "done") {
+      bump(phone, "done");
+      r.doneCounted = true;
+    }
+    if (outcome === "cancelled" && r.status === "done") undoDone(phone, r);
+    if (outcome === "done") r.dismissed = false;
     r.status = outcome;
     if (outcome === "done") {
       r.doneAt = now();
@@ -810,6 +825,21 @@ export function createRidePublisher({
     } else if (job.givenTo === Number(n)) {
       job.givenTo = 0;
     }
+    changed(phone);
+    return publicJob(job);
+  }
+
+  // הסרת בקשה: "לא רוצה לתת לו". אם כבר קיבל או ביצע, מסומן "בסוף לא" והנסיעה פנויה שוב.
+  // לא נשלחת לו שום הודעה, והוא לא מקבל "נ" לשאר. on=false מחזיר אותו לרשימה
+  function dismiss(phone, id, n, on = true) {
+    const job = findJob(phone, id);
+    const r = findRequester(job, n);
+    if (on && ["given", "done"].includes(r.status)) {
+      if (r.status === "done") undoDone(phone, r);
+      r.status = "cancelled";
+      if (job.givenTo === Number(n)) job.givenTo = 0;
+    }
+    r.dismissed = Boolean(on);
     changed(phone);
     return publicJob(job);
   }
@@ -1013,7 +1043,7 @@ export function createRidePublisher({
 
   // "נ" לשאר המבקשים: הנסיעה כבר נתפסה. לכל מי שביקש חוץ ממי שקיבל / ביצע, פעם אחת לכל מבקש.
   // בפרטי, מהוואטסאפ של הנהג. כשביקש בקבוצה, עם ציטוט של הבקשה שלו (שידע על איזו נסיעה)
-  const takenTargets = (job) => job.requesters.filter((r) => !["given", "done"].includes(r.status) && !r.takenAt && (r.phone || r.jid));
+  const takenTargets = (job) => job.requesters.filter((r) => !["given", "done"].includes(r.status) && !r.dismissed && !r.takenAt && (r.phone || r.jid));
   async function sendTaken(phone, id) {
     const job = findJob(phone, id);
     if (!job.requesters.some((r) => ["given", "done"].includes(r.status))) {
@@ -1262,7 +1292,7 @@ export function createRidePublisher({
   return {
     getLists, setList, setListTitle, editList,
     moveGroup, addGroups, removeGroup, transferGroup, listsOfGroup, history, undo, speedLimits, maxGroupsFor,
-    start, republish, resume, stop, give, setOutcome, edit, setPrice, archive, close,
+    start, republish, resume, stop, give, setOutcome, dismiss, edit, setPrice, archive, close,
     getSettings, setSettings, sendThanks, thanksText: (phone, id, n) => {
       const job = findJob(phone, id);
       return thanksText(phone, job, findRequester(job, n));
