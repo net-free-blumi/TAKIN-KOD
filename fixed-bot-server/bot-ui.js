@@ -321,6 +321,11 @@ export const FEE_WORDS = { other: ["תותים אחר", "תותים אחרים"]
 /** fee = feeInfoByAlert מהאפליקציה: { alertId, price, defaultPct, label }. בלי fee הכרטיס לא משתנה */
 export function withFeeQuestion(card, fee) {
   if (!fee?.alertId) return card;
+  // כבר ענית (למשל כשהסדרן אישר ואחר כך "קיבלתי"): לא שואלים שוב, רק מזכירים מה נקבע
+  if (fee.fee) {
+    const kept = fee.fee.none ? "⏭️ בלי תותים לנסיעה הזו." : `✂️ תותים: ${fee.label} לסדרן.`;
+    return { ...card, text: `${card.text}\n\n${kept}\nלשינוי: *תותים 15%* / *תותים 20* / *בלי תותים*` };
+  }
   const pct = fee.defaultPct || 12;
   const cut = fee.price ? Math.round(fee.price * pct) / 100 : 0;
   const lines = [
