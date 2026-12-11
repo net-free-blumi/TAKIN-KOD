@@ -123,6 +123,14 @@ await test("עמלת סדרן: הקלדה של אחוז, שקלים ובלי", (
   assert.equal(feeLabel({ price: 150, fee: { pct: 12 } }), "12% (18 ₪)");
 });
 
+await test("תותים נשאלים פעם אחת: אחרי שענית, קיבלתי רק מזכיר", () => {
+  const card = ui.rideGotCard({ alertId: "A1", price: 150, defaultPct: 12, fee: { pct: 12 }, label: "12% (18 ₪)" });
+  assert.equal(card.buttons, undefined);
+  assert.ok(card.text.includes("תותים: 12% (18 ₪) לסדרן") && !card.text.includes("כמה תותים"));
+  const none = ui.rideGotCard({ alertId: "A1", price: 0, defaultPct: 12, fee: { none: true }, label: "בלי עמלה" });
+  assert.ok(none.text.includes("בלי תותים לנסיעה הזו") && !none.buttons);
+});
+
 await test("קיבלתי: שואל כמה תותים, עם 12% ברירת מחדל, אחר ובלי", () => {
   const card = ui.rideGotCard({ alertId: "A1", price: 150, defaultPct: 12 });
   assert.deepEqual(card.buttons.map((b) => b.id), ["feep:12:A1", "feeo:A1", "feen:A1"]);
