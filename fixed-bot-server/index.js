@@ -1564,7 +1564,7 @@ export async function sendPairingCodeMessages(sock, jid, code, options = {}) {
 
 // הודעה אחת כשהקוד פג: כשוואטסאפ סוגר את הצימוד, ובגיבוי אחרי 3 דקות
 const pairingReminders = new Map(); // phone -> { sock, jid, timer }
-const PAIRING_CODE_TTL_MS = 3 * 60 * 1000;
+const PAIRING_CODE_TTL_MS = 6 * 60 * 1000;
 
 export function schedulePairingReminder(sock, jid, phone) {
   const clean = cleanPhone(phone);

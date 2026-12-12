@@ -21,7 +21,7 @@ function patch(file, from, to) {
   if (!s.includes(from)) throw new Error(`test seam missing in ${file}: ${from}`);
   fs.writeFileSync(p, s.replace(from, to));
 }
-patch("session-manager.js", "function buildSocket(version, state) {", "function buildSocket(version, state) {\n  return globalThis.__fakeBuild(state);");
+patch("session-manager.js", "function buildSocket(version, state, { pairing = false } = {}) {", "function buildSocket(version, state, { pairing = false } = {}) {\n  return globalThis.__fakeBuild(state);");
 patch("session-manager.js", "async function getWaVersion() {", "async function getWaVersion() {\n  return [2, 3000, 1];");
 patch("session-manager.js", "export function getMainBotSock() {", "export function getMainBotSock() {\n  return globalThis.__main;");
 patch("session-manager.js", "export function getMainBotStatus() {", "export function getMainBotStatus() {\n  return { ...mainBotStatus, connected: globalThis.__mainUp };");
@@ -85,6 +85,8 @@ globalThis.__fakeBuild = (state) => {
       // בדיוק מה ש-Baileys עושה בבקשת קוד, לפני שהנהג הזין אותו
       Object.assign(state.creds, { pairingCode: code, me: { id: `${phone}@s.whatsapp.net`, name: "~" } });
       ev.emit("creds.update", state.creds);
+      // וואטסאפ סירב לבקשת הקוד (למשל יותר מדי ניסיונות) - מגיע כשגיאת iq מיד אחרי הבקשה
+      if (globalThis.__pairingRefuse) sock.__pairingRefused = { ...globalThis.__pairingRefuse, at: Date.now() };
       return code;
     },
   };
@@ -177,7 +179,15 @@ try {
   await sleep(150);
   check("401 על קוד שלא הוזן לא נחשב ניתוק מהטלפון", !/הוסר מהמכשירים/.test(textOf(out.slice(mark))));
 
+  // וואטסאפ סירב לקוד: לא שולחים לנהג קוד מת, אלא הסבר
+  globalThis.__pairingRefuse = { code: "429", text: "rate-overlimit" };
   Date.now = () => realNow() + 150_000;
+  r = await tap(DRIVER, "קוד חדש");
+  Date.now = realNow;
+  delete globalThis.__pairingRefuse;
+  check("קוד שוואטסאפ סירב לו לא נשלח לנהג", !r.some((m) => /^ABCD/.test(m.text || "")) && /חוסם זמנית/.test(textOf(r)), textOf(r));
+
+  Date.now = () => realNow() + 200_000;
   await tap(DRIVER, "קוד חדש");
   Date.now = realNow;
   await sleep(150);
