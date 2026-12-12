@@ -502,9 +502,18 @@ function pairingLogger(base) {
     const text = typeof obj === "string" ? obj : msg;
     const err = obj?.err || obj?.error || obj;
     const detail = err?.message || err?.output?.payload?.message || "";
-    console.log(`⚠️ [צימוד] Baileys: ${text || ""}${detail ? ` | ${String(detail).slice(0, 200)}` : ""}`);
+    console.log(`⚠️ [צימוד ${ilTime()}] Baileys: ${text || ""}${detail ? ` | ${String(detail).slice(0, 200)}` : ""}`);
   };
   return { ...base, child: () => pairingLogger(base), warn: loud, error: loud };
+}
+
+// ביומן של pm2 אין שעות, ובצימוד השעה היא כל הסיפור (מתי הופק קוד, מתי הוזן, מתי פג)
+export function ilTime(d = new Date()) {
+  try {
+    return d.toLocaleTimeString("he-IL", { timeZone: "Asia/Jerusalem", hour12: false });
+  } catch (e) {
+    return d.toISOString().slice(11, 19);
+  }
 }
 
 function pairingWho(sock) {
@@ -517,18 +526,18 @@ function watchPairing(sock) {
   ws.on("CB:notification,type:link_code_companion_reg", (node) => {
     const stage = (node?.content || []).find((x) => x?.tag === "link_code_companion_reg")?.attrs?.stage || "?";
     sock.__pairingCodeEntered = Date.now();
-    console.log(`📲 [צימוד ...${pairingWho(sock)}] הקוד הוזן בטלפון (${stage}) - משלים את הקישור`);
+    console.log(`📲 [צימוד ${ilTime()} ...${pairingWho(sock)}] הקוד הוזן בטלפון (${stage}) - משלים את הקישור`);
   });
   ws.on("CB:iq,,pair-success", () => {
-    console.log(`✅ [צימוד ...${pairingWho(sock)}] וואטסאפ אישר את הקישור (pair-success) - ממתין ל-515 וחיבור מחדש`);
+    console.log(`✅ [צימוד ${ilTime()} ...${pairingWho(sock)}] וואטסאפ אישר את הקישור (pair-success) - ממתין ל-515 וחיבור מחדש`);
   });
   ws.on("CB:iq,type:error", (node) => {
     const e = (node?.content || []).find((x) => x?.tag === "error")?.attrs || {};
     sock.__pairingRefused = { code: e.code || "?", text: e.text || "", at: Date.now() };
-    console.log(`❌ [צימוד ...${pairingWho(sock)}] וואטסאפ החזיר שגיאה: ${e.code || "?"} ${e.text || ""}`);
+    console.log(`❌ [צימוד ${ilTime()} ...${pairingWho(sock)}] וואטסאפ החזיר שגיאה: ${e.code || "?"} ${e.text || ""}`);
   });
   ws.on("CB:failure", (node) => {
-    console.log(`❌ [צימוד ...${pairingWho(sock)}] failure: ${JSON.stringify(node?.attrs || {})}`);
+    console.log(`❌ [צימוד ${ilTime()} ...${pairingWho(sock)}] failure: ${JSON.stringify(node?.attrs || {})}`);
   });
 }
 
@@ -1142,6 +1151,12 @@ async function createDriverSocket(driverPhone, callbacks = {}) {
       recordConnEvent(driverPhone, "open");
 
       console.log(`🚕 [נהג ${driverPhone}] וואטסאפ מחובר ומסונכרן בהצלחה! (התחברות ראשונית: ${isFirstEverPairing ? "כן" : "לא - שחזור/התחברות מחדש"})`);
+      // ברקוד מהאתר לא קשור למספר: מי שסורק הוא מי שמתחבר. חשבון של מספר אחר = תקלה שהמנהל צריך לדעת עליה
+      const linkedNumber = String(sock.user?.id || "").split("@")[0].split(":")[0];
+      sessionObj.accountMismatch = isFirstEverPairing && /^\d{9,15}$/.test(linkedNumber) && linkedNumber !== driverPhone ? linkedNumber : null;
+      if (sessionObj.accountMismatch) {
+        console.log(`⚠️ [צימוד ${ilTime()} נהג ${driverPhone}] חובר חשבון וואטסאפ של מספר אחר (...${linkedNumber.slice(-4)})!`);
+      }
       sessionObj.status = "connected";
       sessionObj.registered = true;
       // ליתר ביטחון: מכשיר מקושר שלא סומן "פעיל" לא מקבל הודעות קבוצה בכלל (ראו ensureDriverActive)
@@ -1195,6 +1210,8 @@ async function createDriverSocket(driverPhone, callbacks = {}) {
           : `⏹️ [נהג ${driverPhone}] תהליך הצימוד הסתיים ללא סריקה / הזנת קוד (קוד: ${code || "?"}). הקוד פג. לא מייצר ברקודים נוספים.`);
         sessionObj.sock = null;
         sessionObj.status = "qr_expired";
+        sessionObj.pairingEntered = Boolean(sock.__pairingCodeEntered);
+        sessionObj.pairingCloseCode = code || null;
         sessionObj.qr = null;
         sessionObj.pairingCode = null;
         clearDriverReconnect(driverPhone);
@@ -1416,7 +1433,8 @@ export async function requestDriverPairingCode(phone, callbacks = {}, options = 
     });
   }
 
-  // סוגרים סוקט צימוד ישן (לא מחובר) כדי לפתוח צימוד נקי
+  // סוגרים סוקט צימוד ישן (לא מחובר) כדי לפתוח צימוד נקי. קוד שנשלח קודם מת ברגע זה
+  options.replaced = Boolean(existingSession?.sock && existingSession.pairingCode);
   if (existingSession?.sock) killSock(existingSession.sock);
   driverSessions.delete(driverPhone);
   clearDriverReconnect(driverPhone);
@@ -1442,7 +1460,7 @@ export async function requestDriverPairingCode(phone, callbacks = {}, options = 
     const requestedAt = Date.now();
     const code = await sock.requestPairingCode(driverPhone);
     await assertPairingAccepted(sock, requestedAt);
-    console.log(`🔑 [צימוד ...${driverPhone.slice(-4)}] הופק קוד לנהג, תקף כ-5 דקות (עד שהברקודים של וואטסאפ נגמרים)`);
+    console.log(`🔑 [צימוד ${ilTime()} ...${driverPhone.slice(-4)}] הופק קוד ${code} לנהג${options.replaced ? " (הקוד הקודם בוטל)" : ""}, תקף כ-5 דקות`);
     session.pairingCode = code;
     session.status = "pairing_ready";
     return code;
@@ -1461,6 +1479,12 @@ export async function requestDriverPairingCode(phone, callbacks = {}, options = 
     console.error(`שגיאה בהפקת קוד צימוד לנהג ${driverPhone}:`, err.message);
     throw err;
   }
+}
+
+// הקוד שעדיין חי לנהג (אם יש), כדי לומר לו שבקשה חדשה מבטלת אותו
+export function getActivePairingCode(phone) {
+  const session = driverSessions.get(cleanPhone(phone));
+  return session?.sock && session.status !== "connected" ? session.pairingCode || null : null;
 }
 
 // ביטול צימוד לנהג: עוצר ברקודים/קודים בלבד. לא מנתק נהג מחובר ולא נוגע בקבצים.

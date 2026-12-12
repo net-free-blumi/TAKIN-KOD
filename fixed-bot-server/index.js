@@ -80,6 +80,8 @@ import {
   resetMainBotAuth,
   connectDriverSession,
   requestDriverPairingCode,
+  getActivePairingCode,
+  ilTime,
   disconnectDriverSession,
   resetDriverAuth,
   getAllSessionsSummary,
@@ -1562,7 +1564,7 @@ export async function sendPairingCodeMessages(sock, jid, code, options = {}) {
   await sock.sendMessage(jid, { text: code });
 }
 
-// הודעה אחת כשהקוד פג: כשוואטסאפ סוגר את הצימוד, ובגיבוי אחרי 3 דקות
+// הודעה אחת כשהקוד פג: כשוואטסאפ סוגר את הצימוד, ובגיבוי אחרי 6 דקות
 const pairingReminders = new Map(); // phone -> { sock, jid, timer }
 const PAIRING_CODE_TTL_MS = 6 * 60 * 1000;
 
@@ -1575,16 +1577,74 @@ export function schedulePairingReminder(sock, jid, phone) {
   pairingReminders.set(clean, { sock, jid, timer });
 }
 
-async function notifyPairingExpired(phone) {
-  const pending = pairingReminders.get(cleanPhone(phone));
-  if (!pending) return;
-  cancelPairingReminder(phone);
-  const state = getDriverLinkState(phone);
-  if (state === "connected" || state === "reconnecting") return;
+// כמה קודים פגו לנהג בלי שהתחבר (בשעתיים האחרונות) - כדי לעזור לו, ולהודיע למנהל כשהוא נתקע
+const pairingFailures = new Map(); // phone -> [time, ...]
+const PAIRING_FAIL_WINDOW_MS = 2 * 60 * 60 * 1000;
+function notePairingFailure(phone) {
+  const now = Date.now();
+  const list = (pairingFailures.get(phone) || []).filter((t) => now - t < PAIRING_FAIL_WINDOW_MS);
+  list.push(now);
+  pairingFailures.set(phone, list);
+  return list.length;
+}
+
+// הודעה עדינה למנהל כשנהג נתקע בחיבור: לכל נהג לכל היותר פעם ב-6 שעות, עם מה להסביר לו
+const adminPairingAlerts = new Map(); // phone -> time
+const ADMIN_PAIRING_ALERT_GAP_MS = 6 * 60 * 60 * 1000;
+export async function notifyAdminPairingTrouble(phone, what, tip) {
+  const clean = cleanPhone(phone);
+  if (!clean) return false;
+  const last = adminPairingAlerts.get(clean) || 0;
+  if (Date.now() - last < ADMIN_PAIRING_ALERT_GAP_MS) return false;
+  const mainSock = getMainBotSock();
+  if (!mainSock || !getMainBotStatus().connected) return false;
+  const adminPhone = cleanPhone(loadUsersData().adminPhone || "");
+  if (!adminPhone || adminPhone === clean) return false;
+  adminPairingAlerts.set(clean, Date.now());
+  const text =
+    `🔧 *נהג מתקשה לחבר וואטסאפ*\n\n` +
+    `👤 ${driverName(clean)} (0${clean.slice(3)})\n` +
+    `❗ ${what}\n\n` +
+    `💬 *מה להגיד לו:*\n${tip}\n\n` +
+    `_הודעה כזו על אותו נהג תגיע לכל היותר פעם ב-6 שעות._`;
   try {
-    await sendCard(getMainBotSock() || pending.sock, pending.jid, ui.pairingExpiredCard());
+    await mainSock.sendMessage(`${adminPhone}@s.whatsapp.net`, { text });
+    console.log(`📢 [צימוד ${ilTime()}] נשלחה למנהל הודעה על קושי בחיבור של ...${clean.slice(-4)}: ${what}`);
+    return true;
   } catch (e) {
-    console.log(`שגיאה בשליחת הודעת קוד שפג ל-${phone}:`, e.message);
+    adminPairingAlerts.delete(clean);
+    console.log(`שגיאה בשליחת הודעת קושי בחיבור למנהל: ${e.message}`);
+    return false;
+  }
+}
+
+const TIP_ENTER_FAST =
+  "לבקש קוד אחד בלבד (\"חבר אותי\"), ולהזין אותו מיד: וואטסאפ ← מכשירים מקושרים ← קישור מכשיר ← קישור באמצעות מספר טלפון. לא לבקש קוד נוסף באמצע. אם עדיין לא עובד, לחבר אותו בברקוד מהאתר.";
+
+async function notifyPairingExpired(phone, { entered = false } = {}) {
+  const clean = cleanPhone(phone);
+  const pending = pairingReminders.get(clean);
+  const state = getDriverLinkState(clean);
+  if (state === "connected" || state === "reconnecting") {
+    cancelPairingReminder(clean);
+    return;
+  }
+  // בלי קוד ששלחנו לנהג (למשל ברקוד מהאתר שלא נסרק) אין מה לספור או להודיע
+  if (!pending && !entered) return;
+  const attempts = notePairingFailure(clean);
+  console.log(`⌛ [צימוד ${ilTime()} ...${clean.slice(-4)}] ${entered ? "הקוד הוזן אבל החיבור לא הושלם" : "הקוד פג בלי שהוזן"} (ניסיון ${attempts} בשעתיים האחרונות)`);
+  if (entered) {
+    await notifyAdminPairingTrouble(clean, "הזין את הקוד בטלפון, אבל וואטסאפ לא השלים את החיבור.",
+      "לבקש קוד חדש ולהזין מיד. לוודא שוואטסאפ מעודכן ושאין כבר 4 מכשירים מקושרים. אם חוזר, לחבר בברקוד מהאתר.");
+  } else if (attempts >= 3) {
+    await notifyAdminPairingTrouble(clean, `${attempts} קודי חיבור פגו בשעתיים האחרונות בלי שהוזנו בזמן.`, TIP_ENTER_FAST);
+  }
+  if (!pending) return;
+  cancelPairingReminder(clean);
+  try {
+    await sendCard(getMainBotSock() || pending.sock, pending.jid, ui.pairingExpiredCard({ attempts, entered }));
+  } catch (e) {
+    console.log(`שגיאה בשליחת הודעת קוד שפג ל-${clean}:`, e.message);
   }
 }
 
@@ -1712,7 +1772,7 @@ export function handleMainBotStatusChange(status) {
 export async function handleDriverStatusChange(driverPhone, sessionObj) {
   // הטלפון של הנהג הסיר את המכשיר המקושר (401): מודיעים לנהג פעם אחת איך להתחבר מחדש
   if (sessionObj?.status === "qr_expired") {
-    await notifyPairingExpired(driverPhone);
+    await notifyPairingExpired(driverPhone, { entered: Boolean(sessionObj.pairingEntered) });
     return;
   }
   const alertKey = cleanPhone(driverPhone);
@@ -1741,6 +1801,11 @@ export async function handleDriverStatusChange(driverPhone, sessionObj) {
       persistOnboardingAlerts();
     }
     cancelPairingReminder(driverPhone);
+    pairingFailures.delete(cleanPhone(driverPhone));
+    if (sessionObj.accountMismatch) {
+      notifyAdminPairingTrouble(driverPhone, `חובר בברקוד חשבון וואטסאפ של מספר אחר (0${String(sessionObj.accountMismatch).slice(3)}), לא של הנהג.`,
+        "כנראה הברקוד נסרק מטלפון אחר. לנתק את המכשיר המקושר בטלפון ההוא, ולסרוק שוב מהטלפון של הנהג עצמו.").catch(() => {});
+    }
 
     // טעינת כל שמות הקבוצות של הנהג ברקע לזיכרון ולדיסק בהשהיה של 6 שניות (כדי לתת לחיבור הוואטסאפ להתייצב מלא)
     setTimeout(() => {
@@ -2257,24 +2322,32 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
           }
 
           try {
+            const hadCode = Boolean(getActivePairingCode(phoneForPairing));
             const code = await requestDriverPairingCode(phoneForPairing, {
               onRideMessage: handleIncomingMessage,
               onReaction: handleReaction,
               onStatusChange: handleDriverStatusChange,
               onEvent: recordEvent,
             });
-            await sendPairingCodeMessages(sock, jid, code);
+            console.log(`🔑 [צימוד ${ilTime()} ...${String(phoneForPairing).slice(-4)}] קוד נשלח לנהג בבוט${isLid(senderPhone) ? " (כתב מ-LID, המספר הוקלד ידנית)" : ""}`);
+            await sendPairingCodeMessages(sock, jid, code, { phone: phoneForPairing, replaced: hadCode });
             schedulePairingReminder(sock, jid, phoneForPairing);
             recordEvent("system", `נוצר קוד חיבור נהג עבור ${phoneForPairing}`);
           } catch (err) {
             if (err.code === "PAIRING_COOLDOWN" && err.activeCode) {
-              await sendPairingCodeMessages(sock, jid, err.activeCode, { waitSec: err.waitSec });
+              await sendPairingCodeMessages(sock, jid, err.activeCode, { waitSec: err.waitSec, phone: phoneForPairing });
             } else if (err.code === "PAIRING_COOLDOWN") {
               await sendCard(sock, jid, ui.pairingWaitCard(err.waitSec));
             } else if (err.code === "ALREADY_LINKED") {
               await sendCard(sock, jid, ui.alreadyLinkedCard("reconnecting"));
             } else {
               await sendCard(sock, jid, ui.pairingFailedCard(err.message));
+              if (err.code === "PAIRING_RATE_LIMIT" || err.code === "PAIRING_REFUSED") {
+                notifyAdminPairingTrouble(phoneForPairing, `וואטסאפ סירב להפיק לו קוד: ${err.message}`,
+                  err.code === "PAIRING_RATE_LIMIT"
+                    ? "ביקש יותר מדי קודים. לחכות 10-15 דקות בלי לבקש, ואז לבקש קוד אחד ולהזין מיד. או לחבר בברקוד מהאתר."
+                    : "לנסות שוב בעוד כמה דקות, או לחבר בברקוד מהאתר.").catch(() => {});
+              }
             }
           }
           continue;
@@ -4342,6 +4415,7 @@ const dashboardRuntime = {
         options
       );
     }
+    const hadCode = Boolean(getActivePairingCode(phone));
     const code = await requestDriverPairingCode(
       phone,
       {
@@ -4355,7 +4429,9 @@ const dashboardRuntime = {
     // קוד שהופק מהאתר מגיע גם לנהג בוואטסאפ, עם כפתור העתקה, כדי שיוכל להדביק באותו טלפון
     const mainSock = getMainBotSock();
     if (code && mainSock && getMainBotStatus().connected) {
-      sendPairingCodeMessages(mainSock, getDestinationJid(cleanPhone(phone)), code)
+      const jid = getDestinationJid(cleanPhone(phone));
+      schedulePairingReminder(mainSock, jid, phone);
+      sendPairingCodeMessages(mainSock, jid, code, { phone: cleanPhone(phone), replaced: hadCode })
         .catch((e) => console.log(`⚠️ קוד החיבור מהאתר לא נשלח לנהג בוואטסאפ: ${e?.message}`));
     }
     return code;
