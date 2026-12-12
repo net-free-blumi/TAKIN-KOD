@@ -21,7 +21,7 @@ function patch(file, from, to) {
   if (!s.includes(from)) throw new Error(`test seam missing in ${file}: ${from}`);
   fs.writeFileSync(p, s.replace(from, to));
 }
-patch("session-manager.js", "function buildSocket(version, state) {", "function buildSocket(version, state) {\n  return globalThis.__fakeBuild(state);");
+patch("session-manager.js", "function buildSocket(version, state, { pairing = false } = {}) {", "function buildSocket(version, state, { pairing = false } = {}) {\n  return globalThis.__fakeBuild(state);");
 patch("session-manager.js", "async function getWaVersion() {", "async function getWaVersion() {\n  return [2, 3000, 1];");
 patch("session-manager.js", "export function getMainBotSock() {", "export function getMainBotSock() {\n  return globalThis.__main;");
 patch("session-manager.js", "export function getMainBotStatus() {", "export function getMainBotStatus() {\n  return { ...mainBotStatus, connected: globalThis.__mainUp };");
@@ -85,6 +85,8 @@ globalThis.__fakeBuild = (state) => {
       // בדיוק מה ש-Baileys עושה בבקשת קוד, לפני שהנהג הזין אותו
       Object.assign(state.creds, { pairingCode: code, me: { id: `${phone}@s.whatsapp.net`, name: "~" } });
       ev.emit("creds.update", state.creds);
+      // וואטסאפ סירב לבקשת הקוד (למשל יותר מדי ניסיונות) - מגיע כשגיאת iq מיד אחרי הבקשה
+      if (globalThis.__pairingRefuse) sock.__pairingRefused = { ...globalThis.__pairingRefuse, at: Date.now() };
       return code;
     },
   };
@@ -159,6 +161,7 @@ try {
   r = await tap(DRIVER, "קוד חדש");
   Date.now = realNow;
   check("קוד חדש אחרי ההמתנה: קוד אחר בצימוד נקי", r.at(-1).text === "ABCD0002", textOf(r));
+  check("קוד חדש: אומר שהקוד הקודם בוטל, ולאיזה מספר הקוד", /הקוד הקודם בוטל/.test(textOf(r)) && /למספר \*050-/.test(textOf(r)), textOf(r));
 
   await sleep(150);
   let mark = out.length;
@@ -177,7 +180,31 @@ try {
   await sleep(150);
   check("401 על קוד שלא הוזן לא נחשב ניתוק מהטלפון", !/הוסר מהמכשירים/.test(textOf(out.slice(mark))));
 
+  // וואטסאפ סירב לקוד: לא שולחים לנהג קוד מת, אלא הסבר
+  globalThis.__pairingRefuse = { code: "429", text: "rate-overlimit" };
   Date.now = () => realNow() + 150_000;
+  r = await tap(DRIVER, "קוד חדש");
+  Date.now = realNow;
+  delete globalThis.__pairingRefuse;
+  check("קוד שוואטסאפ סירב לו לא נשלח לנהג", !r.some((m) => /^ABCD/.test(m.text || "")) && /חוסם זמנית/.test(textOf(r)), textOf(r));
+  await sleep(100);
+  const adminTrouble = () => out.filter((m) => m.jid.startsWith(ADMIN) && /מתקשה לחבר/.test(m.text || ""));
+  check("סירוב של וואטסאפ: המנהל מקבל הודעה עם מה להסביר", adminTrouble().length === 1 && /מה להגיד לו/.test(adminTrouble()[0].text), textOf(adminTrouble()));
+
+  // הקוד הוזן בטלפון אבל החיבור לא הושלם: הסבר לנהג, והמנהל לא מוצף (כבר קיבל הודעה על הנהג הזה)
+  Date.now = () => realNow() + 175_000;
+  await tap(DRIVER, "קוד חדש");
+  Date.now = realNow;
+  await sleep(150);
+  mark = out.length;
+  last().__pairingCodeEntered = Date.now();
+  last().ev.emit("connection.update", { connection: "close", lastDisconnect: { error: { output: { statusCode: 408 } } } });
+  await sleep(150);
+  r = out.slice(mark);
+  check("קוד שהוזן ולא הושלם: הסבר מותאם עם טיפים", /הקוד הוזן/.test(textOf(r)) && /שיהיה קל יותר/.test(textOf(r)) && ids(r).includes("קוד חדש"), textOf(r));
+  check("הודעה למנהל לכל היותר פעם ב-6 שעות לנהג", adminTrouble().length === 1, textOf(adminTrouble()));
+
+  Date.now = () => realNow() + 230_000;
   await tap(DRIVER, "קוד חדש");
   Date.now = realNow;
   await sleep(150);

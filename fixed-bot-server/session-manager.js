@@ -447,10 +447,13 @@ function retryLogger(bindings = {}) {
 }
 
 // יצירת סוקט אחידה לבוט הראשי ולנהגים עם KeepAlive עמיד למניעת ניתוקי סרק
-function buildSocket(version, state) {
-  const logger = retryLogger();
+function buildSocket(version, state, { pairing = false } = {}) {
+  const logger = pairing ? pairingLogger(retryLogger()) : retryLogger();
   const sock = makeWASocket({
     version,
+    // צימוד: כל ברקוד חי 50 שניות (ברירת המחדל 20). כשהברקודים נגמרים וואטסאפ סוגר את החיבור והקוד מת,
+    // וכך הקוד נשאר תקף כ-5 דקות במקום פחות מ-3 (נהג שמחפש את "מכשירים מקושרים" לא מספיק)
+    ...(pairing ? { qrTimeout: PAIRING_QR_MS } : {}),
     auth: {
       creds: state.creds,
       // מפתחות הפענוח נשמרים בזיכרון שעה (ברירת המחדל של Baileys: 5 דק'), כדי לא לקרוא ולפענח
@@ -481,7 +484,79 @@ function buildSocket(version, state) {
   });
   wrapSendStore(sock);
   fastSkipOldGroupBacklog(sock);
+  if (pairing) watchPairing(sock);
   return sock;
+}
+
+// ==========================================
+// צימוד בקוד: מעקב אחרי כל שלב, כדי שבלוג יהיה ברור איפה זה נתקע
+// 1. הקוד נרשם בוואטסאפ (companion_hello)  2. הנהג הזין את הקוד בטלפון (primary_hello)
+// 3. אישור מוואטסאפ (pair-success)  4. 515 וחיבור מחדש  5. מחובר
+// הלוג של Baileys שקט לגמרי, ולכן בלי זה כישלון בשלב 2-3 לא משאיר שום סימן.
+// ==========================================
+const PAIRING_QR_MS = 50 * 1000;
+const PAIRING_ACCEPT_WAIT_MS = 2500;
+
+function pairingLogger(base) {
+  const loud = (obj, msg) => {
+    const text = typeof obj === "string" ? obj : msg;
+    const err = obj?.err || obj?.error || obj;
+    const detail = err?.message || err?.output?.payload?.message || "";
+    console.log(`⚠️ [צימוד ${ilTime()}] Baileys: ${text || ""}${detail ? ` | ${String(detail).slice(0, 200)}` : ""}`);
+  };
+  return { ...base, child: () => pairingLogger(base), warn: loud, error: loud };
+}
+
+// ביומן של pm2 אין שעות, ובצימוד השעה היא כל הסיפור (מתי הופק קוד, מתי הוזן, מתי פג)
+export function ilTime(d = new Date()) {
+  try {
+    return d.toLocaleTimeString("he-IL", { timeZone: "Asia/Jerusalem", hour12: false });
+  } catch (e) {
+    return d.toISOString().slice(11, 19);
+  }
+}
+
+function pairingWho(sock) {
+  return String(sock?.authState?.creds?.me?.id || "").split("@")[0].split(":")[0].slice(-4) || "?";
+}
+
+function watchPairing(sock) {
+  const ws = sock?.ws;
+  if (!ws?.on) return;
+  ws.on("CB:notification,type:link_code_companion_reg", (node) => {
+    const stage = (node?.content || []).find((x) => x?.tag === "link_code_companion_reg")?.attrs?.stage || "?";
+    sock.__pairingCodeEntered = Date.now();
+    console.log(`📲 [צימוד ${ilTime()} ...${pairingWho(sock)}] הקוד הוזן בטלפון (${stage}) - משלים את הקישור`);
+  });
+  ws.on("CB:iq,,pair-success", () => {
+    console.log(`✅ [צימוד ${ilTime()} ...${pairingWho(sock)}] וואטסאפ אישר את הקישור (pair-success) - ממתין ל-515 וחיבור מחדש`);
+  });
+  ws.on("CB:iq,type:error", (node) => {
+    const e = (node?.content || []).find((x) => x?.tag === "error")?.attrs || {};
+    sock.__pairingRefused = { code: e.code || "?", text: e.text || "", at: Date.now() };
+    console.log(`❌ [צימוד ${ilTime()} ...${pairingWho(sock)}] וואטסאפ החזיר שגיאה: ${e.code || "?"} ${e.text || ""}`);
+  });
+  ws.on("CB:failure", (node) => {
+    console.log(`❌ [צימוד ${ilTime()} ...${pairingWho(sock)}] failure: ${JSON.stringify(node?.attrs || {})}`);
+  });
+}
+
+// גרסת Baileys הנוכחית שולחת את בקשת הקוד בלי לחכות לתשובה, ולכן קוד שוואטסאפ סירב לו
+// (למשל יותר מדי בקשות) נשלח לנהג ולא יעבוד לעולם ("קישור המכשיר נכשל"). מחכים רגע לשגיאה.
+async function assertPairingAccepted(sock, requestedAt) {
+  const open = () => !sock.ws || sock.ws.isOpen !== false;
+  await waitFor(() => (sock.__pairingRefused?.at || 0) >= requestedAt || !open(), PAIRING_ACCEPT_WAIT_MS, 200);
+  const refused = sock.__pairingRefused;
+  if (refused && refused.at >= requestedAt) {
+    const busy = /rate|overlimit|429/i.test(`${refused.code} ${refused.text}`);
+    throw Object.assign(
+      new Error(busy
+        ? "וואטסאפ חוסם זמנית בקשות קוד למספר הזה (יותר מדי ניסיונות). חכה כמה דקות ונסה שוב."
+        : `וואטסאפ סירב לבקשת הקוד (${refused.code}${refused.text ? ` ${refused.text}` : ""}). נסה שוב בעוד רגע.`),
+      { code: busy ? "PAIRING_RATE_LIMIT" : "PAIRING_REFUSED" }
+    );
+  }
+  if (!open()) throw new Error("החיבור לוואטסאפ נסגר מיד אחרי הפקת הקוד. נסה שוב.");
 }
 
 // ==========================================
@@ -625,7 +700,7 @@ export async function startMainBot(callbacks = {}, options = {}) {
     const version = await getWaVersion();
     console.log(`⏱️ [הבוט הראשי] טעינת מפתחות ${tAuth - tStart}ms, גרסת WhatsApp ${Date.now() - tAuth}ms - פותח חיבור`);
 
-    const sock = buildSocket(version, state);
+    const sock = buildSocket(version, state, { pairing: !paired });
     mainBotSock = sock;
     setMainState("connecting", { connected: false });
 
@@ -814,7 +889,10 @@ export async function requestMainBotPairingCode(customPhone, callbacks = {}) {
   }
 
   try {
-    const code = await mainBotSock.requestPairingCode(phone);
+    const sock = mainBotSock;
+    const requestedAt = Date.now();
+    const code = await sock.requestPairingCode(phone);
+    await assertPairingAccepted(sock, requestedAt);
     setMainState("pairing_ready", { pairingCode: code });
     console.log(`🔑 [הבוט הראשי] הופק קוד צימוד עבור ${phone}: ${code}`);
     return code;
@@ -1033,7 +1111,7 @@ async function createDriverSocket(driverPhone, callbacks = {}) {
   if (!isPairedCreds(state.creds)) freshPairings.add(driverPhone);
   const version = await getWaVersion();
 
-  const sock = buildSocket(version, state);
+  const sock = buildSocket(version, state, { pairing: !isPairedCreds(state.creds) });
 
   const sessionObj = {
     phone: driverPhone,
@@ -1073,6 +1151,12 @@ async function createDriverSocket(driverPhone, callbacks = {}) {
       recordConnEvent(driverPhone, "open");
 
       console.log(`🚕 [נהג ${driverPhone}] וואטסאפ מחובר ומסונכרן בהצלחה! (התחברות ראשונית: ${isFirstEverPairing ? "כן" : "לא - שחזור/התחברות מחדש"})`);
+      // ברקוד מהאתר לא קשור למספר: מי שסורק הוא מי שמתחבר. חשבון של מספר אחר = תקלה שהמנהל צריך לדעת עליה
+      const linkedNumber = String(sock.user?.id || "").split("@")[0].split(":")[0];
+      sessionObj.accountMismatch = isFirstEverPairing && /^\d{9,15}$/.test(linkedNumber) && linkedNumber !== driverPhone ? linkedNumber : null;
+      if (sessionObj.accountMismatch) {
+        console.log(`⚠️ [צימוד ${ilTime()} נהג ${driverPhone}] חובר חשבון וואטסאפ של מספר אחר (...${linkedNumber.slice(-4)})!`);
+      }
       sessionObj.status = "connected";
       sessionObj.registered = true;
       // ליתר ביטחון: מכשיר מקושר שלא סומן "פעיל" לא מקבל הודעות קבוצה בכלל (ראו ensureDriverActive)
@@ -1121,9 +1205,13 @@ async function createDriverSocket(driverPhone, callbacks = {}) {
 
       // צימוד שלא הושלם (הברקודים נגמרו) - עוצרים, לא מייצרים ברקודים חדשים לבד
       if (!isRestartCode && !nowPaired) {
-        console.log(`⏹️ [נהג ${driverPhone}] תהליך הצימוד הסתיים ללא סריקה (קוד: ${code || "?"}). לא מייצר ברקודים נוספים.`);
+        console.log(sock.__pairingCodeEntered
+          ? `❌ [נהג ${driverPhone}] הקוד הוזן בטלפון אבל הקישור לא הושלם (קוד סגירה: ${code || "?"}, ${lastDisconnect?.error?.message || ""}).`
+          : `⏹️ [נהג ${driverPhone}] תהליך הצימוד הסתיים ללא סריקה / הזנת קוד (קוד: ${code || "?"}). הקוד פג. לא מייצר ברקודים נוספים.`);
         sessionObj.sock = null;
         sessionObj.status = "qr_expired";
+        sessionObj.pairingEntered = Boolean(sock.__pairingCodeEntered);
+        sessionObj.pairingCloseCode = code || null;
         sessionObj.qr = null;
         sessionObj.pairingCode = null;
         clearDriverReconnect(driverPhone);
@@ -1345,7 +1433,8 @@ export async function requestDriverPairingCode(phone, callbacks = {}, options = 
     });
   }
 
-  // סוגרים סוקט צימוד ישן (לא מחובר) כדי לפתוח צימוד נקי
+  // סוגרים סוקט צימוד ישן (לא מחובר) כדי לפתוח צימוד נקי. קוד שנשלח קודם מת ברגע זה
+  options.replaced = Boolean(existingSession?.sock && existingSession.pairingCode);
   if (existingSession?.sock) killSock(existingSession.sock);
   driverSessions.delete(driverPhone);
   clearDriverReconnect(driverPhone);
@@ -1360,22 +1449,42 @@ export async function requestDriverPairingCode(phone, callbacks = {}, options = 
 
   lastPairingRequestTimes.set(driverPhone, now);
 
+  let session = null;
   try {
-    const session = await connectDriverSession(driverPhone, callbacks);
+    session = await connectDriverSession(driverPhone, callbacks);
 
     // ממתינים שהסוקט יהיה מוכן (אירוע QR ראשון) לפני בקשת קוד
     await waitFor(() => Boolean(session.qr) || !session.sock, 20000);
     if (!session.sock) throw new Error("השרת לא הצליח להתחבר לוואטסאפ כדי להפיק קוד. נסה שוב.");
-    const code = await session.sock.requestPairingCode(driverPhone);
+    const sock = session.sock;
+    const requestedAt = Date.now();
+    const code = await sock.requestPairingCode(driverPhone);
+    await assertPairingAccepted(sock, requestedAt);
+    console.log(`🔑 [צימוד ${ilTime()} ...${driverPhone.slice(-4)}] הופק קוד ${code} לנהג${options.replaced ? " (הקוד הקודם בוטל)" : ""}, תקף כ-5 דקות`);
     session.pairingCode = code;
     session.status = "pairing_ready";
     return code;
   } catch (err) {
     lastPairingRequestTimes.delete(driverPhone); // בקשה שנכשלה לא חוסמת ניסיון חוזר
+    // קוד שוואטסאפ סירב לו: סוגרים את סוקט הצימוד, שלא ימשיך לייצר ברקודים בשביל קוד מת
+    if (session?.sock && session.status !== "connected" && !isPairedCreds(session.sock.authState?.creds)) {
+      const dead = session.sock;
+      session.sock = null;
+      session.status = "cancelled";
+      session.pairingCode = null;
+      session.qr = null;
+      killSock(dead);
+    }
     recordError("pairing_code_request", err, { driverPhone });
     console.error(`שגיאה בהפקת קוד צימוד לנהג ${driverPhone}:`, err.message);
     throw err;
   }
+}
+
+// הקוד שעדיין חי לנהג (אם יש), כדי לומר לו שבקשה חדשה מבטלת אותו
+export function getActivePairingCode(phone) {
+  const session = driverSessions.get(cleanPhone(phone));
+  return session?.sock && session.status !== "connected" ? session.pairingCode || null : null;
 }
 
 // ביטול צימוד לנהג: עוצר ברקודים/קודים בלבד. לא מנתק נהג מחובר ולא נוגע בקבצים.

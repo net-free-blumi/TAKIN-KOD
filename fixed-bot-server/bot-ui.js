@@ -263,16 +263,19 @@ export function needPhoneCard() {
   };
 }
 
-export function pairingCodeCard(code, { waitSec = 0 } = {}) {
+export function pairingCodeCard(code, { waitSec = 0, phone = "", replaced = false } = {}) {
   const raw = String(code).replace(/-/g, "");
   const shown = raw.length === 8 ? `${raw.slice(0, 4)}-${raw.slice(4)}` : raw;
   let text =
-    `🔑 *קוד החיבור שלך:  ${shown}*\n\n` +
-    `1. לחץ *📋 העתק קוד* (או לחיצה ארוכה על הקוד בהודעה הבאה)\n` +
+    (replaced ? `♻️ _הקוד הקודם בוטל. רק הקוד הזה עובד._\n\n` : "") +
+    `🔑 *קוד החיבור שלך:  ${shown}*\n` +
+    (phone ? `📱 למספר *${localPhone(phone)}*. מזינים אותו רק בטלפון של המספר הזה.\n` : "") +
+    `\n1. לחץ *📋 העתק קוד* (או לחיצה ארוכה על הקוד בהודעה הבאה)\n` +
     `2. בוואטסאפ: ⋮ או הגדרות ← *מכשירים מקושרים*\n` +
     `3. *קישור מכשיר* ← *קישור באמצעות מספר טלפון*\n` +
     `4. הדבק את הקוד\n\n` +
-    `⏱️ הקוד תקף לכ-2 דקות.`;
+    `💡 הופיעה התראה מוואטסאפ "הזנת הקוד"? אפשר ללחוץ עליה ולהדביק, אבל רק על ההתראה האחרונה.\n\n` +
+    `⏱️ הקוד תקף לכ-5 דקות. עדיף להזין אותו מיד.`;
   if (waitSec) text += `\n_זה עדיין הקוד התקף. קוד חדש אפשר לבקש בעוד ${waitSec} שניות._`;
   return {
     text,
@@ -412,11 +415,19 @@ export function appLoginCodeCard(code) {
   };
 }
 
-export function pairingExpiredCard() {
-  return {
-    text: "⌛ *קוד החיבור פג.*\nלא נורא, אפשר לקבל קוד חדש בלחיצה.",
-    buttons: [BTN.newCode, BTN.connectHelp],
-  };
+export function pairingExpiredCard({ attempts = 1, entered = false } = {}) {
+  let text = entered
+    ? "⚠️ *הקוד הוזן, אבל וואטסאפ לא השלים את החיבור.*\nזה קורה לפעמים. בקש קוד חדש והזן אותו מיד."
+    : "⌛ *קוד החיבור פג.*\nלא נורא, אפשר לקבל קוד חדש בלחיצה.";
+  if (entered || attempts >= 2) {
+    text +=
+      `\n\n*שיהיה קל יותר:*\n` +
+      `• הזן את הקוד מיד כשהוא מגיע, ואל תבקש קוד נוסף באמצע\n` +
+      `• ודא שהמספר בהודעת הקוד הוא של הטלפון הזה\n` +
+      `• במכשירים מקושרים: אם יש כבר 4 מכשירים, הסר ישן\n` +
+      `• עדכן את וואטסאפ לגרסה האחרונה`;
+  }
+  return { text, buttons: [BTN.newCode, BTN.connectHelp] };
 }
 
 export function pairingWaitCard(waitSec) {
@@ -457,10 +468,14 @@ export function alreadyLinkedCard(linkState) {
 export function welcomeCard() {
   return {
     text:
-      `✅ *הוואטסאפ חובר בהצלחה!* 🎉\n\n` +
-      `כדי להתחיל, כתוב מה אתה מחפש, למשל:\n*פנוי שמש פנימי*\n\n` +
-      `כשתגיע נסיעה מתאימה, לוחצים עליה *✋ ת*.\n\n` +
-      `📲 יש גם אפליקציה, עם התראה והקראה בקול:\n${APP_PAGE_URL}`,
+      `✅ *הוואטסאפ חובר בהצלחה!* 🎉\n` +
+      `מעכשיו הבוט סורק עבורך את קבוצות הנסיעות שלך.\n\n` +
+      `*איך מתחילים, ב-3 צעדים:*\n` +
+      `1️⃣ כתוב כאן מה אתה מחפש, למשל *פנוי שמש פנימי*\n` +
+      `2️⃣ כשתגיע נסיעה מתאימה, לוחצים עליה *✋ ת*\n` +
+      `3️⃣ כשסיימת לעבוד, כתוב *תפוס* כדי לעצור\n\n` +
+      `📲 יש גם אפליקציה, עם התראה והקראה בקול:\n${APP_PAGE_URL}\n\n` +
+      `כל ההסברים: כתוב *מדריך* או פתח את *📋 תפריט*`,
     buttons: [{ id: CMD.howSearch, text: "✍️ איך מחפשים" }, BTN.appLink],
     menu: MAIN_MENU,
   };
