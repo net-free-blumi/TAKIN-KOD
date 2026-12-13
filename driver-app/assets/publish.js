@@ -146,7 +146,7 @@ window.createPublish = function createPublish(ctx) {
       h('p', { className: 'muted' }, 'כשמישהו עונה על הנסיעה בציטוט באחת הקבוצות, השליחה לשאר נעצרת והוא מופיע כאן.'));
   }
 
-  const REQ_STATUS = { given: '🤝 קיבל ממך', done: '✅ ביצע', cancelled: '❌ לא לקח' };
+  const REQ_STATUS = { given: '🤝 קיבל ממך', done: '✅ ביצע', cancelled: '❌ בסוף לא' };
 
   function confirmSheet(title, note, yes, action) {
     sheet(
@@ -172,7 +172,13 @@ window.createPublish = function createPublish(ctx) {
     }
     if (r.status === 'given' && !job.closed) {
       tools.push(button('✅ ביצע', () => act('/publish/outcome', { id: job.id, n: r.n, status: 'done' }, `${r.name} ביצע`), 'primary'));
-      tools.push(button('❌ לא לקח', () => act('/publish/outcome', { id: job.id, n: r.n, status: 'cancelled' }, 'הנסיעה פנויה שוב')));
+      tools.push(button('❌ בסוף לא', () => act('/publish/outcome', { id: job.id, n: r.n, status: 'cancelled' }, 'סומן "בסוף לא". הנסיעה פנויה שוב')));
+    }
+    // סימנת "ביצע" ובסוף לא הבאת לו: מחזירים ל"בסוף לא" (גם אחרי סגירה)
+    if (r.status === 'done') {
+      tools.push(button('↩️ בסוף לא', () => confirmSheet(`לסמן ש${r.name} בסוף לא ביצע?`,
+        r.thanked ? 'הודעת התודה כבר נשלחה לו, והיא לא נמחקת. רק הסימון אצלך משתנה.' : 'לא נשלחת לו שום הודעה. הנסיעה תחזור להיות פנויה.',
+        'כן, בסוף לא', () => act('/publish/outcome', { id: job.id, n: r.n, status: 'cancelled' }, 'סומן "בסוף לא"'))));
     }
     if (r.status === 'done' && !r.thanked && !job.closed) {
       tools.push(button(job.fee ? `💰 תודה ועמלה ${job.fee} ₪` : '💰 שלח תודה', () => thanksSheet(job, r), 'primary'));
@@ -181,6 +187,7 @@ window.createPublish = function createPublish(ctx) {
     if (r.canChat) tools.push(button(icon('chat'), () => ctx.openPerson(job.id, r.n), 'more', `צ'אט עם ${r.name}`));
     if (r.phone) tools.push(button(icon('phone'), () => native.dial(local(r.phone)), 'more', `חייג ל${r.name}`));
     if (r.phone || r.canChat) tools.push(button('👥', () => sharedGroupsSheet(job, r), 'more', `הקבוצות המשותפות עם ${r.name}`));
+    tools.push(button('🗑️', () => dismissSheet(job, r), 'more', `הסר את הבקשה של ${r.name}`));
     const where = r.private ? (r.group ? `בפרטי, על ${r.group}` : 'בפרטי') : r.group;
     return h('div', { className: `requester ${r.status || 'new'}` },
       h('div', { className: 'requester-head' },
@@ -193,6 +200,28 @@ window.createPublish = function createPublish(ctx) {
         ? 'כתב בפרטי בלי ציטוט. ודא שזה על הנסיעה הזו.'
         : 'כתב בקבוצה בלי ציטוט, מיד אחרי ההפצה שלך. ודא שזה על הנסיעה הזו.') : null,
       tools.length ? h('div', { className: 'actions' }, tools) : null);
+  }
+
+  // הסרת בקשה: "לא רוצה לתת לו". לא נשלחת לו שום הודעה, והוא עובר ל"הוסרו" (אפשר להחזיר)
+  function dismissSheet(job, r) {
+    const note = ['לא נשלחת לו שום הודעה, וגם לא "נ" לשאר.'];
+    if (r.status === 'given' || r.status === 'done') note.push('הוא יסומן "בסוף לא", והנסיעה תחזור להיות פנויה.');
+    note.push('אפשר להחזיר אותו מ"הוסרו" שבתחתית.');
+    confirmSheet(`להסיר את הבקשה של ${r.name}?`, note.join(' '), '🗑️ כן, להסיר',
+      () => act('/publish/dismiss', { id: job.id, n: r.n }, 'הבקשה הוסרה'));
+  }
+
+  function dismissedList(job, list) {
+    return h('details', { className: 'requesters-dismissed' },
+      h('summary', { className: 'muted' }, `🗑️ הוסרו (${list.length})`),
+      list.map((r) => h('div', { className: 'requester dismissed' },
+        h('div', { className: 'requester-head' },
+          h('strong', null, r.name),
+          r.status === 'cancelled' ? h('span', { className: 'req-state cancelled' }, REQ_STATUS.cancelled) : null),
+        h('div', { className: 'muted' }, [r.phone ? local(r.phone) : '', r.private ? 'בפרטי' : r.group, ctx.clock(r.at)].filter(Boolean).join(' · ')),
+        h('div', { className: 'actions' },
+          button('↩️ החזר', () => act('/publish/dismiss', { id: job.id, n: r.n, on: false }, `${r.name} חזר לרשימה`)),
+          r.phone ? button(icon('phone'), () => native.dial(local(r.phone)), 'more', `חייג ל${r.name}`) : null))));
   }
 
   function jobLabel(job) {
@@ -344,6 +373,8 @@ window.createPublish = function createPublish(ctx) {
     }
     if (job.takenPending) tools.push(button(`📢 נ לשאר (${job.takenPending})`, () => takenSheet(job)));
     tools.push(button(icon('more'), () => moreSheet(job), 'more', 'פעולות'));
+    const active = job.requesters.filter((r) => !r.dismissed);
+    const dismissed = job.requesters.filter((r) => r.dismissed);
     const info = [`נשלחה ל-${job.sent} מתוך ${total}`];
     if (failed) info.push(`${failed} לא קיבלו`);
     if (job.customerPhone) info.push(`לקוח ${job.customerPhone}`);
@@ -356,9 +387,10 @@ window.createPublish = function createPublish(ctx) {
       bar,
       h('div', { className: 'muted' }, info.join(' · ')),
       h('div', { className: 'actions' }, tools),
-      job.requesters.length
-        ? h('div', { className: 'requesters' }, h('h3', null, `🙋 ביקשו (${job.requesters.length})`), job.requesters.map((r) => requesterRow(job, r)))
-        : job.state === 'done' || job.state === 'sending' ? h('p', { className: 'muted' }, 'עוד אף אחד לא ביקש.') : null);
+      active.length
+        ? h('div', { className: 'requesters' }, h('h3', null, `🙋 ביקשו (${active.length})`), active.map((r) => requesterRow(job, r)))
+        : !dismissed.length && (job.state === 'done' || job.state === 'sending') ? h('p', { className: 'muted' }, 'עוד אף אחד לא ביקש.') : null,
+      dismissed.length ? dismissedList(job, dismissed) : null);
   }
 
   function listsSection() {

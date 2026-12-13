@@ -467,6 +467,9 @@ button.send, button.send:active {
 .requester-head { display: flex; align-items: baseline; justify-content: space-between; }
 .requester-text { margin-top: 4px; overflow-wrap: anywhere; }
 .requester .actions { margin-top: 8px; }
+.requesters-dismissed { margin-top: 10px; }
+.requesters-dismissed summary { cursor: pointer; padding: 4px 0; }
+.requester.dismissed { opacity: .75; }
 button.sticky { position: sticky; bottom: 8px; }
 .quick-replies { flex: none; display: flex; gap: 6px; padding: 6px 8px 0; overflow-x: auto; background: var(--wall); }
 .quick-replies:empty, .quick-replies[hidden] { display: none; }
