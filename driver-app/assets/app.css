@@ -755,6 +755,14 @@ button.tg-button.busy { opacity: .5; }
 /* טלגרם: זמן הגעה בלחיצה אחת */
 .tg-eta button.quick-key { gap: 3px; padding: 4px 2px; }
 .tg-eta button.quick-key b { background: var(--tg); color: var(--tg-text); }
+/* הנהג עורך את הכפתורים: כשאין מקום בשורה, ממשיכים בשורה שנייה */
+.tg-eta { flex-wrap: wrap; row-gap: 6px; }
+.tg-eta button.quick-key { flex: 1 1 52px; }
+.tg-eta button.quick-key.text { flex: 1 1 auto; padding: 4px 10px; }
+.tg-key-text { font-weight: bold; font-size: .95rem !important; color: var(--tg); white-space: nowrap; }
+.tg-key-row .tg-key-sample { flex: none; min-width: 34px; height: 34px; padding: 0 8px; border-radius: 17px; background: var(--tg); color: var(--tg-text);
+  font-weight: bold; line-height: 34px; text-align: center; }
+.reply-row button.plain:disabled { opacity: .25; }
 /* הבוט שלח קישור לסדרן: הסדרן אישר */
 .tg-approved {
   display: flex; flex-direction: column; gap: 4px; margin-top: 8px; padding: 10px; border-radius: 10px;
