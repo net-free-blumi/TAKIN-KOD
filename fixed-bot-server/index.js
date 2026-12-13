@@ -1926,6 +1926,18 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
     const text = pinned ? "" : extractMessageText(m);
     // תמונה בפרטי לבוט הראשי (אולי צילום של תשלום מנוי): ממשיכה גם בלי כיתוב
     const privateImage = !isGroup && sessionContext.isMainBot && !m.key.fromMe && Boolean(unwrapMessage(m.message)?.imageMessage);
+    // תמונה / קובץ בפרטי בוואטסאפ של נהג, ממי שחייב לו עמלה מהפצה: כנראה אישור העברה. הודעה מיוחדת לנהג בבוט
+    if (!isGroup && !sessionContext.isMainBot && sessionContext.driverPhone && !m.key.fromMe) {
+      const inner = unwrapMessage(m.message);
+      const kind = inner?.imageMessage ? "תמונה" : inner?.documentMessage || inner?.documentWithCaptionMessage ? "קובץ" : "";
+      if (kind) {
+        try {
+          await noteFeeReceipt(sock, m, jid, kind, cleanPhone(sessionContext.driverPhone));
+        } catch (err) {
+          recordError("fee_receipt", err);
+        }
+      }
+    }
     if (!text && !privateImage && !pinned) continue;
     // הודעה פרטית לנהג על נסיעה שהפיץ ("השב בפרטי", או "ת" בפרטי): מגיעה אליו כמבקש
     if (!isGroup && !sessionContext.isMainBot && sessionContext.driverPhone && !m.key.fromMe) {
@@ -3023,11 +3035,8 @@ setDriverLabelHandler(async (driverPhone, kind, data) => {
   }
 });
 
-// הודעה פרטית בוואטסאפ של הנהג: אולי מבקש לנסיעה שהפיץ. ההחלטה ב-publisher.onPrivateMessage
-async function notePrivatePublishReply(sock, m, jid, text, owner) {
-  if (!jid.endsWith("@s.whatsapp.net") && !jid.endsWith("@lid")) return;
-  // בדיקה זולה לפני כל מיפוי מספר: יש ציטוט, או הודעה קצרה
-  if (!quotedIdOf(m.message) && String(text).trim().length > 60) return;
+// מי ששלח הודעה פרטית לוואטסאפ של הנהג: מספר אמיתי, או "" כשמוסתר. null = הבוט או הנהג עצמו
+async function privateSenderPhone(sock, m, jid, owner) {
   const bot = cleanPhone(loadUsersData().botPhone || getMainBotStatus().phone);
   let senderPhone = "";
   for (const candidate of [jid, m.key.remoteJidAlt, m.key.senderPn, m.key.senderPN]) {
@@ -3043,8 +3052,29 @@ async function notePrivatePublishReply(sock, m, jid, text, owner) {
   }
   if (senderPhone && (senderPhone === bot || senderPhone === owner || isLid(senderPhone))) {
     if (isLid(senderPhone)) senderPhone = "";
-    else return;
+    else return null;
   }
+  return senderPhone;
+}
+
+// תמונה / קובץ ממי שחייב לנהג עמלה: "📸💰 X שלח לך תמונה, אולי אישור העברה" עם כפתור "שילם"
+async function noteFeeReceipt(sock, m, jid, kind, owner) {
+  if (!jid.endsWith("@s.whatsapp.net") && !jid.endsWith("@lid")) return;
+  const senderPhone = await privateSenderPhone(sock, m, jid, owner);
+  if (senderPhone === null) return;
+  const fees = publisher.feeReceipt(owner, { senderPhone, jid });
+  if (!fees.length) return;
+  await sendToDriver(owner, ui.feeReceiptCard({ name: fees[0].name || m.pushName || "נהג", fees, kind }));
+  recordEvent("system", `עמלה: ${owner} קיבל ${kind} ממי שחייב (${fees.length})`);
+}
+
+// הודעה פרטית בוואטסאפ של הנהג: אולי מבקש לנסיעה שהפיץ. ההחלטה ב-publisher.onPrivateMessage
+async function notePrivatePublishReply(sock, m, jid, text, owner) {
+  if (!jid.endsWith("@s.whatsapp.net") && !jid.endsWith("@lid")) return;
+  // בדיקה זולה לפני כל מיפוי מספר: יש ציטוט, או הודעה קצרה
+  if (!quotedIdOf(m.message) && String(text).trim().length > 60) return;
+  const senderPhone = await privateSenderPhone(sock, m, jid, owner);
+  if (senderPhone === null) return;
   publisher.onPrivateMessage(owner, {
     message: m.message,
     msgKey: m.key,

@@ -1420,3 +1420,15 @@ export function feeRemindAllCard({ sent, failed, fees }) {
   if (fees.unpaidCount) text += `\n\n⏳ עוד לא שילמו: ${fees.unpaidCount} · ${shekel(fees.unpaidSum)}`;
   return { text, buttons: [{ id: CMD.fees, text: "💰 עמלות" }, BTN.menu] };
 }
+
+// מי שחייב לך עמלה שלח לך תמונה בפרטי: כנראה אישור העברה
+export function feeReceiptCard({ name, fees, kind = "תמונה" }) {
+  const total = fees.reduce((a, e) => a + e.amount, 0);
+  let text = `📸💰 *${name} שלח לך ${kind}. אולי אישור העברה על העמלה!*\n\n`;
+  text += fees.slice(0, 5).map((e) => `• ${shekel(e.amount)} · 🚕 ${e.route || "נסיעה"} (${e.jobId}) · ${feeAge(e)}`).join("\n");
+  if (fees.length > 1) text += `\n\nסך הכול פתוח: ${shekel(total)}`;
+  text += `\n\nבדוק בצ'אט איתו, ואם התשלום הגיע, סמן ששילם.`;
+  const buttons = fees.slice(0, 2).map((e) => ({ id: `${CMD.feePaid} ${e.jobId} ${e.n}`, text: `✅ שילם ${shekel(e.amount)}`.slice(0, 20) }));
+  buttons.push({ id: CMD.fees, text: "💰 עמלות" });
+  return { text, buttons };
+}

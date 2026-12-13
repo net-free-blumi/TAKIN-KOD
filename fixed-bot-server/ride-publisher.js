@@ -1103,6 +1103,7 @@ export function createRidePublisher({
     key: e.key, jobId: e.jobId, n: e.n, name: e.name, phone: e.phone, route: e.route, amount: e.amount, at: e.at,
     paid: Boolean(e.paidAt), paidAt: e.paidAt || 0, reminders: e.reminders || 0, remindedAt: e.remindedAt || 0,
     canRemind: Boolean(canRemind(e)),
+    receiptAt: e.receiptAt || 0, // שלח לך תמונה (אולי אישור העברה)
     days: Math.floor((now() - e.at) / (24 * 60 * 60 * 1000)),
   });
   const monthOf = (ms) => dayOf(ms).slice(0, 7);
@@ -1158,6 +1159,23 @@ export function createRidePublisher({
     const e = (state.drivers[phone]?.fees || []).find((x) => x.key === String(key) && activeFee(x));
     if (!e) throw new PublishError(404, "העמלה לא נמצאה");
     return e;
+  }
+
+  // מי שעוד לא שילם שלח לנהג בפרטי תמונה (או קובץ): כנראה אישור העברה.
+  // מחזיר את העמלות הפתוחות שלו (עד 60 יום אחורה), או [] כשזה לא מישהו שחייב.
+  // אותה התראה לא חוזרת תוך 10 דקות (כמה צילומים ברצף = התראה אחת)
+  const RECEIPT_WINDOW_MS = 60 * 24 * 60 * 60 * 1000;
+  function feeReceipt(phone, { senderPhone = "", jid = "" } = {}) {
+    const byPhone = /^\d{9,13}$/.test(String(senderPhone)) ? String(senderPhone) : "";
+    const byJid = jid ? String(jid).split(":")[0] : "";
+    if (!byPhone && !byJid) return [];
+    const open = (state.drivers[phone]?.fees || []).filter((e) => activeFee(e) && !e.paidAt && now() - e.at < RECEIPT_WINDOW_MS &&
+      ((byPhone && e.phone === byPhone) || (byJid && e.jid && String(e.jid).split(":")[0] === byJid)));
+    if (!open.length) return [];
+    const fresh = open.some((e) => !e.receiptAt || now() - e.receiptAt > 10 * 60 * 1000);
+    for (const e of open) e.receiptAt = now();
+    save();
+    return fresh ? open.sort((a, b) => b.at - a.at).map(publicFee) : [];
   }
 
   // שילם / לא שילם (סימון אצלך בלבד, בלי הודעה אליו)
@@ -1517,7 +1535,7 @@ export function createRidePublisher({
     defaultTemplate,
     templateFields: FIELDS,
     contactOf, sharedGroups, sendTaken,
-    feesOf, feeMonth, previousMonth,
+    feesOf, feeMonth, previousMonth, feeReceipt,
     // נהגים שיש להם עמלות רשומות (לסיכום החודשי)
     feeDrivers: () => Object.keys(state.drivers || {}).filter((p) => state.drivers[p]?.fees?.length), markFeePaid, remindFee, remindAll, autoRemindTick,
     feeReminderText: (phone, key) => reminderText(phone, findFee(phone, key)),

@@ -759,6 +759,24 @@ try {
     check("עמלות: סיכום חודשי", /הרווחת מהפצות: 15 ₪/.test(textOf(r)) && /שולם: 15 ₪/.test(textOf(r)), textOf(r));
     r = await type(DRIVER, `לא שולמה עמלה ${jobId} 2`);
     check("עמלות: ביטול סימון", /לא שילמו \(1\)/.test(textOf(r)), textOf(r));
+    // מי שחייב שלח תמונה לנהג בפרטי (אולי אישור העברה): הודעה מיוחדת בבוט עם כפתור שילם
+    mark = out.length;
+    await bot.__handle(dsock, { messages: [{
+      key: { remoteJid: "972533333333@s.whatsapp.net", id: "IMG1", fromMe: false },
+      pushName: "יוסי", messageTimestamp: Math.floor(Date.now() / 1000),
+      message: { imageMessage: { mimetype: "image/jpeg" } },
+    }] }, { isMainBot: false, driverPhone: DRIVER });
+    await sleep(200);
+    r = out.slice(mark);
+    check("עמלות: תמונה ממי שחייב - הודעה מיוחדת עם כפתור שילם", r.some((x) => x.jid.startsWith(DRIVER) && /📸💰/.test(x.text) && /אישור העברה/.test(x.text)) && ids(r).includes(`שולמה עמלה ${jobId} 2`), textOf(r) + ids(r).join());
+    mark = out.length;
+    await bot.__handle(dsock, { messages: [{
+      key: { remoteJid: "972544444449@s.whatsapp.net", id: "IMG2", fromMe: false },
+      pushName: "זר", messageTimestamp: Math.floor(Date.now() / 1000),
+      message: { imageMessage: { mimetype: "image/jpeg" } },
+    }] }, { isMainBot: false, driverPhone: DRIVER });
+    await sleep(200);
+    check("עמלות: תמונה ממי שלא חייב - בלי הודעה", !out.slice(mark).some((x) => /📸💰/.test(x.text)), textOf(out.slice(mark)));
     r = await type(DRIVER, "תזכורת אוטומטית 3");
     check("עמלות: תזכורת אוטומטית", /פועלת/.test(textOf(r)) && /3 ימים/.test(textOf(r)), textOf(r));
     r = await type(DRIVER, "תזכורת אוטומטית כבוי");

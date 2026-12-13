@@ -1093,6 +1093,17 @@ test("מעקב עמלות: נרשם בתודה, שילם / לא שילם, תזכ
   assert.equal(all.sent, 1);
   assert.equal(sent[0].jid, "972533333332@s.whatsapp.net");
 
+  // תמונה ממי שחייב (אולי אישור העברה): מחזיר את העמלות הפתוחות שלו, פעם אחת בכמה דקות
+  let rec = pub.feeReceipt(PHONE, { senderPhone: "972533333332", jid: "972533333332@s.whatsapp.net" });
+  assert.deepEqual(rec.map((e) => [e.name, e.amount]), [["דוד", 15]]);
+  assert.equal(pub.feeReceipt(PHONE, { senderPhone: "972533333332" }).length, 0, "צילום נוסף מיד אחרי: בלי התראה נוספת");
+  assert.equal(pub.feeReceipt(PHONE, { senderPhone: "972599999999" }).length, 0, "מי שלא חייב");
+  assert.equal(pub.feeReceipt(PHONE, { jid: "123456789@lid" }).length, 0, "מספר מוסתר שלא מוכר");
+  assert.equal(pub.feeReceipt(PHONE, { jid: "972533333331@lid" }).length, 1, "מספר מוסתר של מי שחייב (לפי ה-lid מהבקשה)");
+  assert.ok(pub.feesOf(PHONE).unpaid.find((e) => e.name === "דוד").receiptAt > 0, "מסומן במסך העמלות");
+  clock += 11 * 60 * 1000;
+  assert.equal(pub.feeReceipt(PHONE, { senderPhone: "972533333332" }).length, 1, "אחרי 10 דקות שוב");
+
   // שילם
   f = pub.markFeePaid(PHONE, `${b.id}:1`);
   assert.equal(f.unpaidCount, 1);
@@ -1101,6 +1112,7 @@ test("מעקב עמלות: נרשם בתודה, שילם / לא שילם, תזכ
   assert.equal(f.month.unpaidSum, 10);
   assert.equal(pub.job(PHONE, b.id).requesters[0].feePaid, true);
   await assert.rejects(() => pub.remindFee(PHONE, `${b.id}:1`), /כבר סומן ששילם/);
+  assert.equal(pub.feeReceipt(PHONE, { senderPhone: "972533333332" }).length, 0, "כבר שילם: אין התראה");
   f = pub.markFeePaid(PHONE, `${b.id}:1`, false);
   assert.equal(f.unpaidCount, 2);
   pub.markFeePaid(PHONE, `${b.id}:1`);

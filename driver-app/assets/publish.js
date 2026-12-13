@@ -594,6 +594,7 @@ window.createPublish = function createPublish(ctx) {
         h('span', { className: `req-state ${e.paid ? 'done' : ''}` }, `${shekel(e.amount)}${e.paid ? ' · שילם' : ''}`)),
       h('div', { className: 'muted' }, [e.route, `נסיעה ${e.jobId}`, feeAgo(e.days),
         e.reminders ? `🔔 ${e.reminders === 1 ? 'הוזכר' : `הוזכר ${e.reminders} פעמים`}` : ''].filter(Boolean).join(' · ')),
+      !e.paid && e.receiptAt ? h('div', { className: 'notice' }, `📸 שלח לך תמונה ${ctx.clock(e.receiptAt)}. אולי אישור העברה, בדוק בצ'אט איתו`) : null,
       h('div', { className: 'actions' },
         e.paid
           ? button('↩️ לא שילם', () => run('/publish/fees/paid', { key: e.key, paid: false }, 'הסימון בוטל'))
