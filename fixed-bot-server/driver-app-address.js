@@ -32,7 +32,7 @@ function load() {
 // נקודות אמיתיות מ-OpenStreetMap (tools/build-street-points.mjs): קובץ לכל עיר, נטען כשצריך
 const pointsCache = new Map();
 function cityPoints(city) {
-  if (!pointsCache.has(city)) pointsCache.set(city, readJson(path.join("street-points", `${city}.json`), { streets: {}, poi: {} }));
+  if (!pointsCache.has(city)) pointsCache.set(city, readJson(path.join("street-points", `${String(city).replace(/"/g, "״")}.json`), { streets: {}, poi: {} }));
   return pointsCache.get(city);
 }
 let townsCache = null;

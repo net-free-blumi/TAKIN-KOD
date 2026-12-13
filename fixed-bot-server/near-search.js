@@ -4,6 +4,7 @@
 import { findPlaces, normalizeText, setNearMatcher } from "./matcher.js";
 import { rideAddress, cityPoint, townPoints } from "./driver-app-address.js";
 import { detectNeighborhood } from "./geo-helper.js";
+import { CITY_POINTS } from "./driver-app-geo.js";
 
 export const DEFAULT_RADIUS_KM = 5;
 export const MIN_RADIUS_KM = 1;
@@ -173,20 +174,29 @@ export function ridePickup(text) {
   const p = addr?.pickup?.point;
   if (p && Number.isFinite(p.lat)) return { lat: p.lat, lng: p.lng, precision: addr.pickup.precision || p.precision || "", label: addr.pickup.label || addr.fromCity || "" };
 
-  // "חשמונאים לשמש 180": יישוב קטן שלא בזיהוי הערים. היישוב הראשון בשורת המסלול שלא מסומן כיעד
+  // "חשמונאים לשמש 180": יישוב שלא בזיהוי הערים. היישוב הראשון בשורת המסלול שלא מסומן כיעד.
+  // ערים מוכרות (CITY_POINTS) בכל מקום בשורה. יישוב קטן רק בתחילת השורה וכשהשורה נראית כמו נסיעה (מחיר או "ל..."):
+  // יש יותר מ-2000 יישובים, וחלק מהשמות הם מילים רגילות ("חבר", "שני", "קבועה", "יקום" מתוך "מיקום")
   const line = String(text || "").split("\n").map(normalizeText).find((l) => /[א-ת]/.test(l)) || "";
   const words = line.split(" ");
+  const rideLike = /\d/.test(line) || words.slice(1).some((w) => /^ל[א-ת]{2,}/.test(w));
   for (let i = 0; i < words.length; i++) {
     for (let len = Math.min(4, words.length - i); len > 0; len--) {
       const phrase = words.slice(i, i + len).join(" ");
+      if (COMMON_WORDS.has(phrase)) continue;
       const bare = /^[מ][א-ת]{2,}/.test(phrase) ? phrase.slice(1) : phrase;
       if (/^ל[א-ת]{2,}/.test(phrase) && !townByName(phrase)) continue;
       const town = townByName(phrase) || (bare !== phrase ? townByName(bare) : null);
-      if (town) return { lat: town.lat, lng: town.lng, precision: "city", label: town.name };
+      if (!town) continue;
+      if (!CITY_POINTS[town.name] && (i > 0 || !rideLike)) continue;
+      return { lat: town.lat, lng: town.lng, precision: "city", label: town.name };
     }
   }
   return null;
 }
+
+// יישובים ששמם מילה רגילה בהודעות ("רחוב הרצל 5", "שני נוסעים", "מיקום" = מ+יקום)
+const COMMON_WORDS = new Set(["רחוב", "שני", "חבר", "קבועה", "מלאה", "יחד", "יעד", "קטנה", "מיקום", "אחד", "זמן", "עצירה", "רגילה", "שקד", "אור", "נוף", "צור", "כרמל", "ניר", "גן", "שדה", "רמות", "מרמות"]);
 
 export function nearVerdict(text, search) {
   const pickup = ridePickup(text);
