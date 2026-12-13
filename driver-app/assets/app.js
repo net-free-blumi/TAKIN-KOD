@@ -16,7 +16,7 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
     ['settings', 'הגדרות', 'sliders'],
   ];
   const STATUS = { requested: 'הבקשה נשלחה, ממתין לסדרן', got: 'קיבלתי', done: 'בוצעה', missed: 'לא קיבלתי' };
-  const MODES = [['city_all', 'מהעיר ובתוכה'], ['internal', 'רק פנימי'], ['route', 'מעיר לעיר'], ['near', 'לפי מיקום']];
+  const MODES = [['city_all', 'מהעיר ובתוכה'], ['internal', 'רק פנימי'], ['route', 'מעיר לעיר'], ['to', 'לפי יעד'], ['near', 'לפי מיקום']];
   // חיפוש לפי מיקום: כל נסיעה שיוצאת ברדיוס, לא משנה לאן
   const NEAR_RADII = [3, 5, 10, 15, 20];
 
@@ -394,6 +394,7 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
     if (s.mode === 'near') return `📍 ${s.place || 'סביבי'} · ${s.radiusKm || 5} ק"מ`;
     if (s.mode === 'route' && s.destination) return `${s.origin} ← ${s.destination}`;
     if (s.mode === 'internal') return `${s.origin}, פנימי`;
+    if (s.mode === 'to') return `🎯 ל${s.destination}, מכל מקום`;
     return s.origin || s.displayText || 'חיפוש';
   }
 
@@ -403,6 +404,8 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
     if (s.mode === 'near') return `פנוי ${s.origin}`;
     if (s.mode === 'route') return `פנוי ${name(s.origin)} ${name(s.destination)}`;
     if (s.mode === 'internal') return `פנוי ${name(s.origin)} פנימי`;
+    // "יעד ים": כל נסיעה שמגיעה לעיר, לא משנה מאיפה
+    if (s.mode === 'to') return `יעד ${name(s.destination)}`;
     return `פנוי ${name(s.origin)}`;
   }
 
@@ -1342,8 +1345,10 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
       const saved = savedSearches();
       const nearOk = Boolean(state.me?.features?.nearSearch);
       if (b.mode === 'near' && !nearOk) b.mode = 'city_all';
-      const ready = b.origin && (b.mode !== 'route' || (b.destination && b.destination !== b.origin));
-      const draft = { mode: b.mode, origin: b.origin, destination: b.mode === 'route' ? b.destination : '' };
+      const toMode = b.mode === 'to';
+      const ready = toMode ? Boolean(b.destination) : b.origin && (b.mode !== 'route' || (b.destination && b.destination !== b.origin));
+      const draft = toMode ? { mode: 'to', origin: '', destination: b.destination }
+        : { mode: b.mode, origin: b.origin, destination: b.mode === 'route' ? b.destination : '' };
       const isSaved = saved.some((s) => searchKey(s) === searchKey(draft));
 
       const field = (label, key) => button(
@@ -1371,6 +1376,8 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
       let preview = 'בחר עיר, והבוט יחפש בשבילך.';
       if (b.mode === 'route' && b.origin && b.origin === b.destination) preview = 'בחר שתי ערים שונות.';
       else if (ready && b.mode === 'route') preview = `רק נסיעות מ${b.origin} אל ${b.destination}.`;
+      else if (ready && toMode) preview = `כל נסיעה שמגיעה ל${b.destination}, לא משנה מאיפה היא יוצאת.`;
+      else if (toMode) preview = 'בחר לאן, והבוט ישלח כל נסיעה לשם.';
       else if (ready && b.mode === 'internal') preview = `רק נסיעות בתוך ${b.origin}.`;
       else if (ready) preview = `נסיעות בתוך ${b.origin} וגם ממנה החוצה.`;
 
@@ -1398,8 +1405,8 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
           h('h2', null, 'חיפוש חדש'),
           segments(nearOk ? MODES : MODES.filter(([m]) => m !== 'near'), b.mode, (mode) => { b.mode = mode; render(); }),
           b.mode === 'near' ? nearPart() : [
-          field(b.mode === 'route' ? 'מאיפה' : 'עיר', 'origin'),
-          b.mode === 'route' ? field('לאן', 'destination') : null,
+          toMode ? null : field(b.mode === 'route' ? 'מאיפה' : 'עיר', 'origin'),
+          b.mode === 'route' || toMode ? field('לאן', 'destination') : null,
           h('p', { className: 'preview' }, preview),
           go],
           b.mode !== 'near' && ready && !isSaved ? button('שמור כקיצור', () => {

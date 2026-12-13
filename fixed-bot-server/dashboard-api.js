@@ -680,6 +680,7 @@ const KIND_INFO = {
   route: { name: 'מעיר לעיר', color: '#3b82f6' },
   reduce: { name: 'צמצם', color: '#f59e0b' },
   from: { name: 'מהעיר ובתוכה', color: '#a855f7' },
+  to: { name: 'לפי יעד', color: '#ec4899' },
 };
 const DAY_NAMES = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
 
