@@ -15,13 +15,15 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const OUT = path.join(here, "..", "street-points");
 
 // כל הערים שהבוט מכיר (cities.json). שם אחר ב-OSM: כאן
-const OSM_NAME = { "תל אביב": "תל אביב-יפו", "מודיעין": "מודיעין-מכבים-רעות", "פתח תקווה": "פתח תקווה" };
+const OSM_NAME = { "תל אביב": "תל אביב-יפו", "מודיעין": "מודיעין-מכבים-רעות", "פתח תקווה": "פתח תקווה", "יהוד": "יהוד מונוסון", "טלזסטון": "קרית יערים" };
+// ב-OSM כותבים "קרית" (יו"ד אחת)
+const osmNameOf = (c) => OSM_NAME[c] || c.replace(/^קריית /, "קרית ");
 // לא עיר עם רחובות: אזור, שדה תעופה, בית חולים, או שכונה של ירושלים
 const SKIP = new Set(['נתב"ג', "שומרון", "גוש עציון", "ים המלח", "אסף הרופא", "עין כרם"]);
 // בתים עם מספר: רק בערים שהנהגים עובדים בהן הכי הרבה (כדי שהקבצים לא יהיו ענקיים)
 const HOUSES = new Set(["בית שמש", "ירושלים", "בני ברק", "מודיעין עילית", "ביתר עילית", "אלעד", "טלזסטון", "גבעת זאב", "פתח תקווה", "אשדוד", "צפת", "טבריה", "רכסים", "עמנואל", "חריש", "קריית גת", "נתיבות", "אופקים"]);
 const cityList = JSON.parse(fs.readFileSync(path.join(here, "..", "cities.json"), "utf8")).cities.map((c) => c.name);
-const CITIES = Object.fromEntries([...new Set(cityList)].filter((c) => !SKIP.has(c)).map((c) => [c, OSM_NAME[c] || c]));
+const CITIES = Object.fromEntries([...new Set(cityList)].filter((c) => !SKIP.has(c)).map((c) => [c, osmNameOf(c)]));
 const SERVERS = [
   "https://overpass-api.de/api/interpreter",
   "https://overpass.kumi.systems/api/interpreter",
@@ -31,7 +33,24 @@ const SERVERS = [
 const round = (n) => Math.round(n * 100000) / 100000;
 const clean = (s) => String(s || "").replace(/[״]/g, "\"").replace(/[׳]/g, "'").replace(/\s+/g, " ").trim();
 
+// השרתים החינמיים עמוסים לפעמים ("at capacity"): עוד סבב אחרי המתנה שהולכת וגדלה
 async function overpass(query) {
+  let last;
+  for (const wait of [0, 30, 60, 120]) {
+    if (wait) {
+      console.warn(`כל השרתים עמוסים, מחכה ${wait} שניות ומנסה שוב`);
+      await new Promise((r) => setTimeout(r, wait * 1000));
+    }
+    try {
+      return await overpassOnce(query);
+    } catch (err) {
+      last = err;
+    }
+  }
+  throw last;
+}
+
+async function overpassOnce(query) {
   let last;
   for (const url of SERVERS) {
     try {
@@ -54,7 +73,8 @@ const point = (el) => (el.center ? [el.center.lat, el.center.lon] : Number.isFin
 const names = (tags) => [...new Set([tags["name:he"], tags.name, tags.old_name, tags.alt_name].filter(Boolean).flatMap((n) => n.split(";")).map(clean))]
   .filter((n) => /[א-ת]/.test(n));
 
-function cityQuery(osmName, houses, around = 0, placeArea = false) {
+function cityQuery(rawName, houses, around = 0, placeArea = false) {
+  const osmName = rawName.replace(/\\/g, "\\\\").replace(/"/g, '\\"'); // כפר חב"ד
   // גבול מוניציפלי, או שטח של היישוב, ובלעדיהם (יישוב קטן) 2.5 ק"מ סביב הנקודה של היישוב
   const scope = around ? `(around.c:${around})` : "(area.a)";
   const head = around
@@ -161,7 +181,8 @@ const args = process.argv.slice(2);
 const force = args.includes("--force");
 const only = args.find((a) => !a.startsWith("--"));
 fs.mkdirSync(OUT, { recursive: true });
-const fileOf = (name) => path.join(OUT, `${name}.json`);
+// כפר חב"ד: אין " בשם קובץ בווינדוס, שומרים עם ״ (driver-app-address.js קורא כך)
+const fileOf = (name) => path.join(OUT, `${name.replace(/"/g, "״")}.json`);
 const NOTE = "נוצר ע\"י tools/build-street-points.mjs מ-OpenStreetMap (ODbL). לא לערוך ביד.";
 if ((!only || only === "towns") && (force || only === "towns" || !fs.existsSync(fileOf("_towns")))) {
   const towns = await buildTowns();
