@@ -1165,6 +1165,74 @@ test("נשמע כמו תשלום: העברתי, שלחתי בביט, בוצע, �
   }
 });
 
+test("חובות לפי נהג: כמה חייב, סגירת חוב, ויתור, תזכורת אחת מרוכזת", async () => {
+  let clock = Date.UTC(2026, 11, 10, 10, 0, 0);
+  const sent = [];
+  const pub = createRidePublisher({
+    getSock: () => ({ sendMessage: async (jid, content) => { sent.push({ jid, text: content.text }); return { key: { id: `M${sent.length}` } }; } }),
+    now: () => clock, sleep: async () => {}, notify: () => {}, onError: (e) => { throw e; },
+  });
+  pub.setList(PHONE, 1, [G(1)]);
+  pub.setSettings(PHONE, { fee: 10, pay: { bit: "050-1234567" } });
+  const ride = async (text, who, name, fee) => {
+    const job = pub.start(PHONE, { text });
+    await tick();
+    pub.onGroupMessage(PHONE, { ...reply(pub._state.jobs.at(-1).groups[0].msgId, { name, participant: `${who}@lid` }), groupJid: G(1).id, senderPhone: who });
+    await pub.give(PHONE, job.id, 1);
+    await pub.sendThanks(PHONE, job.id, 1, fee === undefined ? {} : { fee });
+    clock += 60 * 60 * 1000;
+    return job;
+  };
+  const y1 = await ride("שמש ים 180", "972533333331", "יוסי");
+  const y2 = await ride("רמה ג לירושלים", "972533333331", "יוסי", 15);
+  const y3 = await ride("רמה א לבני ברק", "972533333331", "יוסי", 8);
+  await ride("גבעת שאול לרמה ד", "972533333332", "דוד", 30);
+
+  let d = pub.debtorsOf(PHONE);
+  assert.deepEqual(d.owing.map((p) => [p.name, p.unpaidCount, p.unpaidSum]), [["יוסי", 3, 33], ["דוד", 1, 30]]);
+  assert.equal(d.owingSum, 63);
+
+  // ויתור על עמלה אחת: יוצאת מהחוב ומההכנסה, ונשארת בהיסטוריה
+  pub.waiveFee(PHONE, `${y3.id}:1`);
+  let y = pub.debtorOf(PHONE, "0533333331");
+  assert.equal(y.unpaidSum, 25);
+  assert.equal(y.waivedCount, 1);
+  assert.ok(y.fees.find((f) => f.jobId === y3.id).waived);
+  assert.equal(pub.feesOf(PHONE).month.total, 55);
+
+  // תזכורת מרוכזת: הודעה אחת עם כל הנסיעות וסך הכול
+  clock += 13 * 60 * 60 * 1000;
+  sent.length = 0;
+  const out = await pub.remindDebtor(PHONE, "972533333331");
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].text, /על העמלות מהנסיעות/);
+  assert.match(sent[0].text, /שמש ים 180/);
+  assert.match(sent[0].text, /רמה ג לירושלים/);
+  assert.doesNotMatch(sent[0].text, /רמה א לבני ברק/, "עמלה שוויתרת עליה לא בתזכורת");
+  assert.match(sent[0].text, /סך הכול: 25 ₪/);
+  assert.equal(out.debtor.unpaidSum, 25);
+  await assert.rejects(() => pub.remindDebtor(PHONE, "972533333331"), /12 השעות/);
+  // תזכורת לכולם: דוד מקבל אחת, יוסי (שקיבל עכשיו) מדולג
+  sent.length = 0;
+  assert.equal((await pub.remindAll(PHONE)).sent, 1);
+  assert.equal(sent[0].jid, "972533333332@s.whatsapp.net");
+
+  // סגירת חוב: הכול שולם, עם אמצעי תשלום
+  const settled = pub.settleDebtor(PHONE, "0533333331", "bit");
+  assert.equal(settled.settled, 2);
+  assert.equal(settled.sum, 25);
+  assert.equal(settled.debtor.unpaidSum, 0);
+  assert.equal(settled.debtor.fees.find((f) => f.jobId === y1.id).method, "bit");
+  assert.throws(() => pub.settleDebtor(PHONE, "0533333331"), /אין לו חוב פתוח/);
+  d = pub.debtorsOf(PHONE);
+  assert.deepEqual(d.owing.map((p) => p.name), ["דוד"]);
+  assert.deepEqual(d.clear.map((p) => p.name), ["יוסי"]);
+  // החזרת ויתור: חוזר לחוב
+  pub.waiveFee(PHONE, `${y3.id}:1`, false);
+  assert.equal(pub.debtorOf(PHONE, "0533333331").unpaidSum, 8);
+  assert.equal(pub.markFeePaid(PHONE, `${y2.id}:1`, false, "").unpaidCount, 3);
+});
+
 for (const [name, fn] of tests) {
   try {
     await fn();

@@ -3241,12 +3241,36 @@ async function handlePublishCommand(sock, jid, rawPhone, text, norm) {
       return true;
     }
     // ---------- מעקב עמלות: מי שילם ומי לא, תזכורת עדינה, סיכום חודשי ----------
-    if (["עמלות", "מעקב עמלות", "מי שילם", "מי לא שילם", "חובות"].includes(norm)) {
+    if (["עמלות", "מעקב עמלות", "מי שילם", "מי לא שילם"].includes(norm)) {
       await reply(ui.feesCard({ fees: publisher.feesOf(phone) }));
       return true;
     }
-    if ((m = norm.match(/^(שולמה עמלה|לא שולמה עמלה) (\d{4,}) (\d+)$/))) {
-      await reply(ui.feesCard({ fees: publisher.markFeePaid(phone, `${m[2]}:${Number(m[3])}`, m[1] === "שולמה עמלה") }));
+    const PAID_WORDS = { "ביט": "bit", "פייבוקס": "paybox", "מזומן": "cash", "העברה": "bank" };
+    if ((m = norm.match(/^(שולמה עמלה|לא שולמה עמלה) (\d{4,}) (\d+)(?: (ביט|פייבוקס|מזומן|העברה))?$/))) {
+      await reply(ui.feesCard({ fees: publisher.markFeePaid(phone, `${m[2]}:${Number(m[3])}`, m[1] === "שולמה עמלה", PAID_WORDS[m[4]] || "") }));
+      return true;
+    }
+    // ---------- חובות לפי נהג ----------
+    if (["חובות", "חובות לפי נהג", "מי חייב", "מי חייב לי"].includes(norm)) {
+      await reply(ui.debtorsCard({ debtors: publisher.debtorsOf(phone) }));
+      return true;
+    }
+    // המספר של הנהג יכול להגיע עם רווחים ("053 333 3331" אחרי normalizeText)
+    if ((m = norm.match(/^(חוב|סגור חוב|תזכורת חוב) ([\d ]{6,20}?)(?: (ביט|פייבוקס|מזומן|העברה))?$/))) {
+      const who = m[2].replace(/\s/g, "");
+      if (m[1] === "חוב") await reply(ui.debtorCard({ debtor: publisher.debtorOf(phone, who) }));
+      else if (m[1] === "סגור חוב") {
+        const out = publisher.settleDebtor(phone, who, PAID_WORDS[m[3]] || "");
+        await reply(ui.debtorCard({ debtor: out.debtor, note: `✅ *החוב של ${out.debtor.name} נסגר:* ${out.sum} ₪ על ${out.settled} נסיעות.` }));
+      } else {
+        const out = await publisher.remindDebtor(phone, who);
+        await reply(ui.feeReminderSentCard({ name: out.debtor.name, text: out.text }));
+      }
+      return true;
+    }
+    if ((m = norm.match(/^(ויתור עמלה|בטל ויתור) (\d{4,}) (\d+)$/))) {
+      const out = publisher.waiveFee(phone, `${m[2]}:${Number(m[3])}`, m[1] === "ויתור עמלה");
+      await reply(ui.debtorCard({ debtor: out.debtor, note: m[1] === "ויתור עמלה" ? "🎁 ויתרת על העמלה. היא לא נספרת בחוב ובהכנסה." : "↩️ העמלה חזרה לחוב." }));
       return true;
     }
     if ((m = norm.match(/^תזכורת עמלה (\d{4,}) (\d+)$/))) {

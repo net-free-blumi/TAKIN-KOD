@@ -561,7 +561,7 @@ window.createPublish = function createPublish(ctx) {
     const line = m.count ? `${monthName(m.month)}: ${shekel(m.total)} מ-${m.count} נסיעות` : 'עוד אין עמלות החודש';
     const owe = f.unpaidCount ? `⏳ ${f.unpaidCount} לא שילמו · ${shekel(f.unpaidSum)}` : '✅ כולם שילמו';
     return h('section', { className: 'section' },
-      h('h2', null, '💰 עמלות'),
+      h('h2', null, '💰 עמלות וחובות'),
       button([h('div', null, h('strong', null, line), h('span', null, owe)), icon('forward')], feesSheet, 'field'));
   }
 
@@ -578,16 +578,92 @@ window.createPublish = function createPublish(ctx) {
       m.top?.length > 1 ? h('div', { className: 'muted' }, `🏆 ${m.top.slice(0, 3).map((t) => `${t.name} (${t.count})`).join(' · ')}`) : null);
   }
 
+  const PAID_METHODS = [['bit', 'ביט'], ['paybox', 'פייבוקס'], ['cash', 'מזומן'], ['bank', 'העברה']];
+  const methodLabel = (m) => (PAID_METHODS.find(([k]) => k === m) || [])[1] || '';
+
   async function feesSheet() {
     const box = h('div');
-    let fees = (await api('GET', '/publish/fees')).fees;
+    // h() משטח מערכים ומדלג על null, replaceChildren לא
+    const fill = (...items) => box.replaceChildren(h('div', null, items));
+    let [{ fees }, { debtors }] = await Promise.all([api('GET', '/publish/fees'), api('GET', '/publish/debtors')]);
+    let view = 'people'; // people = לפי נהג | rides = לפי נסיעה | person = נהג אחד
+    let person = null;
     const run = async (path, body, message) => {
       const out = await api('POST', path, body);
       fees = out.fees || fees;
+      if (out.debtor) person = out.debtor;
       if (message) toast(typeof message === 'function' ? message(out) : message);
+      [{ fees }, { debtors }] = await Promise.all([api('GET', '/publish/fees'), api('GET', '/publish/debtors')]);
+      if (person) person = (await api('POST', '/publish/debtor', { key: person.key })).debtor;
       draw();
       load();
     };
+    const openPerson = async (key) => {
+      person = (await api('POST', '/publish/debtor', { key })).debtor;
+      view = 'person';
+      draw();
+    };
+    // סגירת חוב: איך שילם (לא חובה)
+    const settleIn = (p) => {
+      let method = '';
+      const pick = h('div');
+      const drawPick = () => pick.replaceChildren(segments([['', 'לא משנה'], ...PAID_METHODS], method, (m) => { method = m; drawPick(); }));
+      drawPick();
+      fill(
+        h('h2', null, `לסגור את החוב של ${p.name}?`),
+        h('p', { className: 'notice' }, `${shekel(p.unpaidSum)} על ${p.unpaidCount} נסיעות יסומנו כשולמו. לא נשלחת לו שום הודעה.`),
+        h('label', { className: 'muted' }, 'איך שילם?'),
+        pick,
+        button('✅ כן, החוב נסגר', () => run('/publish/debtor/settle', { key: p.key, method }, `החוב של ${p.name} נסגר`), 'primary wide'),
+        button('ביטול', () => draw(), 'wide'));
+    };
+    const personRow = (p) => h('div', { className: `requester ${p.unpaidCount ? 'new' : 'done'}` },
+      h('div', { className: 'requester-head' },
+        h('strong', null, p.name),
+        h('span', { className: `req-state ${p.unpaidCount ? '' : 'done'}` }, p.unpaidCount ? `חייב ${shekel(p.unpaidSum)}` : '✅ סגר הכול')),
+      h('div', { className: 'muted' }, [p.phone ? local(p.phone) : '',
+        p.unpaidCount ? `${p.unpaidCount} נסיעות · הכי ישנה ${feeAgo(p.oldestDays)}` : `שילם ${shekel(p.paidSum)}`,
+        p.remindedAt && p.unpaidCount ? '🔔 הוזכר' : ''].filter(Boolean).join(' · ')),
+      p.receiptAt ? h('div', { className: 'notice' }, `📸 שלח לך תמונה ${ctx.clock(p.receiptAt)}. אולי אישור העברה`) : null,
+      h('div', { className: 'actions' },
+        p.unpaidCount ? button(`✅ סגור חוב`, () => settleIn(p), 'primary') : null,
+        p.unpaidCount && p.canRemind && p.canContact ? button('🔔 תזכורת', () => run('/publish/debtor/remind', { key: p.key }, `נשלחה תזכורת ל${p.name}`)) : null,
+        button('📋 פרטים', () => openPerson(p.key)),
+        p.phone ? button(icon('phone'), () => native.dial(local(p.phone)), 'more', `חייג ל${p.name}`) : null));
+    const personPage = () => {
+      const p = person;
+      const line = (f) => h('div', { className: `requester ${f.paid || f.waived ? 'done' : 'new'}` },
+        h('div', { className: 'requester-head' },
+          h('strong', null, f.route || 'נסיעה'),
+          h('span', { className: `req-state ${f.paid ? 'done' : ''}` },
+            `${shekel(f.amount)} · ${f.waived ? '🎁 ויתרת' : f.paid ? `✅ שולם${f.method ? ` ב${methodLabel(f.method)}` : ''}` : '⏳ פתוח'}`)),
+        h('div', { className: 'muted' }, [`נסיעה ${f.jobId}`, feeAgo(f.days)].join(' · ')),
+        h('div', { className: 'actions' },
+          !f.paid && !f.waived ? button('✅ שילם', () => run('/publish/fees/paid', { key: f.key }, 'סומן ששילם'), 'primary') : null,
+          f.paid ? button('↩️ לא שילם', () => run('/publish/fees/paid', { key: f.key, paid: false }, 'הסימון בוטל')) : null,
+          !f.waived && !f.paid ? button('🎁 ויתור', () => run('/publish/fees/waive', { key: f.key }, 'ויתרת על העמלה')) : null,
+          f.waived ? button('↩️ בטל ויתור', () => run('/publish/fees/waive', { key: f.key, on: false }, 'העמלה חזרה לחוב')) : null));
+      return [
+        button([icon('back'), h('span', null, 'כל הנהגים')], () => { view = 'people'; person = null; draw(); }, 'link'),
+        h('h2', null, `👤 ${p.name}`),
+        h('div', { className: 'notice' },
+          h('strong', null, p.unpaidCount ? `חייב ${shekel(p.unpaidSum)} על ${p.unpaidCount} נסיעות` : '✅ אין חוב פתוח'),
+          h('div', null, `שילם עד היום ${shekel(p.paidSum)} (${p.paidCount})${p.waivedCount ? ` · 🎁 ויתרת על ${p.waivedCount}` : ''}`),
+          p.phone ? h('div', { className: 'muted' }, local(p.phone)) : null),
+        h('div', { className: 'actions' },
+          p.unpaidCount ? button('✅ סגור את כל החוב', () => settleIn(p), 'primary') : null,
+          p.unpaidCount && p.canRemind && p.canContact ? button('🔔 תזכורת על כל החוב', () => run('/publish/debtor/remind', { key: p.key }, `נשלחה תזכורת ל${p.name}`)) : null,
+          p.phone ? button(icon('phone'), () => native.dial(local(p.phone)), 'more', `חייג ל${p.name}`) : null),
+        h('h3', null, 'כל הנסיעות שלו'),
+        p.fees.map(line),
+      ];
+    };
+    const peoplePage = () => [
+      debtors.owing.length
+        ? [h('h3', null, `⏳ ${debtors.owingCount} חייבים לך · ${shekel(debtors.owingSum)}`), debtors.owing.map(personRow)]
+        : h('p', { className: 'notice' }, debtors.clear.length ? '✅ אף אחד לא חייב לך 👏' : 'עוד אין עמלות. כל "תודה ועמלה" אחרי "ביצע" נרשמת כאן.'),
+      debtors.clear.length ? h('details', null, h('summary', null, `✅ סגרו הכול (${debtors.clear.length})`), debtors.clear.map(personRow)) : null,
+    ];
     const feeRow = (e) => h('div', { className: `requester ${e.paid ? 'done' : 'new'}` },
       h('div', { className: 'requester-head' },
         h('strong', null, e.name),
@@ -606,10 +682,31 @@ window.createPublish = function createPublish(ctx) {
           ],
         e.phone ? button(icon('phone'), () => native.dial(local(e.phone)), 'more', `חייג ל${e.name}`) : null));
     const draw = () => {
+      if (view === 'person' && person) {
+        fill(personPage(), button('סגור', closeSheet, 'link wide'));
+        return;
+      }
       const remindable = fees.unpaid.filter((e) => e.canRemind).length;
-      box.replaceChildren(
-        h('h2', null, '💰 עמלות'),
+      const tabs = segments([['people', '👤 לפי נהג'], ['rides', '🚕 לפי נסיעה']], view, (v) => { view = v; draw(); });
+      if (view === 'people') {
+        fill(
+          h('h2', null, '💰 עמלות וחובות'),
+          monthBox(fees.month, `החודש · ${monthName(fees.month?.month)}`),
+          tabs,
+          remindable ? button(`🔔 תזכורת עדינה לכל החייבים`, () => confirmSheetIn(
+            'לשלוח תזכורת לכל החייבים?',
+            'הודעה אחת קצרה ונעימה לכל נהג, עם כל הנסיעות שלו, סך הכול ואמצעי התשלום. מי שקיבל תזכורת ב-12 השעות האחרונות מדולג.',
+            () => run('/publish/fees/remind-all', {}, (out) => (out.sent ? `נשלח ל-${out.sent}` : 'אין למי לשלוח עכשיו')))) : null,
+          peoplePage(),
+          autoPart(),
+          fees.previous?.count ? monthBox(fees.previous) : null,
+          button('סגור', closeSheet, 'link wide'));
+        return;
+      }
+      fill(
+        h('h2', null, '💰 עמלות וחובות'),
         monthBox(fees.month, `החודש · ${monthName(fees.month?.month)}`),
+        tabs,
         fees.unpaid.length
           ? h('div', null,
             h('h3', null, `⏳ לא שילמו (${fees.unpaidCount}) · ${shekel(fees.unpaidSum)}`),
@@ -620,17 +717,20 @@ window.createPublish = function createPublish(ctx) {
             fees.unpaid.map(feeRow))
           : h('p', { className: 'notice' }, fees.paid.length ? '✅ כולם שילמו 👏' : 'עוד אין עמלות. כל "תודה ועמלה" אחרי "ביצע" נרשמת כאן.'),
         fees.paid.length ? h('details', null, h('summary', null, `✅ שילמו לאחרונה (${fees.paid.length})`), fees.paid.map(feeRow)) : null,
-        h('h3', null, '⏰ תזכורת אוטומטית'),
-        h('p', { className: 'muted' }, 'מי שלא שילם כמה ימים אחרי הודעת התודה יקבל ממך תזכורת עדינה אחת, בבוקר. מי שכבר הזכרת לו בעצמך לא יקבל.'),
-        segments([[0, 'כבוי'], [2, 'יומיים'], [3, '3 ימים'], [7, 'שבוע']], fees.remindDays || 0,
-          (days) => run('/publish/fees/auto', { days }, days ? 'התזכורת האוטומטית פועלת' : 'התזכורת האוטומטית כבויה')),
+        autoPart(),
         fees.previous?.count ? monthBox(fees.previous) : null,
-        h('p', { className: 'muted' }, 'גם בבוט: "עמלות", "סיכום עמלות". ב-1 לכל חודש מגיע סיכום של החודש שעבר.'),
         button('סגור', closeSheet, 'link wide'));
     };
+    const autoPart = () => [
+      h('h3', null, '⏰ תזכורת אוטומטית'),
+      h('p', { className: 'muted' }, 'מי שלא שילם כמה ימים אחרי הודעת התודה יקבל ממך תזכורת עדינה אחת, בבוקר. מי שכבר הזכרת לו בעצמך לא יקבל.'),
+      segments([[0, 'כבוי'], [2, 'יומיים'], [3, '3 ימים'], [7, 'שבוע']], fees.remindDays || 0,
+        (days) => run('/publish/fees/auto', { days }, days ? 'התזכורת האוטומטית פועלת' : 'התזכורת האוטומטית כבויה')),
+      h('p', { className: 'muted' }, 'גם בבוט: "חובות", "עמלות", "סיכום עמלות". ב-1 לכל חודש מגיע סיכום של החודש שעבר.'),
+    ];
     // אישור בתוך המסך (בלי לסגור אותו)
     const confirmSheetIn = (title, note, action) => {
-      box.replaceChildren(h('h2', null, title), h('p', { className: 'muted' }, note),
+      fill(h('h2', null, title), h('p', { className: 'muted' }, note),
         button('כן, לשלוח', action, 'primary wide'),
         button('ביטול', () => draw(), 'wide'));
     };

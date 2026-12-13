@@ -778,6 +778,17 @@ try {
     await sleep(200);
     check("עמלות: בקשה לצילום מסך בהודעת התודה", /שלח לי צילום מסך/.test(thanks[0]?.content.text || ""), thanks[0]?.content.text);
     check("עמלות: תמונה ממי שלא חייב - בלי הודעה", !out.slice(mark).some((x) => /📸💰/.test(x.text)), textOf(out.slice(mark)));
+    // חובות לפי נהג
+    r = await type(DRIVER, "חובות");
+    check("חובות: רשימה לפי נהג", /חובות לפי נהג/.test(textOf(r)) && /1 חייבים לך 15 ₪/.test(textOf(r)) && ids(r).includes("חוב 0533333333"), textOf(r) + ids(r).join());
+    r = await tap(DRIVER, "חוב 0533333333");
+    check("חובות: כרטיס נהג עם כפתור סגירה", /חייב 15 ₪/.test(textOf(r)) && ids(r).includes("סגור חוב 0533333333"), textOf(r) + ids(r).join());
+    r = await type(DRIVER, "סגור חוב 053-333-3333 ביט");
+    check("חובות: סגירת חוב עם אמצעי תשלום", /החוב של .* נסגר/.test(textOf(r)) && /אין חוב פתוח/.test(textOf(r)) && /שולם בביט/.test(textOf(r)), textOf(r));
+    r = await type(DRIVER, `ויתור עמלה ${jobId} 2`);
+    check("חובות: ויתור על עמלה", /ויתרת על העמלה/.test(textOf(r)) && /🎁 ויתרת/.test(textOf(r)), textOf(r));
+    r = await type(DRIVER, `בטל ויתור ${jobId} 2`);
+    check("חובות: ביטול ויתור מחזיר לחוב", /חייב 15 ₪/.test(textOf(r)), textOf(r));
     r = await type(DRIVER, "תזכורת אוטומטית 3");
     check("עמלות: תזכורת אוטומטית", /פועלת/.test(textOf(r)) && /3 ימים/.test(textOf(r)), textOf(r));
     r = await type(DRIVER, "תזכורת אוטומטית כבוי");
