@@ -52,6 +52,19 @@ export const CMD = {
   publishThanks: "שלח תודה",
   publishClose: "סגור הפצה",
   publishSettings: "הגדרות הפצה",
+  fees: "עמלות",
+  feePaid: "שולמה עמלה",
+  feeUnpaid: "לא שולמה עמלה",
+  feeRemind: "תזכורת עמלה",
+  feeRemindAll: "תזכורת לכולם",
+  feeMonth: "סיכום עמלות",
+  feeAuto: "תזכורת אוטומטית",
+  debtors: "חובות",
+  debtor: "חוב",
+  settleDebt: "סגור חוב",
+  remindDebt: "תזכורת חוב",
+  waiveFee: "ויתור עמלה",
+  unwaiveFee: "בטל ויתור",
   listAnswer: "רשימה",
   app: "אפליקציה",
 };
@@ -129,6 +142,19 @@ const COMMAND_INFO = {
   publishRestore: ["↩️ החזר מבקש", "הפצה", "החזרת בקשה שהוסרה"],
   publishThanks: ["🙏 שלח תודה", "הפצה", "הודעת תודה למבצע"],
   publishClose: ["🔒 סגור הפצה", "הפצה", "סגירת הפצה"],
+  fees: ["💰 עמלות", "הפצה", "מי שילם עמלה ומי לא"],
+  feePaid: ["✅ שולמה עמלה", "הפצה", "סימון שהנהג שילם את העמלה"],
+  feeUnpaid: ["↩️ לא שולמה עמלה", "הפצה", "ביטול סימון התשלום"],
+  feeRemind: ["🔔 תזכורת עמלה", "הפצה", "תזכורת עדינה למי שלא שילם"],
+  feeRemindAll: ["🔔 תזכורת לכולם", "הפצה", "תזכורת לכל מי שלא שילם"],
+  feeMonth: ["📊 סיכום עמלות", "הפצה", "כמה הרווחת מהפצות החודש"],
+  feeAuto: ["⏰ תזכורת אוטומטית", "הפצה", "תזכורת עמלה לבד אחרי כמה ימים"],
+  debtors: ["📒 חובות", "הפצה", "כמה כל נהג חייב לך"],
+  debtor: ["👤 חוב של נהג", "הפצה", "כל העמלות של נהג אחד"],
+  settleDebt: ["✅ סגור חוב", "הפצה", "סימון שנהג סגר את כל החוב"],
+  remindDebt: ["🔔 תזכורת חוב", "הפצה", "תזכורת אחת על כל החוב של נהג"],
+  waiveFee: ["🎁 ויתור עמלה", "הפצה", "ויתור על עמלה (לא נספרת)"],
+  unwaiveFee: ["↩️ בטל ויתור", "הפצה", "החזרת עמלה שוויתרת עליה"],
 };
 export const COMMANDS = Object.entries(COMMAND_INFO).map(([key, [title, group, description, locked]]) => ({
   key,
@@ -171,6 +197,7 @@ export const MAIN_MENU = {
         row(CMD.publish, "📣 הפצת נסיעה", "שולחים נסיעה לקבוצות שלך"),
         row(CMD.myJobs, "🗂️ ההפצות שלי", "מי ביקש, למי נתת, המשך ועצירה"),
         row(CMD.publishLists, "📋 רשימות הפצה", "לאילו קבוצות זה יוצא"),
+        row(CMD.fees, "💰 עמלות", "מי שילם, מי לא, וכמה הרווחת החודש"),
       ],
     },
     {
@@ -959,7 +986,7 @@ export function publishStartedCard({ job }) {
 const STATUS_MARK = { given: "🤝 קיבל ממך", done: "✅ ביצע", cancelled: "❌ בסוף לא" };
 const requesterLine = (r) =>
   `${r.n}. *${r.name}*${r.phone ? ` ${localPhone(r.phone)}` : ""}` +
-  `${r.private ? " · בפרטי" : r.group ? ` · ${r.group}` : ""}${r.status ? ` · ${STATUS_MARK[r.status]}` : ""}${r.thanked ? " · 💰" : ""}${r.takenSent ? " · קיבל נ" : ""}${r.dismissed ? " · 🗑️ הוסר" : ""}`;
+  `${r.private ? " · בפרטי" : r.group ? ` · ${r.group}` : ""}${r.status ? ` · ${STATUS_MARK[r.status]}` : ""}${r.thanked ? (r.paidFee ? (r.feePaid ? " · 💰 שילם" : " · 💰 לא שילם עדיין") : " · 💰") : ""}${r.takenSent ? " · קיבל נ" : ""}${r.dismissed ? " · 🗑️ הוסר" : ""}`;
 
 export function publishRequestCard({ job, requester }) {
   const title = requester.private ? "🙋 *מבקש בפרטי*" : "🙋 *מבקש לנסיעה שלך*";
@@ -1056,7 +1083,8 @@ export function publishOutcomeCard({ job, n }) {
 
 export function publishThanksSentCard({ job, n, text }) {
   const r = job.requesters[n - 1];
-  return { text: `💰 *נשלח ל${r?.name || "נהג"}:*\n\n${text}`, buttons: [{ id: CMD.myJobs, text: "🗂️ ההפצות שלי" }, BTN.menu] };
+  const tracked = r?.paidFee ? `\n\n📒 העמלה נרשמה ב*עמלות*. כשישלם: *${CMD.feePaid} ${job.id} ${n}*` : "";
+  return { text: `💰 *נשלח ל${r?.name || "נהג"}:*\n\n${text}${tracked}`, buttons: [{ id: CMD.fees, text: "💰 עמלות" }, { id: CMD.myJobs, text: "🗂️ ההפצות שלי" }, BTN.menu] };
 }
 
 const JOB_STATE = {
@@ -1326,4 +1354,149 @@ export function publishTemplateCard({ template, custom, fields }) {
       `לחזור להודעה המוכנה: *נוסח הודעה מחק*`,
     buttons: [{ id: CMD.publishSettings, text: "⚙️ תשלום ועמלה" }, BTN.menu],
   };
+}
+
+
+// ---------- מעקב עמלות ----------
+const HE_MONTHS = ["ינואר", "פברואר", "מרץ", "אפריל", "מאי", "יוני", "יולי", "אוגוסט", "ספטמבר", "אוקטובר", "נובמבר", "דצמבר"];
+export const monthName = (month) => {
+  const [y, m] = String(month || "").split("-").map(Number);
+  return HE_MONTHS[m - 1] ? `${HE_MONTHS[m - 1]} ${y}` : String(month || "");
+};
+const shekel = (n) => `${Math.round((Number(n) || 0) * 100) / 100} ₪`;
+const feeAge = (e) => (e.days <= 0 ? "היום" : e.days === 1 ? "אתמול" : `לפני ${e.days} ימים`);
+const feeLine = (e, i) => {
+  const reminded = e.reminders ? ` · 🔔 ${e.reminders === 1 ? "הוזכר" : `הוזכר ${e.reminders} פעמים`}` : "";
+  return `${i + 1}. *${e.name}* · ${shekel(e.amount)} · ${feeAge(e)}${reminded}\n    🚕 ${e.route || "נסיעה"} (${e.jobId})`;
+};
+
+export function feesCard({ fees }) {
+  const month = fees.month;
+  let text = `💰 *העמלות שלך*\n\n`;
+  if (!fees.unpaid.length && !fees.paid.length && !month.count) {
+    text += `עוד אין עמלות רשומות.\nכל *שלח תודה ועמלה* אחרי שנהג ביצע נרשם כאן, ותוכל לסמן מי שילם.\n\n⚙️ סכום העמלה ואמצעי התשלום: *תשלום ועמלה*`;
+    return { text, buttons: [{ id: CMD.publishSettings, text: "⚙️ תשלום ועמלה" }, { id: CMD.myJobs, text: "🗂️ ההפצות שלי" }, BTN.menu] };
+  }
+  text += `📅 *${monthName(month.month)}:* ${shekel(month.total)} מ-${month.count} נסיעות · שולם ${shekel(month.paidSum)}\n`;
+  if (fees.unpaid.length) {
+    const shown = fees.unpaid.slice(0, 15);
+    text += `\n⏳ *לא שילמו (${fees.unpaidCount}) · ${shekel(fees.unpaidSum)}:*\n${shown.map(feeLine).join("\n")}`;
+    if (fees.unpaid.length > shown.length) text += `\n…ועוד ${fees.unpaid.length - shown.length}`;
+  } else {
+    text += `\n✅ כולם שילמו. 👏`;
+  }
+  if (fees.paid.length) {
+    text += `\n\n✅ *שילמו לאחרונה:* ${fees.paid.slice(0, 6).map((e) => `${e.name} ${shekel(e.amount)}`).join(" · ")}`;
+  }
+  text += `\n\n*לסמן ידנית:* *${CMD.feePaid} 12345 1* (מספר ההפצה ומספר המבקש). ביטול: *${CMD.feeUnpaid} 12345 1*`;
+  text += `\n🔔 תזכורת עדינה (מהוואטסאפ שלך, לא יותר מפעם ב-12 שעות): *${CMD.feeRemind} 12345 1*`;
+  text += `\n⏰ תזכורת אוטומטית: ${fees.remindDays ? `פועלת, אחרי ${fees.remindDays} ימים (פעם אחת)` : "כבויה"} · *${CMD.feeAuto} 3* / *${CMD.feeAuto} כבוי*`;
+  const rows = fees.unpaid.slice(0, 8).map((e) => row(`${CMD.feePaid} ${e.jobId} ${e.n}`, `✅ ${e.name} שילם`.slice(0, 24), `${shekel(e.amount)} · ${e.route || ""}`.slice(0, 72)));
+  if (fees.unpaid.some((e) => e.canRemind)) rows.push(row(CMD.feeRemindAll, "🔔 תזכורת לכולם", "הודעה עדינה לכל מי שלא שילם"));
+  rows.push(row(CMD.feeMonth, "📊 סיכום חודשי", "כמה הרווחת מהפצות"));
+  return {
+    text,
+    menu: { label: "💰 סמן / הזכר", sections: [{ title: "עמלות", rows: rows.slice(0, 10) }] },
+    buttons: [{ id: CMD.debtors, text: "📒 לפי נהג" }, { id: CMD.feeMonth, text: "📊 סיכום חודשי" }, BTN.menu],
+  };
+}
+
+export function feeMonthText(month, { title } = {}) {
+  let text = `📊 *${title || `סיכום עמלות · ${monthName(month.month)}`}*\n\n`;
+  if (!month.count) {
+    text += `לא היו עמלות ב${monthName(month.month)}.`;
+  } else {
+    text += `💰 *הרווחת מהפצות: ${shekel(month.total)}* מ-${month.count} נסיעות\n`;
+    text += `✅ שולם: ${shekel(month.paidSum)} (${month.paidCount})\n`;
+    text += month.unpaidCount ? `⏳ עוד לא שולם: ${shekel(month.unpaidSum)} (${month.unpaidCount})\n` : `👏 הכול שולם\n`;
+    if (month.top?.length > 1) text += `\n🏆 *הכי הרבה נסיעות ממך:*\n${month.top.slice(0, 3).map((t, i) => `${i + 1}. ${t.name} · ${t.count} נסיעות · ${shekel(t.total)}`).join("\n")}\n`;
+  }
+  const p = month.publish || {};
+  if (p.published) text += `\n📣 הפצת ${p.published} נסיעות · 🙋 ${p.requesters} בקשות · ✅ ${p.done} בוצעו`;
+  return text.trim();
+}
+
+export function feeMonthCard({ month, previous }) {
+  let text = feeMonthText(month);
+  if (previous?.count) text += `\n\n📅 ${monthName(previous.month)}: ${shekel(previous.total)} מ-${previous.count} נסיעות${previous.unpaidCount ? ` · ⏳ ${shekel(previous.unpaidSum)} לא שולם` : ""}`;
+  return { text, buttons: [{ id: CMD.fees, text: "💰 מי שילם" }, BTN.menu] };
+}
+
+export function feeReminderSentCard({ name, text }) {
+  return { text: `🔔 *נשלחה תזכורת ל${name}:*\n\n${text}`, buttons: [{ id: CMD.fees, text: "💰 עמלות" }, BTN.menu] };
+}
+
+export function feeRemindAllCard({ sent, failed, fees }) {
+  let text = sent ? `🔔 *נשלחה תזכורת עדינה ל-${sent} נהגים.*` : `אין למי לשלוח עכשיו: כולם שילמו, או שקיבלו תזכורת ב-12 השעות האחרונות.`;
+  if (failed) text += `\n⚠️ ${failed} לא נשלחו.`;
+  if (fees.unpaidCount) text += `\n\n⏳ עוד לא שילמו: ${fees.unpaidCount} · ${shekel(fees.unpaidSum)}`;
+  return { text, buttons: [{ id: CMD.fees, text: "💰 עמלות" }, BTN.menu] };
+}
+
+// מי שחייב לך עמלה שלח לך תמונה בפרטי: כנראה אישור העברה
+// quote: מה שכתב, כשזו הודעה ("העברתי") ולא תמונה
+export function feeReceiptCard({ name, fees, kind = "תמונה", quote = "" }) {
+  const total = fees.reduce((a, e) => a + e.amount, 0);
+  let text = quote
+    ? `💬💰 *${name} כתב לך: "${String(quote).slice(0, 80)}". אולי שילם את העמלה!*\n\n`
+    : `📸💰 *${name} שלח לך ${kind}. אולי אישור העברה על העמלה!*\n\n`;
+  text += fees.slice(0, 5).map((e) => `• ${shekel(e.amount)} · 🚕 ${e.route || "נסיעה"} (${e.jobId}) · ${feeAge(e)}`).join("\n");
+  if (fees.length > 1) text += `\n\nסך הכול פתוח: ${shekel(total)}`;
+  text += `\n\nבדוק בצ'אט איתו שהסכום נכון ושהכסף באמת נכנס (בביט העברה יכולה להיות עדיין "ממתין"), ואז סמן ששילם.`;
+  const buttons = fees.slice(0, 2).map((e) => ({ id: `${CMD.feePaid} ${e.jobId} ${e.n}`, text: `✅ שילם ${shekel(e.amount)}`.slice(0, 20) }));
+  buttons.push({ id: CMD.fees, text: "💰 עמלות" });
+  return { text, buttons };
+}
+
+// ---------- חובות לפי נהג ----------
+const PAID_LABEL = { bit: "ביט", paybox: "פייבוקס", cash: "מזומן", bank: "העברה" };
+const personArg = (p) => (p.phone ? localPhone(p.phone).replace(/\D/g, "") : p.key);
+const daysText = (d) => (d <= 0 ? "מהיום" : d === 1 ? "מאתמול" : `${d} ימים`);
+
+export function debtorsCard({ debtors }) {
+  const { owing, clear } = debtors;
+  if (!owing.length && !clear.length) {
+    return { text: "📒 *חובות*\n\nעוד אין עמלות רשומות. כל \"שלח תודה ועמלה\" נרשם כאן.", buttons: [{ id: CMD.publishSettings, text: "⚙️ תשלום ועמלה" }, BTN.menu] };
+  }
+  let text = `📒 *חובות לפי נהג*\n`;
+  if (owing.length) {
+    text += `\n⏳ *${owing.length} חייבים לך ${shekel(debtors.owingSum)}:*\n`;
+    text += owing.slice(0, 20).map((p, i) => `${i + 1}. *${p.name}*${p.phone ? ` ${localPhone(p.phone)}` : ""}\n    ${shekel(p.unpaidSum)} · ${p.unpaidCount} נסיעות · הכי ישן ${daysText(p.oldestDays)}${p.receiptAt ? " · 📸 שלח תמונה" : ""}${p.remindedAt ? " · 🔔 הוזכר" : ""}`).join("\n");
+  } else {
+    text += `\n✅ אף אחד לא חייב לך. 👏`;
+  }
+  if (clear.length) text += `\n\n✅ *סגרו הכול:* ${clear.slice(0, 8).map((p) => p.name).join(" · ")}`;
+  text += `\n\n*לנהל נהג:* *${CMD.debtor} 0501234567* (כל הנסיעות שלו)`;
+  text += `\n• *${CMD.settleDebt} 0501234567* (אפשר להוסיף ביט / פייבוקס / מזומן / העברה)`;
+  text += `\n• *${CMD.remindDebt} 0501234567*: הודעה אחת עם כל החוב`;
+  const rows = owing.slice(0, 8).map((p) => row(`${CMD.debtor} ${personArg(p)}`, `👤 ${p.name}`.slice(0, 24), `חייב ${shekel(p.unpaidSum)} · ${p.unpaidCount} נסיעות`));
+  if (owing.some((p) => p.canRemind)) rows.push(row(CMD.feeRemindAll, "🔔 תזכורת לכל החייבים", "הודעה אחת עדינה לכל אחד"));
+  rows.push(row(CMD.feeMonth, "📊 סיכום חודשי", "כמה הרווחת מהפצות"));
+  return {
+    text,
+    menu: { label: "👤 בחר נהג", sections: [{ title: "חובות", rows: rows.slice(0, 10) }] },
+    buttons: [{ id: CMD.fees, text: "💰 לפי נסיעה" }, BTN.menu],
+  };
+}
+
+export function debtorCard({ debtor, note = "" }) {
+  const p = debtor;
+  let text = note ? `${note}\n\n` : "";
+  text += `👤 *${p.name}*${p.phone ? ` · ${localPhone(p.phone)}` : ""}\n`;
+  text += p.unpaidCount ? `⏳ *חייב ${shekel(p.unpaidSum)}* על ${p.unpaidCount} נסיעות (הכי ישנה ${daysText(p.oldestDays)})\n` : `✅ אין חוב פתוח\n`;
+  text += `✅ שילם עד היום: ${shekel(p.paidSum)} (${p.paidCount})`;
+  if (p.waivedCount) text += ` · 🎁 ויתרת על ${p.waivedCount}`;
+  if (p.receiptAt) text += `\n📸 שלח לך תמונה, אולי אישור העברה`;
+  const line = (f) => {
+    const state = f.waived ? "🎁 ויתרת" : f.paid ? `✅ שולם${f.method ? ` ב${PAID_LABEL[f.method] || f.method}` : ""}` : "⏳ פתוח";
+    return `• ${f.route || "נסיעה"} (${f.jobId} ${f.n}) · ${shekel(f.amount)} · ${state}`;
+  };
+  text += `\n\n${p.fees.slice(0, 15).map(line).join("\n")}`;
+  text += `\n\n🎁 ויתור על נסיעה אחת: *${CMD.waiveFee} <הפצה> <מבקש>* (המספרים בסוגריים)`;
+  const arg = personArg(p);
+  const buttons = [];
+  if (p.unpaidCount) buttons.push({ id: `${CMD.settleDebt} ${arg}`, text: `✅ סגור חוב ${shekel(p.unpaidSum)}`.slice(0, 20) });
+  if (p.unpaidCount && p.canRemind && p.canContact) buttons.push({ id: `${CMD.remindDebt} ${arg}`, text: "🔔 תזכורת" });
+  buttons.push({ id: CMD.debtors, text: "📒 כל החובות" });
+  return { text, buttons: buttons.slice(0, 3) };
 }

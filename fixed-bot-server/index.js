@@ -144,7 +144,7 @@ import { createDriverApp } from "./driver-app.js";
 import { normalizeMobile } from "./driver-app-auth.js";
 import { looksLikeStation, parseVehicleCommand, sameStation, VEHICLE_LABELS } from "./driver-app-filters.js";
 import { SPEEDS as PUBLISH_SPEEDS } from "./ride-publisher.js";
-import { createRidePublisher, PublishError, splitCustomerPhone, quotedIdOf, listNoForLetter, LIMITS as PUBLISH_LIMITS } from "./ride-publisher.js";
+import { createRidePublisher, PublishError, splitCustomerPhone, quotedIdOf, looksLikePayment, listNoForLetter, LIMITS as PUBLISH_LIMITS } from "./ride-publisher.js";
 import { createBilling, BillingError, normalizePhone as billingPhone, localPhone as billingLocal, METHODS as PAY_METHOD_LABELS } from "./billing.js";
 import { buildWeeklySummaryText } from "./weekly-summary.js";
 import { parseFeeInput } from "./ride-fee.js";
@@ -1926,7 +1926,27 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
     const text = pinned ? "" : extractMessageText(m);
     // תמונה בפרטי לבוט הראשי (אולי צילום של תשלום מנוי): ממשיכה גם בלי כיתוב
     const privateImage = !isGroup && sessionContext.isMainBot && !m.key.fromMe && Boolean(unwrapMessage(m.message)?.imageMessage);
+    // תמונה / קובץ בפרטי בוואטסאפ של נהג, ממי שחייב לו עמלה מהפצה: כנראה אישור העברה. הודעה מיוחדת לנהג בבוט
+    if (!isGroup && !sessionContext.isMainBot && sessionContext.driverPhone && !m.key.fromMe) {
+      const inner = unwrapMessage(m.message);
+      const kind = inner?.imageMessage ? "תמונה" : inner?.documentMessage || inner?.documentWithCaptionMessage ? "קובץ" : "";
+      if (kind) {
+        try {
+          await noteFeeReceipt(sock, m, jid, kind, cleanPhone(sessionContext.driverPhone));
+        } catch (err) {
+          recordError("fee_receipt", err);
+        }
+      }
+    }
     if (!text && !privateImage && !pinned) continue;
+    // "העברתי" / "שלחתי בביט" / קישור תשלום, בפרטי ממי שחייב לנהג עמלה: אותה הודעה מיוחדת
+    if (text && looksLikePayment(text) && !isGroup && !sessionContext.isMainBot && sessionContext.driverPhone && !m.key.fromMe) {
+      try {
+        await noteFeeReceipt(sock, m, jid, "הודעה", cleanPhone(sessionContext.driverPhone), text);
+      } catch (err) {
+        recordError("fee_receipt", err);
+      }
+    }
     // הודעה פרטית לנהג על נסיעה שהפיץ ("השב בפרטי", או "ת" בפרטי): מגיעה אליו כמבקש
     if (!isGroup && !sessionContext.isMainBot && sessionContext.driverPhone && !m.key.fromMe) {
       try {
@@ -3023,11 +3043,8 @@ setDriverLabelHandler(async (driverPhone, kind, data) => {
   }
 });
 
-// הודעה פרטית בוואטסאפ של הנהג: אולי מבקש לנסיעה שהפיץ. ההחלטה ב-publisher.onPrivateMessage
-async function notePrivatePublishReply(sock, m, jid, text, owner) {
-  if (!jid.endsWith("@s.whatsapp.net") && !jid.endsWith("@lid")) return;
-  // בדיקה זולה לפני כל מיפוי מספר: יש ציטוט, או הודעה קצרה
-  if (!quotedIdOf(m.message) && String(text).trim().length > 60) return;
+// מי ששלח הודעה פרטית לוואטסאפ של הנהג: מספר אמיתי, או "" כשמוסתר. null = הבוט או הנהג עצמו
+async function privateSenderPhone(sock, m, jid, owner) {
   const bot = cleanPhone(loadUsersData().botPhone || getMainBotStatus().phone);
   let senderPhone = "";
   for (const candidate of [jid, m.key.remoteJidAlt, m.key.senderPn, m.key.senderPN]) {
@@ -3043,8 +3060,29 @@ async function notePrivatePublishReply(sock, m, jid, text, owner) {
   }
   if (senderPhone && (senderPhone === bot || senderPhone === owner || isLid(senderPhone))) {
     if (isLid(senderPhone)) senderPhone = "";
-    else return;
+    else return null;
   }
+  return senderPhone;
+}
+
+// תמונה / קובץ ממי שחייב לנהג עמלה: "📸💰 X שלח לך תמונה, אולי אישור העברה" עם כפתור "שילם"
+async function noteFeeReceipt(sock, m, jid, kind, owner, quote = "") {
+  if (!jid.endsWith("@s.whatsapp.net") && !jid.endsWith("@lid")) return;
+  const senderPhone = await privateSenderPhone(sock, m, jid, owner);
+  if (senderPhone === null) return;
+  const fees = publisher.feeReceipt(owner, { senderPhone, jid });
+  if (!fees.length) return;
+  await sendToDriver(owner, ui.feeReceiptCard({ name: fees[0].name || m.pushName || "נהג", fees, kind, quote }));
+  recordEvent("system", `עמלה: ${owner} קיבל ${kind} ממי שחייב (${fees.length})`);
+}
+
+// הודעה פרטית בוואטסאפ של הנהג: אולי מבקש לנסיעה שהפיץ. ההחלטה ב-publisher.onPrivateMessage
+async function notePrivatePublishReply(sock, m, jid, text, owner) {
+  if (!jid.endsWith("@s.whatsapp.net") && !jid.endsWith("@lid")) return;
+  // בדיקה זולה לפני כל מיפוי מספר: יש ציטוט, או הודעה קצרה
+  if (!quotedIdOf(m.message) && String(text).trim().length > 60) return;
+  const senderPhone = await privateSenderPhone(sock, m, jid, owner);
+  if (senderPhone === null) return;
   publisher.onPrivateMessage(owner, {
     message: m.message,
     msgKey: m.key,
@@ -3200,6 +3238,71 @@ async function handlePublishCommand(sock, jid, rawPhone, text, norm) {
     if ((m = norm.match(/^מחק הפצה (\d{4,})$/))) {
       publisher.archive(phone, m[1]);
       await reply(ui.publishArchivedCard());
+      return true;
+    }
+    // ---------- מעקב עמלות: מי שילם ומי לא, תזכורת עדינה, סיכום חודשי ----------
+    if (["עמלות", "מעקב עמלות", "מי שילם", "מי לא שילם"].includes(norm)) {
+      await reply(ui.feesCard({ fees: publisher.feesOf(phone) }));
+      return true;
+    }
+    const PAID_WORDS = { "ביט": "bit", "פייבוקס": "paybox", "מזומן": "cash", "העברה": "bank" };
+    if ((m = norm.match(/^(שולמה עמלה|לא שולמה עמלה) (\d{4,}) (\d+)(?: (ביט|פייבוקס|מזומן|העברה))?$/))) {
+      await reply(ui.feesCard({ fees: publisher.markFeePaid(phone, `${m[2]}:${Number(m[3])}`, m[1] === "שולמה עמלה", PAID_WORDS[m[4]] || "") }));
+      return true;
+    }
+    // ---------- חובות לפי נהג ----------
+    if (["חובות", "חובות לפי נהג", "מי חייב", "מי חייב לי"].includes(norm)) {
+      await reply(ui.debtorsCard({ debtors: publisher.debtorsOf(phone) }));
+      return true;
+    }
+    // המספר של הנהג יכול להגיע עם רווחים ("053 333 3331" אחרי normalizeText)
+    if ((m = norm.match(/^(חוב|סגור חוב|תזכורת חוב) ([\d ]{6,20}?)(?: (ביט|פייבוקס|מזומן|העברה))?$/))) {
+      const who = m[2].replace(/\s/g, "");
+      if (m[1] === "חוב") await reply(ui.debtorCard({ debtor: publisher.debtorOf(phone, who) }));
+      else if (m[1] === "סגור חוב") {
+        const out = publisher.settleDebtor(phone, who, PAID_WORDS[m[3]] || "");
+        await reply(ui.debtorCard({ debtor: out.debtor, note: `✅ *החוב של ${out.debtor.name} נסגר:* ${out.sum} ₪ על ${out.settled} נסיעות.` }));
+      } else {
+        const out = await publisher.remindDebtor(phone, who);
+        await reply(ui.feeReminderSentCard({ name: out.debtor.name, text: out.text }));
+      }
+      return true;
+    }
+    if ((m = norm.match(/^(ויתור עמלה|בטל ויתור) (\d{4,}) (\d+)$/))) {
+      const out = publisher.waiveFee(phone, `${m[2]}:${Number(m[3])}`, m[1] === "ויתור עמלה");
+      await reply(ui.debtorCard({ debtor: out.debtor, note: m[1] === "ויתור עמלה" ? "🎁 ויתרת על העמלה. היא לא נספרת בחוב ובהכנסה." : "↩️ העמלה חזרה לחוב." }));
+      return true;
+    }
+    if ((m = norm.match(/^תזכורת עמלה (\d{4,}) (\d+)$/))) {
+      const key = `${m[1]}:${Number(m[2])}`;
+      const { fees, text: sentText } = await publisher.remindFee(phone, key);
+      const name = [...fees.unpaid, ...fees.paid].find((e) => e.key === key)?.name || "נהג";
+      await reply(ui.feeReminderSentCard({ name, text: sentText }));
+      return true;
+    }
+    if (norm === "תזכורת לכולם" || norm === "תזכורת עמלות") {
+      await reply(ui.feeRemindAllCard(await publisher.remindAll(phone)));
+      return true;
+    }
+    if (["סיכום עמלות", "סיכום חודשי", "עמלות החודש", "רווחים"].includes(norm)) {
+      const fees = publisher.feesOf(phone);
+      await reply(ui.feeMonthCard({ month: fees.month, previous: fees.previous }));
+      return true;
+    }
+    if (["סיכום עמלות קודם", "עמלות חודש שעבר", "סיכום חודש שעבר"].includes(norm)) {
+      const fees = publisher.feesOf(phone);
+      await reply(ui.feeMonthCard({ month: fees.previous }));
+      return true;
+    }
+    if ((m = norm.match(/^תזכורת אוטומטית(?: (\d{1,2}|כבוי|כבויה|בטל|לא))?(?: ימים)?$/))) {
+      if (m[1]) publisher.setSettings(phone, { remindDays: /^\d+$/.test(m[1]) ? Number(m[1]) : 0 });
+      const days = publisher.getSettings(phone).remindDays;
+      await reply({
+        text: days
+          ? `⏰ *תזכורת אוטומטית פועלת.*\nמי שלא שילם ${days} ימים אחרי הודעת התודה יקבל ממך תזכורת עדינה אחת (בבוקר, מהוואטסאפ שלך). מי שכבר הזכרת לו בעצמך לא יקבל.\nלכבות: *תזכורת אוטומטית כבוי*`
+          : `⏰ *תזכורת אוטומטית כבויה.*\nתזכורת נשלחת רק כשאתה מבקש (*עמלות*).\nלהפעיל: *תזכורת אוטומטית 3* (אחרי 3 ימים בלי תשלום).`,
+        buttons: [{ id: "עמלות", text: "💰 עמלות" }],
+      });
       return true;
     }
     // הגדרות העמלה והודעת התודה
@@ -3960,6 +4063,41 @@ cron.schedule("0 9 * * 0", async () => {
     await new Promise((r) => setTimeout(r, 1500));
   }
   recordEvent("system", `סיכום שבועי נשלח ל-${sent} נהגים`);
+}, { timezone: "Asia/Jerusalem" });
+
+// עמלות הפצה: תזכורת אוטומטית (רק למי שהפעיל, פעם אחת לכל עמלה) כל יום ב-11:00
+cron.schedule("0 11 * * *", async () => {
+  try {
+    const out = await publisher.autoRemindTick();
+    const total = out.reduce((a, x) => a + x.sent, 0);
+    for (const { phone, sent } of out) {
+      sendToDriver(phone, { text: `🔔 שלחתי תזכורת עדינה על עמלה ל-${sent} נהגים שלא שילמו.\nלרשימה: *עמלות*` }).catch(() => {});
+    }
+    if (total) recordEvent("system", `תזכורות עמלה אוטומטיות: ${total}`);
+  } catch (err) {
+    recordError("fee_remind", err);
+  }
+}, { timezone: "Asia/Jerusalem" });
+
+// סיכום עמלות חודשי: ב-1 לחודש ב-9:30, על החודש שהסתיים. רק לנהגים שהיו להם עמלות
+cron.schedule("30 9 1 * *", async () => {
+  if (!getMainBotStatus().connected) return;
+  let sent = 0;
+  for (const phone of publisher.feeDrivers()) {
+    try {
+      if (billing.isBlocked(phone)) continue;
+      const fees = publisher.feesOf(phone);
+      if (!fees.previous.count && !fees.unpaidCount) continue;
+      let text = ui.feeMonthText(fees.previous, { title: `סיכום העמלות שלך · ${ui.monthName(fees.previous.month)}` });
+      if (fees.unpaidCount) text += `\n\n⏳ *סך הכול לא שולם:* ${fees.unpaidSum} ₪ (${fees.unpaidCount})`;
+      await sendToDriver(phone, { text, buttons: [{ id: "עמלות", text: "💰 מי שילם" }] });
+      sent++;
+    } catch (e) {
+      console.error(`סיכום עמלות ל-${phone} נכשל:`, e.message);
+    }
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+  recordEvent("system", `סיכום עמלות חודשי נשלח ל-${sent} נהגים`);
 }, { timezone: "Asia/Jerusalem" });
 
 // ==========================================

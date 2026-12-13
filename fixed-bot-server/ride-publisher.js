@@ -93,6 +93,13 @@ export function groupsWithPerson(allGroups, person = {}) {
     .map((g) => ({ id: g.id, name: g.subject || "קבוצה ללא שם" }));
 }
 
+// הודעה קצרה שנשמעת כמו "שילמתי": העברתי, שלחתי בביט, בוצע, קישור לתשלום בביט / פייבוקס
+const PAY_WORDS = /(?:^|[\s,.!])(?:שילמתי|שולם|העברתי|הועבר|העברה בוצעה|בוצע|בוצעה|שלחתי(?:\s+לך)?(?:\s+ב?(?:ביט|פייבוקס))?|ב?ביט|ב?פייבוקס|bit|paybox)(?=$|[\s,.!🙏👍✅])|bitpay\.co\.il|payboxapp|links\.payboxapp|bit\.ly\/|www\.bit\./i;
+export function looksLikePayment(text) {
+  const t = String(text || "").trim();
+  return Boolean(t) && t.length <= 200 && PAY_WORDS.test(t);
+}
+
 export class PublishError extends Error {
   constructor(status, message) {
     super(message);
@@ -400,7 +407,7 @@ export function createRidePublisher({
     requesters: job.requesters.map((r, i) => ({
       n: i + 1, name: r.name, phone: r.phone, group: r.groupName, text: r.text, at: r.at,
       private: Boolean(r.private), quoted: r.quoted !== false,
-      status: r.status || "", dismissed: Boolean(r.dismissed), thanked: Boolean(r.thankedAt), takenSent: Boolean(r.takenAt), paidFee: r.fee || 0, canChat: Boolean(r.phone || r.jid),
+      status: r.status || "", dismissed: Boolean(r.dismissed), thanked: Boolean(r.thankedAt), takenSent: Boolean(r.takenAt), paidFee: r.fee || 0, feePaid: Boolean(feeEntry(job.phone, job.id, i + 1)?.paidAt), canChat: Boolean(r.phone || r.jid),
     })),
     givenTo: job.givenTo || 0,
     price: job.price || 0,
@@ -817,6 +824,7 @@ export function createRidePublisher({
     }
     if (outcome === "cancelled" && r.status === "done") undoDone(phone, r);
     if (outcome === "done") r.dismissed = false;
+    cancelFee(phone, job, Number(n), outcome === "cancelled");
     r.status = outcome;
     if (outcome === "done") {
       r.doneAt = now();
@@ -835,7 +843,10 @@ export function createRidePublisher({
     const job = findJob(phone, id);
     const r = findRequester(job, n);
     if (on && ["given", "done"].includes(r.status)) {
-      if (r.status === "done") undoDone(phone, r);
+      if (r.status === "done") {
+        undoDone(phone, r);
+        cancelFee(phone, job, Number(n), true);
+      }
       r.status = "cancelled";
       if (job.givenTo === Number(n)) job.givenTo = 0;
     }
@@ -862,10 +873,12 @@ export function createRidePublisher({
       thanks: s.thanks || "",
       template: s.template || "",
       speed: SPEEDS[s.speed] ? s.speed : "normal",
+      // תזכורת עמלה אוטומטית: אחרי כמה ימים בלי תשלום (פעם אחת לכל נסיעה). 0 = כבוי
+      remindDays: Number(s.remindDays) || 0,
     };
   }
 
-  function setSettings(phone, { feeMode, fee, percent, pay, payInfo, thanks, template, speed } = {}) {
+  function setSettings(phone, { feeMode, fee, percent, pay, payInfo, thanks, template, speed, remindDays } = {}) {
     const d = driver(phone);
     const current = getSettings(phone);
     if (feeMode !== undefined) {
@@ -896,6 +909,11 @@ export function createRidePublisher({
     if (speed !== undefined) {
       if (!SPEEDS[speed]) throw new PublishError(400, "מהירות לא תקינה");
       current.speed = speed;
+    }
+    if (remindDays !== undefined) {
+      const n = Number(remindDays);
+      if (!Number.isInteger(n) || n < 0 || n > 14) throw new PublishError(400, "תזכורת אוטומטית: בין 1 ל-14 ימים, או 0 לכבות");
+      current.remindDays = n;
     }
     d.settings = { ...current };
     delete d.settings.payInfo;
@@ -970,7 +988,7 @@ export function createRidePublisher({
     const lines = ["🙏 *תודה {שם} על הנסיעה!*", "🚕 {נסיעה}", "🆔 נסיעה מספר {מספר}", ""];
     if (s.feeMode === "percent") lines.push("💵 מחיר הנסיעה: {מחיר}", "💰 *עמלה {אחוז}: {עמלה}*");
     else lines.push("💰 *עמלה: {עמלה}*");
-    lines.push("", "💳 *לתשלום:*", "• ביט: {ביט}", "• פייבוקס: {פייבוקס}", "• העברה בנקאית: {העברה}", "• {אחר}", "", "אשמח שתעביר כשנוח לך 🙂");
+    lines.push("", "💳 *לתשלום:*", "• ביט: {ביט}", "• פייבוקס: {פייבוקס}", "• העברה בנקאית: {העברה}", "• {אחר}", "", "אשמח שתעביר כשנוח לך 🙂", "📸 אחרי ההעברה, שלח לי צילום מסך");
     if (s.thanks) lines.push("", s.thanks);
     lines.push("", "נסיעה טובה ובהצלחה! 🍀");
     return lines.join("\n");
@@ -1004,7 +1022,7 @@ export function createRidePublisher({
       }
       const ways = PAY_METHODS.filter(([key]) => s.pay[key]).map(([key, label]) => `• ${label}: ${s.pay[key]}`);
       if (ways.length) text += `\n\n💳 *לתשלום:*\n${ways.join("\n")}`;
-      text += `\n\nאשמח שתעביר כשנוח לך 🙂`;
+      text += `\n\nאשמח שתעביר כשנוח לך 🙂\n📸 אחרי ההעברה, שלח לי צילום מסך`;
     }
     if (s.thanks) text += `\n\n${s.thanks}`;
     text += `\n\nנסיעה טובה ובהצלחה! 🍀`;
@@ -1037,8 +1055,343 @@ export function createRidePublisher({
       r.doneAt = now();
       job.givenTo = Number(n);
     }
+    recordFee(phone, job, r, Number(n));
     changed(phone);
     return publicJob(job);
+  }
+
+  // ---------- מעקב עמלות ----------
+  // כל הודעת תודה עם עמלה נרשמת כאן, ונשארת גם אחרי שההפצה עצמה נמחקת (אחרי יום).
+  // הנהג מסמן מי שילם, שולח תזכורת עדינה למי שלא, ורואה סיכום לכל חודש.
+  const FEE_KEEP_MS = 400 * 24 * 60 * 60 * 1000;
+  const FEE_MAX = 1000;
+  const REMIND_GAP_MS = 12 * 60 * 60 * 1000; // תזכורת לאותו אדם: לא יותר מפעם ב-12 שעות
+  const feeKey = (jobId, n) => `${jobId}:${n}`;
+  function feeList(phone) {
+    const d = driver(phone);
+    d.fees ||= [];
+    return d.fees;
+  }
+  function feeEntry(phone, jobId, n) {
+    return state.drivers[phone]?.fees?.find((e) => e.key === feeKey(jobId, n)) || null;
+  }
+  const firstLine = (text) => String(text || "").split("\n").map((l) => l.trim()).find(Boolean) || "";
+  // waived = ויתרת על העמלה: לא חוב ולא הכנסה (נשאר בהיסטוריה של הנהג)
+  const activeFee = (e) => !e.cancelled && !e.waived && e.amount > 0;
+
+  function recordFee(phone, job, r, n) {
+    const amount = Number(r.fee) || 0;
+    const list = feeList(phone);
+    const key = feeKey(job.id, n);
+    const old = list.find((e) => e.key === key);
+    if (old) {
+      // תודה שנשלחה שוב (למשל עם סכום אחר): הסכום מתעדכן, הסימון "שילם" נשאר
+      Object.assign(old, { amount, cancelled: false, name: r.name || old.name });
+      return old;
+    }
+    if (!amount) return null;
+    const entry = {
+      key, jobId: String(job.id), n, name: r.name || "נהג", phone: r.phone || "", jid: r.jid || "",
+      route: firstLine(job.text).slice(0, 80), amount, at: now(), paidAt: 0, reminders: 0, remindedAt: 0,
+    };
+    list.push(entry);
+    const cutoff = now() - FEE_KEEP_MS;
+    driver(phone).fees = list.filter((e) => e.at > cutoff || !e.paidAt).slice(-FEE_MAX);
+    return entry;
+  }
+
+  // "בסוף לא" אחרי שנשלחה תודה: העמלה לא נספרת. "ביצע" שוב מחזיר אותה
+  function cancelFee(phone, job, n, cancelled) {
+    const e = feeEntry(phone, job.id, n);
+    if (e) e.cancelled = Boolean(cancelled);
+  }
+
+  const canRemind = (e) => activeFee(e) && !e.paidAt && (e.phone || e.jid) && now() - (e.remindedAt || e.at) >= REMIND_GAP_MS;
+  const publicFee = (e) => ({
+    key: e.key, jobId: e.jobId, n: e.n, name: e.name, phone: e.phone, route: e.route, amount: e.amount, at: e.at,
+    paid: Boolean(e.paidAt), paidAt: e.paidAt || 0, reminders: e.reminders || 0, remindedAt: e.remindedAt || 0,
+    canRemind: Boolean(canRemind(e)),
+    receiptAt: e.receiptAt || 0, // שלח לך תמונה (אולי אישור העברה)
+    method: e.method || "", waived: Boolean(e.waived), person: personKey(e),
+    days: Math.floor((now() - e.at) / (24 * 60 * 60 * 1000)),
+  });
+  const monthOf = (ms) => dayOf(ms).slice(0, 7);
+  const sum = (list) => Math.round(list.reduce((a, e) => a + e.amount, 0) * 100) / 100;
+
+  // סיכום חודש ("2026-12"). ברירת מחדל: החודש הנוכחי
+  function feeMonth(phone, month = monthOf(now())) {
+    const fees = (state.drivers[phone]?.fees || []).filter((e) => activeFee(e) && monthOf(e.at) === month);
+    const paid = fees.filter((e) => e.paidAt);
+    const unpaid = fees.filter((e) => !e.paidAt);
+    const days = Object.keys(state.drivers[phone]?.stats || {}).filter((day) => day.startsWith(month));
+    // מי הביא הכי הרבה עמלות החודש
+    const byName = new Map();
+    for (const e of fees) {
+      const k = e.phone || e.jid || e.name;
+      const cur = byName.get(k) || { name: e.name, phone: e.phone, count: 0, total: 0 };
+      cur.count++;
+      cur.total = Math.round((cur.total + e.amount) * 100) / 100;
+      byName.set(k, cur);
+    }
+    return {
+      month,
+      count: fees.length, total: sum(fees),
+      paidCount: paid.length, paidSum: sum(paid),
+      unpaidCount: unpaid.length, unpaidSum: sum(unpaid),
+      top: [...byName.values()].sort((a, b) => b.total - a.total).slice(0, 5),
+      publish: statsFor(phone, days),
+    };
+  }
+  // החודש הקודם ("2026-11")
+  function previousMonth(month = monthOf(now())) {
+    const [y, m] = month.split("-").map(Number);
+    return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`;
+  }
+
+  // כל מי שלא שילם (החדש למעלה), ומי ששילם ב-30 הימים האחרונים
+  function feesOf(phone) {
+    const fees = (state.drivers[phone]?.fees || []).filter(activeFee);
+    const unpaid = fees.filter((e) => !e.paidAt).sort((a, b) => b.at - a.at);
+    const paid = fees.filter((e) => e.paidAt && now() - e.paidAt < 30 * 24 * 60 * 60 * 1000).sort((a, b) => b.paidAt - a.paidAt).slice(0, 30);
+    return {
+      unpaid: unpaid.map(publicFee),
+      paid: paid.map(publicFee),
+      unpaidCount: unpaid.length,
+      unpaidSum: sum(unpaid),
+      month: feeMonth(phone),
+      previous: feeMonth(phone, previousMonth()),
+      remindDays: getSettings(phone).remindDays,
+    };
+  }
+
+  function findFee(phone, key) {
+    const e = (state.drivers[phone]?.fees || []).find((x) => x.key === String(key) && activeFee(x));
+    if (!e) throw new PublishError(404, "העמלה לא נמצאה");
+    return e;
+  }
+
+  // מי שעוד לא שילם שלח לנהג בפרטי תמונה (או קובץ): כנראה אישור העברה.
+  // מחזיר את העמלות הפתוחות שלו (עד 60 יום אחורה), או [] כשזה לא מישהו שחייב.
+  // אותה התראה לא חוזרת תוך 10 דקות (כמה צילומים ברצף = התראה אחת)
+  const RECEIPT_WINDOW_MS = 60 * 24 * 60 * 60 * 1000;
+  function feeReceipt(phone, { senderPhone = "", jid = "" } = {}) {
+    const byPhone = /^\d{9,13}$/.test(String(senderPhone)) ? String(senderPhone) : "";
+    const byJid = jid ? String(jid).split(":")[0] : "";
+    if (!byPhone && !byJid) return [];
+    const open = (state.drivers[phone]?.fees || []).filter((e) => activeFee(e) && !e.paidAt && now() - e.at < RECEIPT_WINDOW_MS &&
+      ((byPhone && e.phone === byPhone) || (byJid && e.jid && String(e.jid).split(":")[0] === byJid)));
+    if (!open.length) return [];
+    const fresh = open.some((e) => !e.receiptAt || now() - e.receiptAt > 10 * 60 * 1000);
+    for (const e of open) e.receiptAt = now();
+    save();
+    return fresh ? open.sort((a, b) => b.at - a.at).map(publicFee) : [];
+  }
+
+  // שילם / לא שילם (סימון אצלך בלבד, בלי הודעה אליו). method: ביט / פייבוקס / מזומן / העברה (לא חובה)
+  const PAID_METHODS = { bit: "ביט", paybox: "פייבוקס", cash: "מזומן", bank: "העברה" };
+  const cleanMethod = (m) => (PAID_METHODS[m] ? m : Object.keys(PAID_METHODS).find((k) => PAID_METHODS[k] === m) || "");
+  function markFeePaid(phone, key, paid = true, method = "") {
+    const e = findFee(phone, key);
+    e.paidAt = paid ? now() : 0;
+    e.method = paid ? cleanMethod(method) : "";
+    changed(phone);
+    return feesOf(phone);
+  }
+
+  // ---------- חובות לפי נהג ----------
+  // כל מי שקיבל ממך נסיעות: כמה חייב, ממתי, מה שילם. מזהה: המספר שלו, או ה-lid כשהמספר מוסתר
+  function personKey(e) {
+    if (e.phone) return e.phone;
+    const lid = String(e.jid || "").split("@")[0].split(":")[0];
+    return /^\d{6,}$/.test(lid) ? lid : `name:${e.name}`;
+  }
+  const isPerson = (key) => (e) => personKey(e) === String(key) || (e.phone && localNo(e.phone) === String(key));
+  const localNo = (p) => (String(p).startsWith("972") ? `0${String(p).slice(3)}` : String(p));
+  const DAY_MS = 24 * 60 * 60 * 1000;
+
+  function personSummary(list) {
+    const shown = list.filter((e) => !e.cancelled && e.amount > 0);
+    const live = shown.filter((e) => !e.waived);
+    const unpaid = live.filter((e) => !e.paidAt).sort((a, b) => a.at - b.at);
+    const paid = live.filter((e) => e.paidAt);
+    const last = [...shown].sort((a, b) => b.at - a.at)[0];
+    return {
+      key: personKey(last), name: last.name, phone: last.phone,
+      unpaidCount: unpaid.length, unpaidSum: sum(unpaid),
+      paidCount: paid.length, paidSum: sum(paid),
+      waivedCount: shown.filter((e) => e.waived).length,
+      oldestDays: unpaid.length ? Math.floor((now() - unpaid[0].at) / DAY_MS) : 0,
+      lastAt: last.at,
+      lastPaidAt: Math.max(0, ...paid.map((e) => e.paidAt)),
+      receiptAt: Math.max(0, ...unpaid.map((e) => e.receiptAt || 0)),
+      remindedAt: Math.max(0, ...unpaid.map((e) => e.remindedAt || 0)),
+      canRemind: unpaid.some((e) => canRemind(e)) && unpaid.every((e) => now() - (e.remindedAt || 0) >= REMIND_GAP_MS),
+      canContact: Boolean(last.phone || last.jid),
+    };
+  }
+
+  // כל הנהגים: מי שחייב קודם (הכי הרבה כסף למעלה), אחריהם מי שסגר הכול (האחרון למעלה)
+  function debtorsOf(phone) {
+    const groups = new Map();
+    for (const e of state.drivers[phone]?.fees || []) {
+      if (e.cancelled || !(e.amount > 0)) continue;
+      const k = personKey(e);
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(e);
+    }
+    const people = [...groups.values()].map(personSummary);
+    const owing = people.filter((p) => p.unpaidCount).sort((a, b) => b.unpaidSum - a.unpaidSum || b.oldestDays - a.oldestDays);
+    const clear = people.filter((p) => !p.unpaidCount).sort((a, b) => b.lastAt - a.lastAt);
+    return { owing, clear, owingCount: owing.length, owingSum: sum(owing.map((p) => ({ amount: p.unpaidSum }))) };
+  }
+
+  function personFees(phone, key) {
+    const list = (state.drivers[phone]?.fees || []).filter((e) => !e.cancelled && e.amount > 0 && isPerson(key)(e));
+    if (!list.length) throw new PublishError(404, "הנהג לא נמצא ברשימת העמלות");
+    return list;
+  }
+
+  // כרטיס של נהג אחד: סיכום וכל העמלות שלו (הפתוחות קודם)
+  function debtorOf(phone, key) {
+    const list = personFees(phone, key);
+    const fees = [...list].sort((a, b) => (Boolean(a.paidAt || a.waived) - Boolean(b.paidAt || b.waived)) || b.at - a.at);
+    return { ...personSummary(list), fees: fees.slice(0, 40).map(publicFee) };
+  }
+
+  // סגירת חוב: כל מה שפתוח אצלו מסומן כשולם
+  function settleDebtor(phone, key, method = "") {
+    const open = personFees(phone, key).filter((e) => activeFee(e) && !e.paidAt);
+    if (!open.length) throw new PublishError(409, "אין לו חוב פתוח");
+    for (const e of open) {
+      e.paidAt = now();
+      e.method = cleanMethod(method);
+    }
+    changed(phone);
+    return { settled: open.length, sum: sum(open), debtor: debtorOf(phone, key) };
+  }
+
+  // ויתור על עמלה אחת (on=false מחזיר אותה לחוב)
+  function waiveFee(phone, key, on = true) {
+    const e = (state.drivers[phone]?.fees || []).find((x) => x.key === String(key) && !x.cancelled);
+    if (!e) throw new PublishError(404, "העמלה לא נמצאה");
+    e.waived = Boolean(on);
+    if (on) e.paidAt = 0;
+    changed(phone);
+    return { debtor: debtorOf(phone, personKey(e)), fees: feesOf(phone) };
+  }
+
+  // תזכורת אחת לאדם: נסיעה אחת, או כמה נסיעות עם סך הכול
+  function reminderText(phone, e, all = [e]) {
+    const s = getSettings(phone);
+    const name = e.name && e.name !== "נהג" ? ` ${e.name}` : "";
+    let text;
+    if (all.length > 1) {
+      text = `היי${name} 🙂\nרק תזכורת קטנה על העמלות מהנסיעות:`;
+      text += all.map((x) => `\n• ${x.route || "נסיעה"} (${x.jobId}): ${money(x.amount)}`).join("");
+      text += `\n💰 *סך הכול: ${money(sum(all))}*`;
+    } else {
+      text = `היי${name} 🙂\nרק תזכורת קטנה על העמלה מהנסיעה:`;
+      if (e.route) text += `\n🚕 ${e.route}`;
+      text += `\n🆔 נסיעה מספר ${e.jobId}`;
+      text += `\n💰 *${money(e.amount)}*`;
+    }
+    const ways = PAY_METHODS.filter(([key]) => s.pay[key]).map(([key, label]) => `• ${label}: ${s.pay[key]}`);
+    if (ways.length) text += `\n\n💳 *לתשלום:*\n${ways.join("\n")}`;
+    text += `\n📸 אחרי ההעברה, שלח לי צילום מסך`;
+    text += `\n\nאם כבר העברת, תודה רבה ותתעלם מההודעה 🙏`;
+    return text;
+  }
+
+  async function sendReminder(phone, sock, e, all = [e]) {
+    const target = e.phone ? `${e.phone}@s.whatsapp.net` : e.jid;
+    await sock.sendMessage(target, { text: reminderText(phone, e, all) });
+    for (const x of all) {
+      x.reminders = (x.reminders || 0) + 1;
+      x.remindedAt = now();
+    }
+  }
+
+  // כל העמלות הפתוחות של אותו אדם (לתזכורת מרוכזת)
+  const openOfPerson = (phone, e) => (state.drivers[phone]?.fees || [])
+    .filter((x) => activeFee(x) && !x.paidAt && personKey(x) === personKey(e)).sort((a, b) => a.at - b.at);
+
+  // תזכורת לנהג אחד על כל החוב שלו
+  async function remindDebtor(phone, key) {
+    const open = personFees(phone, key).filter((e) => activeFee(e) && !e.paidAt).sort((a, b) => a.at - b.at);
+    if (!open.length) throw new PublishError(409, "אין לו חוב פתוח");
+    const e = open.at(-1);
+    if (!e.phone && !e.jid) throw new PublishError(409, "אין מספר שלו. פנה אליו בקבוצה.");
+    if (open.some((x) => now() - (x.remindedAt || 0) < REMIND_GAP_MS) || !open.some(canRemind)) {
+      throw new PublishError(429, "כבר הזכרת לו ב-12 השעות האחרונות. עדיף לחכות קצת 🙂");
+    }
+    const sock = getSock(phone);
+    if (!sock) throw new PublishError(409, "הוואטסאפ שלך לא מחובר כרגע");
+    await sendReminder(phone, sock, e, open);
+    changed(phone);
+    return { text: reminderText(phone, e, open), debtor: debtorOf(phone, key), fees: feesOf(phone) };
+  }
+
+  // תזכורת עדינה מהוואטסאפ שלך, למי שלא שילם
+  async function remindFee(phone, key) {
+    const e = findFee(phone, key);
+    if (e.paidAt) throw new PublishError(409, `${e.name} כבר סומן ששילם`);
+    if (!e.phone && !e.jid) throw new PublishError(409, "אין מספר שלו. פנה אליו בקבוצה.");
+    if (!canRemind(e)) throw new PublishError(429, "כבר הזכרת לו ב-12 השעות האחרונות. עדיף לחכות קצת 🙂");
+    const sock = getSock(phone);
+    if (!sock) throw new PublishError(409, "הוואטסאפ שלך לא מחובר כרגע");
+    const all = openOfPerson(phone, e);
+    await sendReminder(phone, sock, e, all.length ? all : [e]);
+    changed(phone);
+    return { fees: feesOf(phone), text: reminderText(phone, e, all.length ? all : [e]) };
+  }
+
+  // תזכורת לכל מי שלא שילם (מי שקיבל תזכורת ב-12 השעות האחרונות מדולג). olderThanDays: רק עמלות ותיקות
+  async function remindAll(phone, { olderThanDays = 0, auto = false } = {}) {
+    const minAge = olderThanDays * 24 * 60 * 60 * 1000;
+    // הודעה אחת לכל אדם, עם כל מה שפתוח אצלו
+    const seen = new Set();
+    const due = (state.drivers[phone]?.fees || [])
+      .filter((e) => canRemind(e) && now() - e.at >= minAge && (!auto || !e.reminders))
+      .filter((e) => !openOfPerson(phone, e).some((x) => now() - (x.remindedAt || 0) < REMIND_GAP_MS))
+      .reverse()
+      .filter((e) => !seen.has(personKey(e)) && seen.add(personKey(e)))
+      .slice(0, 20);
+    if (!due.length) return { sent: 0, failed: 0, fees: feesOf(phone) };
+    const sock = getSock(phone);
+    if (!sock) throw new PublishError(409, "הוואטסאפ שלך לא מחובר כרגע");
+    let sent = 0;
+    let failed = 0;
+    for (const [i, e] of due.entries()) {
+      if (i) await sleep(1500 + Math.floor(random() * 1500));
+      try {
+        const all = auto ? [e] : openOfPerson(phone, e);
+        await sendReminder(phone, sock, e, all.length ? all : [e]);
+        if (auto) e.autoReminded = true;
+        sent++;
+      } catch (err) {
+        failed++;
+        onError(err);
+      }
+    }
+    changed(phone);
+    return { sent, failed, fees: feesOf(phone) };
+  }
+
+  // פעם ביום (index.js): נהגים שהפעילו תזכורת אוטומטית. כל עמלה מקבלת לכל היותר תזכורת אוטומטית אחת,
+  // ורק אם עוד לא שלחת לו תזכורת בעצמך. נהג שהוואטסאפ שלו לא מחובר מדולג
+  async function autoRemindTick() {
+    const out = [];
+    for (const phone of Object.keys(state.drivers || {})) {
+      const days = getSettings(phone).remindDays;
+      if (!days || !getSock(phone)) continue;
+      try {
+        const { sent } = await remindAll(phone, { olderThanDays: days, auto: true });
+        if (sent) out.push({ phone, sent });
+      } catch (err) {
+        onError(err);
+      }
+    }
+    return out;
   }
 
   // "נ" לשאר המבקשים: הנסיעה כבר נתפסה. לכל מי שביקש חוץ ממי שקיבל / ביצע, פעם אחת לכל מבקש.
@@ -1314,6 +1667,11 @@ export function createRidePublisher({
     defaultTemplate,
     templateFields: FIELDS,
     contactOf, sharedGroups, sendTaken,
+    feesOf, feeMonth, previousMonth, feeReceipt,
+    debtorsOf, debtorOf, settleDebtor, waiveFee, remindDebtor, paidMethods: PAID_METHODS,
+    // נהגים שיש להם עמלות רשומות (לסיכום החודשי)
+    feeDrivers: () => Object.keys(state.drivers || {}).filter((p) => state.drivers[p]?.fees?.length), markFeePaid, remindFee, remindAll, autoRemindTick,
+    feeReminderText: (phone, key) => reminderText(phone, findFee(phone, key)),
     jobs: jobsOf, job: (phone, id) => publicJob(findJob(phone, id)),
     statsFor,
     isOwnPublished, repliesToMine, noteGroupText, onGroupMessage, onPrivateMessage,

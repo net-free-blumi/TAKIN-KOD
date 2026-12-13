@@ -217,7 +217,7 @@ try {
   // ---------- חיפושים ----------
   r = await type(DRIVER, "תפריט");
   const menuIds = ids(r);
-  check("בתפריט אין כפתורי נסיעות", !menuIds.some((id) => /פנוי|^פ /.test(id)) && menuIds.length === 9 && menuIds.includes("הפצה") && menuIds.includes("אפליקציה"), menuIds.join()); // כולל הפצה, ההפצות שלי ורשימות הפצה
+  check("בתפריט אין כפתורי נסיעות", !menuIds.some((id) => /פנוי|^פ /.test(id)) && menuIds.length === 10 && menuIds.includes("עמלות") && menuIds.includes("הפצה") && menuIds.includes("אפליקציה"), menuIds.join()); // כולל הפצה, ההפצות שלי, רשימות הפצה ועמלות (10 = המקסימום ברשימה בוואטסאפ)
   r = await type(DRIVER, "פנוי שמש");
   check("חיפוש בהקלדה", um.getUserSearch(DRIVER).active && ids(r).includes("תפוס"));
   r = await type(DRIVER, "פנוי ים");
@@ -747,6 +747,52 @@ try {
     r = await type(DRIVER, `שלח תודה ${jobId} 2 עמלה 15`);
     const manual = driverOut.slice(beforeManual);
     check("הפצה: עמלה ידנית מהבוט", manual.length === 1 && /עמלה: 15 ₪/.test(manual[0].content.text) && !/10%/.test(manual[0].content.text), JSON.stringify(manual));
+    // מעקב עמלות: מי שילם ומי לא, סימון, תזכורת וסיכום חודשי
+    r = await type(DRIVER, "עמלות");
+    check("עמלות: מי לא שילם, עם כפתור שילם", /לא שילמו \(1\) · 15 ₪/.test(textOf(r)) && /יוסי/.test(textOf(r)) && ids(r).includes(`שולמה עמלה ${jobId} 2`), textOf(r) + ids(r).join());
+    const beforeRemind = driverOut.length;
+    r = await type(DRIVER, `תזכורת עמלה ${jobId} 2`);
+    check("עמלות: תזכורת לא מיד אחרי התודה", /12 השעות/.test(textOf(r)) && driverOut.length === beforeRemind, textOf(r));
+    r = await tap(DRIVER, `שולמה עמלה ${jobId} 2`);
+    check("עמלות: סימון ששילם", /כולם שילמו/.test(textOf(r)) && /שילמו לאחרונה:\* יוסי 15 ₪/.test(textOf(r)), textOf(r));
+    r = await type(DRIVER, "סיכום עמלות");
+    check("עמלות: סיכום חודשי", /הרווחת מהפצות: 15 ₪/.test(textOf(r)) && /שולם: 15 ₪/.test(textOf(r)), textOf(r));
+    r = await type(DRIVER, `לא שולמה עמלה ${jobId} 2`);
+    check("עמלות: ביטול סימון", /לא שילמו \(1\)/.test(textOf(r)), textOf(r));
+    // מי שחייב שלח תמונה לנהג בפרטי (אולי אישור העברה): הודעה מיוחדת בבוט עם כפתור שילם
+    mark = out.length;
+    await bot.__handle(dsock, { messages: [{
+      key: { remoteJid: "972533333333@s.whatsapp.net", id: "IMG1", fromMe: false },
+      pushName: "יוסי", messageTimestamp: Math.floor(Date.now() / 1000),
+      message: { imageMessage: { mimetype: "image/jpeg" } },
+    }] }, { isMainBot: false, driverPhone: DRIVER });
+    await sleep(200);
+    r = out.slice(mark);
+    check("עמלות: תמונה ממי שחייב - הודעה מיוחדת עם כפתור שילם", r.some((x) => x.jid.startsWith(DRIVER) && /📸💰/.test(x.text) && /אישור העברה/.test(x.text)) && ids(r).includes(`שולמה עמלה ${jobId} 2`), textOf(r) + ids(r).join());
+    mark = out.length;
+    await bot.__handle(dsock, { messages: [{
+      key: { remoteJid: "972544444449@s.whatsapp.net", id: "IMG2", fromMe: false },
+      pushName: "זר", messageTimestamp: Math.floor(Date.now() / 1000),
+      message: { imageMessage: { mimetype: "image/jpeg" } },
+    }] }, { isMainBot: false, driverPhone: DRIVER });
+    await sleep(200);
+    check("עמלות: בקשה לצילום מסך בהודעת התודה", /שלח לי צילום מסך/.test(thanks[0]?.content.text || ""), thanks[0]?.content.text);
+    check("עמלות: תמונה ממי שלא חייב - בלי הודעה", !out.slice(mark).some((x) => /📸💰/.test(x.text)), textOf(out.slice(mark)));
+    // חובות לפי נהג
+    r = await type(DRIVER, "חובות");
+    check("חובות: רשימה לפי נהג", /חובות לפי נהג/.test(textOf(r)) && /1 חייבים לך 15 ₪/.test(textOf(r)) && ids(r).includes("חוב 0533333333"), textOf(r) + ids(r).join());
+    r = await tap(DRIVER, "חוב 0533333333");
+    check("חובות: כרטיס נהג עם כפתור סגירה", /חייב 15 ₪/.test(textOf(r)) && ids(r).includes("סגור חוב 0533333333"), textOf(r) + ids(r).join());
+    r = await type(DRIVER, "סגור חוב 053-333-3333 ביט");
+    check("חובות: סגירת חוב עם אמצעי תשלום", /החוב של .* נסגר/.test(textOf(r)) && /אין חוב פתוח/.test(textOf(r)) && /שולם בביט/.test(textOf(r)), textOf(r));
+    r = await type(DRIVER, `ויתור עמלה ${jobId} 2`);
+    check("חובות: ויתור על עמלה", /ויתרת על העמלה/.test(textOf(r)) && /🎁 ויתרת/.test(textOf(r)), textOf(r));
+    r = await type(DRIVER, `בטל ויתור ${jobId} 2`);
+    check("חובות: ביטול ויתור מחזיר לחוב", /חייב 15 ₪/.test(textOf(r)), textOf(r));
+    r = await type(DRIVER, "תזכורת אוטומטית 3");
+    check("עמלות: תזכורת אוטומטית", /פועלת/.test(textOf(r)) && /3 ימים/.test(textOf(r)), textOf(r));
+    r = await type(DRIVER, "תזכורת אוטומטית כבוי");
+    check("עמלות: כיבוי תזכורת אוטומטית", /כבויה/.test(textOf(r)), textOf(r));
 
     // מישהו כתב לנהג בפרטי, עם ציטוט ההודעה בקבוצה ("השב בפרטי")
     mark = out.length;

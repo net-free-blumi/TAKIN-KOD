@@ -602,6 +602,8 @@ export function createDriverApp({
       // לעריכת ההודעה: נקודת התחלה עם שדות, ורשימת השדות
       defaultTemplate: p.defaultTemplate(phone),
       templateFields: p.templateFields,
+      // מעקב עמלות (בלי הרשימות המלאות, שנטענות במסך העמלות)
+      fees: p.feesOf ? (({ unpaidCount, unpaidSum, month }) => ({ unpaidCount, unpaidSum, month }))(p.feesOf(phone)) : null,
     };
   }
 
@@ -1046,6 +1048,21 @@ export function createDriverApp({
     "POST /publish/thanks": ({ device, body }) => viaPublisher(async (p) => ({
       job: await p.sendThanks(device.phone, String(body.id ?? ""), Number(body.n), { price: body.price, fee: body.fee }),
     })),
+    // מעקב עמלות: מי שילם ומי לא, תזכורת עדינה, סיכום חודשי
+    "GET /publish/fees": ({ device }) => viaPublisher((p) => ({ fees: p.feesOf(device.phone) })),
+    "POST /publish/fees/paid": ({ device, body }) => viaPublisher((p) => ({ fees: p.markFeePaid(device.phone, String(body.key ?? ""), body.paid !== false, String(body.method ?? "")) })),
+    // חובות לפי נהג: רשימה, נהג אחד, סגירת חוב, תזכורת מרוכזת, ויתור
+    "GET /publish/debtors": ({ device }) => viaPublisher((p) => ({ debtors: p.debtorsOf(device.phone) })),
+    "POST /publish/debtor": ({ device, body }) => viaPublisher((p) => ({ debtor: p.debtorOf(device.phone, String(body.key ?? "")) })),
+    "POST /publish/debtor/settle": ({ device, body }) => viaPublisher((p) => p.settleDebtor(device.phone, String(body.key ?? ""), String(body.method ?? ""))),
+    "POST /publish/debtor/remind": ({ device, body }) => viaPublisher(async (p) => p.remindDebtor(device.phone, String(body.key ?? ""))),
+    "POST /publish/fees/waive": ({ device, body }) => viaPublisher((p) => p.waiveFee(device.phone, String(body.key ?? ""), body.on !== false)),
+    "POST /publish/fees/remind": ({ device, body }) => viaPublisher(async (p) => p.remindFee(device.phone, String(body.key ?? ""))),
+    "POST /publish/fees/remind-all": ({ device }) => viaPublisher((p) => p.remindAll(device.phone)),
+    "POST /publish/fees/auto": ({ device, body }) => viaPublisher((p) => {
+      p.setSettings(device.phone, { remindDays: Number(body.days) || 0 });
+      return { fees: p.feesOf(device.phone) };
+    }),
     // סגירה בלי תשלום ובלי הודעה
     "POST /publish/close": ({ device, body }) => viaPublisher((p) => ({ job: p.close(device.phone, String(body.id ?? "")) })),
     "POST /publish/price": ({ device, body }) => viaPublisher((p) => ({ job: p.setPrice(device.phone, String(body.id ?? ""), body.price) })),
