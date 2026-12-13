@@ -1180,7 +1180,8 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
   function finishDialog(ride) {
     const price = h('input', { id: 'price', className: 'number', type: 'number', inputMode: 'decimal', value: (ride.checked || ride.status === 'done' ? ride.price : null) ?? '' });
     price.setAttribute('aria-label', 'מחיר');
-    const fee = log.feePicker(ride, () => price.value);
+    // התותים נשאלו כבר ב"קיבלתי": כאן רק מוצג כמה יורד, עם "שנה" למי שרוצה
+    const fee = log.feePicker(ride, () => price.value, { compact: true });
     price.addEventListener('input', fee.refresh);
     sheet(
       h('h2', null, 'כמה קיבלת על הנסיעה?'),

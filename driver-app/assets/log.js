@@ -35,8 +35,10 @@ window.createLog = function createLog(ctx) {
   }
 
   // בורר העמלה, לשאלה אחרי "קיבלתי", ל"סיימתי" ולעריכה. price() = המחיר הנוכחי בטופס
-  function feePicker(ride, price = () => ride?.price) {
+  // compact: כשהעמלה כבר נקבעה ב"קיבלתי", רק מציגים אותה (עם "שנה"), בלי לשאול שוב
+  function feePicker(ride, price = () => ride?.price, { compact = false } = {}) {
     const fee = ride?.fee;
+    let collapsed = compact && !!fee;
     let mode = fee?.none ? 'none' : fee?.amount ? 'amount' : 'pct';
     let pct = fee?.pct || defaultPct();
     let amount = fee?.amount ?? '';
@@ -55,6 +57,14 @@ window.createLog = function createLog(ctx) {
     }
 
     function draw() {
+      if (collapsed) {
+        const change = h('button', { type: 'button', className: 'link fee-change' }, 'שנה');
+        change.onclick = () => { collapsed = false; draw(); };
+        const label = mode === 'none' ? 'בלי עמלה' : mode === 'amount' ? `${money(amount)} לסדרן` : `${pct}% לסדרן`;
+        box.replaceChildren(h('div', { className: 'fee-summary' }, h('span', null, `✂️ תותים: ${label}`), change), preview);
+        refresh();
+        return;
+      }
       const rows = [h('label', null, '✂️ תותים לסדרן'), segments(FEE_MODES, mode, (value) => { mode = value; draw(); })];
       if (mode === 'pct') {
         const field = h('input', { className: 'number', type: 'number', inputMode: 'decimal', value: pct, min: 0, max: 100 });

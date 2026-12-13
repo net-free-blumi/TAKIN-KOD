@@ -763,3 +763,5 @@ button.tg-button.busy { opacity: .5; }
 .tg-approved strong { color: #1f9d5b; font-size: 1.05rem; }
 .tg-approved span { font-size: .85rem; }
 button.tg-approved-go { margin-top: 4px; min-height: 42px; border: 0; border-radius: 8px; background: #1f7a5c; color: #fff; font-weight: bold; display: flex; align-items: center; justify-content: center; gap: 4px; }
+.fee-summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: bold; }
+.fee-summary .fee-change { width: auto; padding: 4px 8px; }
