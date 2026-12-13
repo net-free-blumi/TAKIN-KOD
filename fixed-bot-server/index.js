@@ -3202,6 +3202,47 @@ async function handlePublishCommand(sock, jid, rawPhone, text, norm) {
       await reply(ui.publishArchivedCard());
       return true;
     }
+    // ---------- מעקב עמלות: מי שילם ומי לא, תזכורת עדינה, סיכום חודשי ----------
+    if (["עמלות", "מעקב עמלות", "מי שילם", "מי לא שילם", "חובות"].includes(norm)) {
+      await reply(ui.feesCard({ fees: publisher.feesOf(phone) }));
+      return true;
+    }
+    if ((m = norm.match(/^(שולמה עמלה|לא שולמה עמלה) (\d{4,}) (\d+)$/))) {
+      await reply(ui.feesCard({ fees: publisher.markFeePaid(phone, `${m[2]}:${Number(m[3])}`, m[1] === "שולמה עמלה") }));
+      return true;
+    }
+    if ((m = norm.match(/^תזכורת עמלה (\d{4,}) (\d+)$/))) {
+      const key = `${m[1]}:${Number(m[2])}`;
+      const { fees, text: sentText } = await publisher.remindFee(phone, key);
+      const name = [...fees.unpaid, ...fees.paid].find((e) => e.key === key)?.name || "נהג";
+      await reply(ui.feeReminderSentCard({ name, text: sentText }));
+      return true;
+    }
+    if (norm === "תזכורת לכולם" || norm === "תזכורת עמלות") {
+      await reply(ui.feeRemindAllCard(await publisher.remindAll(phone)));
+      return true;
+    }
+    if (["סיכום עמלות", "סיכום חודשי", "עמלות החודש", "רווחים"].includes(norm)) {
+      const fees = publisher.feesOf(phone);
+      await reply(ui.feeMonthCard({ month: fees.month, previous: fees.previous }));
+      return true;
+    }
+    if (["סיכום עמלות קודם", "עמלות חודש שעבר", "סיכום חודש שעבר"].includes(norm)) {
+      const fees = publisher.feesOf(phone);
+      await reply(ui.feeMonthCard({ month: fees.previous }));
+      return true;
+    }
+    if ((m = norm.match(/^תזכורת אוטומטית(?: (\d{1,2}|כבוי|כבויה|בטל|לא))?(?: ימים)?$/))) {
+      if (m[1]) publisher.setSettings(phone, { remindDays: /^\d+$/.test(m[1]) ? Number(m[1]) : 0 });
+      const days = publisher.getSettings(phone).remindDays;
+      await reply({
+        text: days
+          ? `⏰ *תזכורת אוטומטית פועלת.*\nמי שלא שילם ${days} ימים אחרי הודעת התודה יקבל ממך תזכורת עדינה אחת (בבוקר, מהוואטסאפ שלך). מי שכבר הזכרת לו בעצמך לא יקבל.\nלכבות: *תזכורת אוטומטית כבוי*`
+          : `⏰ *תזכורת אוטומטית כבויה.*\nתזכורת נשלחת רק כשאתה מבקש (*עמלות*).\nלהפעיל: *תזכורת אוטומטית 3* (אחרי 3 ימים בלי תשלום).`,
+        buttons: [{ id: "עמלות", text: "💰 עמלות" }],
+      });
+      return true;
+    }
     // הגדרות העמלה והודעת התודה
     const settingsCard = () => ui.publishSettingsCard({ settings: publisher.getSettings(phone), preview: publisher.previewThanks(phone) });
     if (norm === "הגדרות הפצה" || norm === "עמלה" || norm === "תשלום ועמלה" || norm === "תשלומים") {
@@ -3960,6 +4001,41 @@ cron.schedule("0 9 * * 0", async () => {
     await new Promise((r) => setTimeout(r, 1500));
   }
   recordEvent("system", `סיכום שבועי נשלח ל-${sent} נהגים`);
+}, { timezone: "Asia/Jerusalem" });
+
+// עמלות הפצה: תזכורת אוטומטית (רק למי שהפעיל, פעם אחת לכל עמלה) כל יום ב-11:00
+cron.schedule("0 11 * * *", async () => {
+  try {
+    const out = await publisher.autoRemindTick();
+    const total = out.reduce((a, x) => a + x.sent, 0);
+    for (const { phone, sent } of out) {
+      sendToDriver(phone, { text: `🔔 שלחתי תזכורת עדינה על עמלה ל-${sent} נהגים שלא שילמו.\nלרשימה: *עמלות*` }).catch(() => {});
+    }
+    if (total) recordEvent("system", `תזכורות עמלה אוטומטיות: ${total}`);
+  } catch (err) {
+    recordError("fee_remind", err);
+  }
+}, { timezone: "Asia/Jerusalem" });
+
+// סיכום עמלות חודשי: ב-1 לחודש ב-9:30, על החודש שהסתיים. רק לנהגים שהיו להם עמלות
+cron.schedule("30 9 1 * *", async () => {
+  if (!getMainBotStatus().connected) return;
+  let sent = 0;
+  for (const phone of publisher.feeDrivers()) {
+    try {
+      if (billing.isBlocked(phone)) continue;
+      const fees = publisher.feesOf(phone);
+      if (!fees.previous.count && !fees.unpaidCount) continue;
+      let text = ui.feeMonthText(fees.previous, { title: `סיכום העמלות שלך · ${ui.monthName(fees.previous.month)}` });
+      if (fees.unpaidCount) text += `\n\n⏳ *סך הכול לא שולם:* ${fees.unpaidSum} ₪ (${fees.unpaidCount})`;
+      await sendToDriver(phone, { text, buttons: [{ id: "עמלות", text: "💰 מי שילם" }] });
+      sent++;
+    } catch (e) {
+      console.error(`סיכום עמלות ל-${phone} נכשל:`, e.message);
+    }
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+  recordEvent("system", `סיכום עמלות חודשי נשלח ל-${sent} נהגים`);
 }, { timezone: "Asia/Jerusalem" });
 
 // ==========================================

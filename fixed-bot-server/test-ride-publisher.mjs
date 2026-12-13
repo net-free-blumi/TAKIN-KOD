@@ -1036,6 +1036,114 @@ test("נ לשאר: לכל המבקשים חוץ ממי שקיבל, פעם אחת
   }
 });
 
+test("מעקב עמלות: נרשם בתודה, שילם / לא שילם, תזכורת עדינה, סיכום חודשי, בסוף לא", async () => {
+  let clock = Date.UTC(2026, 11, 10, 10, 0, 0);
+  const DAY = 24 * 60 * 60 * 1000;
+  const sent = [];
+  let connected = true;
+  const pub = createRidePublisher({
+    getSock: () => (connected ? { sendMessage: async (jid, content) => { sent.push({ jid, text: content.text }); return { key: { id: `M${sent.length}` } }; } } : null),
+    now: () => clock, sleep: async () => {}, notify: () => {}, onError: (e) => { throw e; },
+  });
+  pub.setList(PHONE, 1, [G(1)]);
+  pub.setSettings(PHONE, { fee: 10, pay: { bit: "050-1234567" } });
+  const ride = async (text, who, name) => {
+    const job = pub.start(PHONE, { text });
+    await tick();
+    pub.onGroupMessage(PHONE, { ...reply(job.groups.length ? pub._state.jobs.at(-1).groups[0].msgId : "", { name, participant: `${who}@lid` }), groupJid: G(1).id, senderPhone: who });
+    await pub.give(PHONE, job.id, 1);
+    pub.setOutcome(PHONE, job.id, 1, "done");
+    return job;
+  };
+  const a = await ride("שמש ים 180\nריש לקיש 12", "972533333331", "יוסי");
+  await pub.sendThanks(PHONE, a.id, 1);
+  clock += 60 * 60 * 1000;
+  const b = await ride("רמה ג לירושלים 150", "972533333332", "דוד");
+  await pub.sendThanks(PHONE, b.id, 1, { fee: 15 });
+  // בלי עמלה (0) לא נרשם
+  const c = await ride("רמה א לבני ברק", "972533333333", "משה");
+  await pub.sendThanks(PHONE, c.id, 1, { fee: 0 });
+
+  let f = pub.feesOf(PHONE);
+  assert.equal(f.unpaidCount, 2);
+  assert.equal(f.unpaidSum, 25);
+  assert.deepEqual(f.unpaid.map((e) => e.name), ["דוד", "יוסי"], "החדש למעלה");
+  assert.equal(f.unpaid[1].route, "שמש ים 180");
+  assert.equal(f.month.month, "2026-12");
+  assert.equal(f.month.total, 25);
+
+  // תזכורת: לא מיד אחרי התודה (12 שעות)
+  await assert.rejects(() => pub.remindFee(PHONE, f.unpaid[1].key), /12 השעות/);
+  clock += 13 * 60 * 60 * 1000;
+  sent.length = 0;
+  const out = await pub.remindFee(PHONE, `${a.id}:1`);
+  assert.equal(sent[0].jid, "972533333331@s.whatsapp.net");
+  assert.match(sent[0].text, /היי יוסי 🙂/);
+  assert.match(sent[0].text, /תזכורת קטנה/);
+  assert.match(sent[0].text, /10 ₪/);
+  assert.match(sent[0].text, /ביט: 050-1234567/);
+  assert.match(sent[0].text, new RegExp(`נסיעה מספר ${a.id}`));
+  assert.match(sent[0].text, /אם כבר העברת/);
+  assert.equal(out.fees.unpaid.find((e) => e.name === "יוסי").reminders, 1);
+  await assert.rejects(() => pub.remindFee(PHONE, `${a.id}:1`), /12 השעות/, "לא פעמיים ברצף");
+
+  // תזכורת לכולם: רק מי שלא קיבל ב-12 השעות האחרונות
+  sent.length = 0;
+  const all = await pub.remindAll(PHONE);
+  assert.equal(all.sent, 1);
+  assert.equal(sent[0].jid, "972533333332@s.whatsapp.net");
+
+  // שילם
+  f = pub.markFeePaid(PHONE, `${b.id}:1`);
+  assert.equal(f.unpaidCount, 1);
+  assert.equal(f.paid[0].name, "דוד");
+  assert.equal(f.month.paidSum, 15);
+  assert.equal(f.month.unpaidSum, 10);
+  assert.equal(pub.job(PHONE, b.id).requesters[0].feePaid, true);
+  await assert.rejects(() => pub.remindFee(PHONE, `${b.id}:1`), /כבר סומן ששילם/);
+  f = pub.markFeePaid(PHONE, `${b.id}:1`, false);
+  assert.equal(f.unpaidCount, 2);
+  pub.markFeePaid(PHONE, `${b.id}:1`);
+
+  // בסוף לא אחרי תודה: העמלה יוצאת מהחשבון, ביצע מחזיר אותה
+  pub.setOutcome(PHONE, a.id, 1, "cancelled");
+  assert.equal(pub.feesOf(PHONE).unpaidCount, 0);
+  assert.equal(pub.feesOf(PHONE).month.total, 15);
+  pub.setOutcome(PHONE, a.id, 1, "done");
+  assert.equal(pub.feesOf(PHONE).unpaidCount, 1);
+
+  // תזכורת אוטומטית: כבויה כברירת מחדל, ואחרי שמפעילים - פעם אחת בלבד, ורק למי שלא הזכרת לו
+  assert.equal(pub.getSettings(PHONE).remindDays, 0);
+  assert.throws(() => pub.setSettings(PHONE, { remindDays: 30 }), /בין 1 ל-14/);
+  pub.setSettings(PHONE, { remindDays: 2 });
+  const d = await ride("גבעת שאול לרמה ד", "972533333334", "אבי");
+  await pub.sendThanks(PHONE, d.id, 1);
+  sent.length = 0;
+  assert.deepEqual(await pub.autoRemindTick(), [], "עוד לא עברו יומיים");
+  clock += 2 * DAY + 1000;
+  connected = false;
+  assert.deepEqual(await pub.autoRemindTick(), [], "וואטסאפ לא מחובר: מדלגים");
+  connected = true;
+  const tickOut = await pub.autoRemindTick();
+  assert.deepEqual(tickOut, [{ phone: PHONE, sent: 1 }], "יוסי כבר קיבל תזכורת ממך, רק אבי");
+  assert.equal(sent[0].jid, "972533333334@s.whatsapp.net");
+  clock += 3 * DAY;
+  assert.deepEqual(await pub.autoRemindTick(), [], "אוטומטית רק פעם אחת");
+
+  // חודש חדש: החודש הקודם בסיכום
+  clock = Date.UTC(2027, 0, 2, 10, 0, 0);
+  f = pub.feesOf(PHONE);
+  assert.equal(f.month.month, "2027-01");
+  assert.equal(f.month.count, 0);
+  assert.equal(f.previous.month, "2026-12");
+  assert.equal(f.previous.total, 35);
+  assert.equal(f.previous.paidSum, 15);
+  assert.equal(f.previous.top[0].name, "דוד");
+  assert.equal(f.previous.publish.done, 4);
+  assert.equal(pub.previousMonth("2027-01"), "2026-12");
+  assert.equal(f.unpaidCount, 2, "חובות ישנים נשארים ברשימה");
+});
+
 for (const [name, fn] of tests) {
   try {
     await fn();

@@ -217,7 +217,7 @@ try {
   // ---------- חיפושים ----------
   r = await type(DRIVER, "תפריט");
   const menuIds = ids(r);
-  check("בתפריט אין כפתורי נסיעות", !menuIds.some((id) => /פנוי|^פ /.test(id)) && menuIds.length === 9 && menuIds.includes("הפצה") && menuIds.includes("אפליקציה"), menuIds.join()); // כולל הפצה, ההפצות שלי ורשימות הפצה
+  check("בתפריט אין כפתורי נסיעות", !menuIds.some((id) => /פנוי|^פ /.test(id)) && menuIds.length === 10 && menuIds.includes("עמלות") && menuIds.includes("הפצה") && menuIds.includes("אפליקציה"), menuIds.join()); // כולל הפצה, ההפצות שלי, רשימות הפצה ועמלות (10 = המקסימום ברשימה בוואטסאפ)
   r = await type(DRIVER, "פנוי שמש");
   check("חיפוש בהקלדה", um.getUserSearch(DRIVER).active && ids(r).includes("תפוס"));
   r = await type(DRIVER, "פנוי ים");
@@ -747,6 +747,22 @@ try {
     r = await type(DRIVER, `שלח תודה ${jobId} 2 עמלה 15`);
     const manual = driverOut.slice(beforeManual);
     check("הפצה: עמלה ידנית מהבוט", manual.length === 1 && /עמלה: 15 ₪/.test(manual[0].content.text) && !/10%/.test(manual[0].content.text), JSON.stringify(manual));
+    // מעקב עמלות: מי שילם ומי לא, סימון, תזכורת וסיכום חודשי
+    r = await type(DRIVER, "עמלות");
+    check("עמלות: מי לא שילם, עם כפתור שילם", /לא שילמו \(1\) · 15 ₪/.test(textOf(r)) && /יוסי/.test(textOf(r)) && ids(r).includes(`שולמה עמלה ${jobId} 2`), textOf(r) + ids(r).join());
+    const beforeRemind = driverOut.length;
+    r = await type(DRIVER, `תזכורת עמלה ${jobId} 2`);
+    check("עמלות: תזכורת לא מיד אחרי התודה", /12 השעות/.test(textOf(r)) && driverOut.length === beforeRemind, textOf(r));
+    r = await tap(DRIVER, `שולמה עמלה ${jobId} 2`);
+    check("עמלות: סימון ששילם", /כולם שילמו/.test(textOf(r)) && /שילמו לאחרונה:\* יוסי 15 ₪/.test(textOf(r)), textOf(r));
+    r = await type(DRIVER, "סיכום עמלות");
+    check("עמלות: סיכום חודשי", /הרווחת מהפצות: 15 ₪/.test(textOf(r)) && /שולם: 15 ₪/.test(textOf(r)), textOf(r));
+    r = await type(DRIVER, `לא שולמה עמלה ${jobId} 2`);
+    check("עמלות: ביטול סימון", /לא שילמו \(1\)/.test(textOf(r)), textOf(r));
+    r = await type(DRIVER, "תזכורת אוטומטית 3");
+    check("עמלות: תזכורת אוטומטית", /פועלת/.test(textOf(r)) && /3 ימים/.test(textOf(r)), textOf(r));
+    r = await type(DRIVER, "תזכורת אוטומטית כבוי");
+    check("עמלות: כיבוי תזכורת אוטומטית", /כבויה/.test(textOf(r)), textOf(r));
 
     // מישהו כתב לנהג בפרטי, עם ציטוט ההודעה בקבוצה ("השב בפרטי")
     mark = out.length;

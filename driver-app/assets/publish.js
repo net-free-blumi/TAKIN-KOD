@@ -184,6 +184,12 @@ window.createPublish = function createPublish(ctx) {
       tools.push(button(job.fee ? `💰 תודה ועמלה ${job.fee} ₪` : '💰 שלח תודה', () => thanksSheet(job, r), 'primary'));
       tools.push(button('🔒 בלי תשלום', () => closeJobSheet(job)));
     }
+    // אחרי תודה עם עמלה: סימון ששילם (או ביטול הסימון)
+    if (r.thanked && r.paidFee && r.status === 'done') {
+      tools.push(r.feePaid
+        ? button('↩️ לא שילם', () => act('/publish/fees/paid', { key: `${job.id}:${r.n}`, paid: false }, 'הסימון בוטל'))
+        : button(`✅ שילם ${r.paidFee} ₪`, () => act('/publish/fees/paid', { key: `${job.id}:${r.n}` }, `${r.name} שילם`), 'primary'));
+    }
     if (r.canChat) tools.push(button(icon('chat'), () => ctx.openPerson(job.id, r.n), 'more', `צ'אט עם ${r.name}`));
     if (r.phone) tools.push(button(icon('phone'), () => native.dial(local(r.phone)), 'more', `חייג ל${r.name}`));
     if (r.phone || r.canChat) tools.push(button('👥', () => sharedGroupsSheet(job, r), 'more', `הקבוצות המשותפות עם ${r.name}`));
@@ -192,7 +198,7 @@ window.createPublish = function createPublish(ctx) {
     return h('div', { className: `requester ${r.status || 'new'}` },
       h('div', { className: 'requester-head' },
         h('strong', null, r.name),
-        r.status ? h('span', { className: `req-state ${r.status}` }, REQ_STATUS[r.status] + (r.thanked ? ' · 💰' : '')) : null,
+        r.status ? h('span', { className: `req-state ${r.status}` }, REQ_STATUS[r.status] + (r.thanked ? (r.paidFee ? (r.feePaid ? ' · 💰 שילם' : ' · 💰 לא שילם עדיין') : ' · 💰') : '')) : null,
         r.takenSent ? h('span', { className: 'req-state' }, 'קיבל נ') : null),
       h('div', { className: 'muted' }, [r.phone ? local(r.phone) : '', where, ctx.clock(r.at)].filter(Boolean).join(' · ')),
       r.text ? h('div', { className: 'requester-text' }, `"${r.text}"`) : null,
@@ -539,6 +545,98 @@ window.createPublish = function createPublish(ctx) {
       button('ביטול', closeSheet, 'wide'));
   }
 
+  // ---------- מעקב עמלות: מי שילם ומי לא, תזכורת עדינה, סיכום חודשי ----------
+  const MONTHS = ['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'];
+  const monthName = (m) => {
+    const [y, mo] = String(m || '').split('-').map(Number);
+    return MONTHS[mo - 1] ? `${MONTHS[mo - 1]} ${y}` : '';
+  };
+  const shekel = (n) => `${Math.round((Number(n) || 0) * 100) / 100} ₪`;
+  const feeAgo = (days) => (days <= 0 ? 'היום' : days === 1 ? 'אתמול' : `לפני ${days} ימים`);
+
+  function feesSection() {
+    const f = data.fees;
+    if (!f) return null;
+    const m = f.month || {};
+    const line = m.count ? `${monthName(m.month)}: ${shekel(m.total)} מ-${m.count} נסיעות` : 'עוד אין עמלות החודש';
+    const owe = f.unpaidCount ? `⏳ ${f.unpaidCount} לא שילמו · ${shekel(f.unpaidSum)}` : '✅ כולם שילמו';
+    return h('section', { className: 'section' },
+      h('h2', null, '💰 עמלות'),
+      button([h('div', null, h('strong', null, line), h('span', null, owe)), icon('forward')], feesSheet, 'field'));
+  }
+
+  function monthBox(m, title) {
+    if (!m) return null;
+    const p = m.publish || {};
+    return h('div', { className: 'notice' },
+      h('strong', null, title || monthName(m.month)),
+      m.count
+        ? h('div', null, `💰 הרווחת ${shekel(m.total)} מ-${m.count} נסיעות`)
+        : h('div', null, 'לא היו עמלות'),
+      m.count ? h('div', null, `✅ שולם ${shekel(m.paidSum)}${m.unpaidCount ? ` · ⏳ לא שולם ${shekel(m.unpaidSum)}` : ''}`) : null,
+      p.published ? h('div', { className: 'muted' }, `📣 ${p.published} הפצות · 🙋 ${p.requesters} בקשות · ✅ ${p.done} בוצעו`) : null,
+      m.top?.length > 1 ? h('div', { className: 'muted' }, `🏆 ${m.top.slice(0, 3).map((t) => `${t.name} (${t.count})`).join(' · ')}`) : null);
+  }
+
+  async function feesSheet() {
+    const box = h('div');
+    let fees = (await api('GET', '/publish/fees')).fees;
+    const run = async (path, body, message) => {
+      const out = await api('POST', path, body);
+      fees = out.fees || fees;
+      if (message) toast(typeof message === 'function' ? message(out) : message);
+      draw();
+      load();
+    };
+    const feeRow = (e) => h('div', { className: `requester ${e.paid ? 'done' : 'new'}` },
+      h('div', { className: 'requester-head' },
+        h('strong', null, e.name),
+        h('span', { className: `req-state ${e.paid ? 'done' : ''}` }, `${shekel(e.amount)}${e.paid ? ' · שילם' : ''}`)),
+      h('div', { className: 'muted' }, [e.route, `נסיעה ${e.jobId}`, feeAgo(e.days),
+        e.reminders ? `🔔 ${e.reminders === 1 ? 'הוזכר' : `הוזכר ${e.reminders} פעמים`}` : ''].filter(Boolean).join(' · ')),
+      h('div', { className: 'actions' },
+        e.paid
+          ? button('↩️ לא שילם', () => run('/publish/fees/paid', { key: e.key, paid: false }, 'הסימון בוטל'))
+          : [
+            button('✅ שילם', () => run('/publish/fees/paid', { key: e.key }, `${e.name} שילם`), 'primary'),
+            e.canRemind
+              ? button('🔔 תזכורת', () => run('/publish/fees/remind', { key: e.key }, `נשלחה תזכורת ל${e.name}`))
+              : h('span', { className: 'muted' }, e.reminders ? 'הוזכר לאחרונה' : 'תזכורת אפשר אחרי 12 שעות'),
+          ],
+        e.phone ? button(icon('phone'), () => native.dial(local(e.phone)), 'more', `חייג ל${e.name}`) : null));
+    const draw = () => {
+      const remindable = fees.unpaid.filter((e) => e.canRemind).length;
+      box.replaceChildren(
+        h('h2', null, '💰 עמלות'),
+        monthBox(fees.month, `החודש · ${monthName(fees.month?.month)}`),
+        fees.unpaid.length
+          ? h('div', null,
+            h('h3', null, `⏳ לא שילמו (${fees.unpaidCount}) · ${shekel(fees.unpaidSum)}`),
+            remindable ? button(`🔔 תזכורת עדינה לכולם (${remindable})`, () => confirmSheetIn(
+              `לשלוח תזכורת ל-${remindable} נהגים?`,
+              'הודעה קצרה ונעימה מהוואטסאפ שלך, עם הסכום ואמצעי התשלום. מי שקיבל תזכורת ב-12 השעות האחרונות מדולג.',
+              () => run('/publish/fees/remind-all', {}, (out) => (out.sent ? `נשלח ל-${out.sent}` : 'אין למי לשלוח עכשיו')))) : null,
+            fees.unpaid.map(feeRow))
+          : h('p', { className: 'notice' }, fees.paid.length ? '✅ כולם שילמו 👏' : 'עוד אין עמלות. כל "תודה ועמלה" אחרי "ביצע" נרשמת כאן.'),
+        fees.paid.length ? h('details', null, h('summary', null, `✅ שילמו לאחרונה (${fees.paid.length})`), fees.paid.map(feeRow)) : null,
+        h('h3', null, '⏰ תזכורת אוטומטית'),
+        h('p', { className: 'muted' }, 'מי שלא שילם כמה ימים אחרי הודעת התודה יקבל ממך תזכורת עדינה אחת, בבוקר. מי שכבר הזכרת לו בעצמך לא יקבל.'),
+        segments([[0, 'כבוי'], [2, 'יומיים'], [3, '3 ימים'], [7, 'שבוע']], fees.remindDays || 0,
+          (days) => run('/publish/fees/auto', { days }, days ? 'התזכורת האוטומטית פועלת' : 'התזכורת האוטומטית כבויה')),
+        fees.previous?.count ? monthBox(fees.previous) : null,
+        h('p', { className: 'muted' }, 'גם בבוט: "עמלות", "סיכום עמלות". ב-1 לכל חודש מגיע סיכום של החודש שעבר.'),
+        button('סגור', closeSheet, 'link wide'));
+    };
+    // אישור בתוך המסך (בלי לסגור אותו)
+    const confirmSheetIn = (title, note, action) => {
+      box.replaceChildren(h('h2', null, title), h('p', { className: 'muted' }, note),
+        button('כן, לשלוח', action, 'primary wide'),
+        button('ביטול', () => draw(), 'wide'));
+    };
+    draw();
+    sheet(box);
+  }
+
   function settingsSection() {
     const s = data.settings || { pay: {} };
     const ways = PAY_FIELDS.filter(([key]) => s.pay?.[key]).map(([, label]) => label).join(', ');
@@ -559,6 +657,7 @@ window.createPublish = function createPublish(ctx) {
       listsSection(),
       speedSection(),
       historySection(),
+      feesSection(),
       settingsSection(),
     ];
   }
