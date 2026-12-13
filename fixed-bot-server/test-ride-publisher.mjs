@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createRidePublisher, groupsWithPerson, listNoForName, quotedIdOf, splitCustomerPhone, LIMITS } from "./ride-publisher.js";
+import { createRidePublisher, looksLikePayment, groupsWithPerson, listNoForName, quotedIdOf, splitCustomerPhone, LIMITS } from "./ride-publisher.js";
 
 let passed = 0;
 const tests = [];
@@ -1154,6 +1154,15 @@ test("מעקב עמלות: נרשם בתודה, שילם / לא שילם, תזכ
   assert.equal(f.previous.publish.done, 4);
   assert.equal(pub.previousMonth("2027-01"), "2026-12");
   assert.equal(f.unpaidCount, 2, "חובות ישנים נשארים ברשימה");
+});
+
+test("נשמע כמו תשלום: העברתי, שלחתי בביט, בוצע, קישור ביט / פייבוקס", () => {
+  for (const t of ["העברתי", "העברתי 🙏", "שלחתי לך בביט", "שילמתי", "בוצע", "בוצע 👍", "שלחתי בפייבוקס", "https://www.bitpay.co.il/app/share-info?i=123", "https://links.payboxapp.com/abc", "שולם תודה"]) {
+    assert.equal(looksLikePayment(t), true, t);
+  }
+  for (const t of ["", "ת 4", "שמש ים 220", "מתי אתה מגיע?", "תודה רבה", "x".repeat(250) + " העברתי"]) {
+    assert.equal(looksLikePayment(t), false, t);
+  }
 });
 
 for (const [name, fn] of tests) {

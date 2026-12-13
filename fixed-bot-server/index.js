@@ -144,7 +144,7 @@ import { createDriverApp } from "./driver-app.js";
 import { normalizeMobile } from "./driver-app-auth.js";
 import { looksLikeStation, parseVehicleCommand, sameStation, VEHICLE_LABELS } from "./driver-app-filters.js";
 import { SPEEDS as PUBLISH_SPEEDS } from "./ride-publisher.js";
-import { createRidePublisher, PublishError, splitCustomerPhone, quotedIdOf, listNoForLetter, LIMITS as PUBLISH_LIMITS } from "./ride-publisher.js";
+import { createRidePublisher, PublishError, splitCustomerPhone, quotedIdOf, looksLikePayment, listNoForLetter, LIMITS as PUBLISH_LIMITS } from "./ride-publisher.js";
 import { createBilling, BillingError, normalizePhone as billingPhone, localPhone as billingLocal, METHODS as PAY_METHOD_LABELS } from "./billing.js";
 import { buildWeeklySummaryText } from "./weekly-summary.js";
 import { parseFeeInput } from "./ride-fee.js";
@@ -1939,6 +1939,14 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
       }
     }
     if (!text && !privateImage && !pinned) continue;
+    // "העברתי" / "שלחתי בביט" / קישור תשלום, בפרטי ממי שחייב לנהג עמלה: אותה הודעה מיוחדת
+    if (text && looksLikePayment(text) && !isGroup && !sessionContext.isMainBot && sessionContext.driverPhone && !m.key.fromMe) {
+      try {
+        await noteFeeReceipt(sock, m, jid, "הודעה", cleanPhone(sessionContext.driverPhone), text);
+      } catch (err) {
+        recordError("fee_receipt", err);
+      }
+    }
     // הודעה פרטית לנהג על נסיעה שהפיץ ("השב בפרטי", או "ת" בפרטי): מגיעה אליו כמבקש
     if (!isGroup && !sessionContext.isMainBot && sessionContext.driverPhone && !m.key.fromMe) {
       try {
@@ -3058,13 +3066,13 @@ async function privateSenderPhone(sock, m, jid, owner) {
 }
 
 // תמונה / קובץ ממי שחייב לנהג עמלה: "📸💰 X שלח לך תמונה, אולי אישור העברה" עם כפתור "שילם"
-async function noteFeeReceipt(sock, m, jid, kind, owner) {
+async function noteFeeReceipt(sock, m, jid, kind, owner, quote = "") {
   if (!jid.endsWith("@s.whatsapp.net") && !jid.endsWith("@lid")) return;
   const senderPhone = await privateSenderPhone(sock, m, jid, owner);
   if (senderPhone === null) return;
   const fees = publisher.feeReceipt(owner, { senderPhone, jid });
   if (!fees.length) return;
-  await sendToDriver(owner, ui.feeReceiptCard({ name: fees[0].name || m.pushName || "נהג", fees, kind }));
+  await sendToDriver(owner, ui.feeReceiptCard({ name: fees[0].name || m.pushName || "נהג", fees, kind, quote }));
   recordEvent("system", `עמלה: ${owner} קיבל ${kind} ממי שחייב (${fees.length})`);
 }
 

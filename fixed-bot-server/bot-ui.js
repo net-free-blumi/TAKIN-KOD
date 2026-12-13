@@ -1422,12 +1422,15 @@ export function feeRemindAllCard({ sent, failed, fees }) {
 }
 
 // מי שחייב לך עמלה שלח לך תמונה בפרטי: כנראה אישור העברה
-export function feeReceiptCard({ name, fees, kind = "תמונה" }) {
+// quote: מה שכתב, כשזו הודעה ("העברתי") ולא תמונה
+export function feeReceiptCard({ name, fees, kind = "תמונה", quote = "" }) {
   const total = fees.reduce((a, e) => a + e.amount, 0);
-  let text = `📸💰 *${name} שלח לך ${kind}. אולי אישור העברה על העמלה!*\n\n`;
+  let text = quote
+    ? `💬💰 *${name} כתב לך: "${String(quote).slice(0, 80)}". אולי שילם את העמלה!*\n\n`
+    : `📸💰 *${name} שלח לך ${kind}. אולי אישור העברה על העמלה!*\n\n`;
   text += fees.slice(0, 5).map((e) => `• ${shekel(e.amount)} · 🚕 ${e.route || "נסיעה"} (${e.jobId}) · ${feeAge(e)}`).join("\n");
   if (fees.length > 1) text += `\n\nסך הכול פתוח: ${shekel(total)}`;
-  text += `\n\nבדוק בצ'אט איתו, ואם התשלום הגיע, סמן ששילם.`;
+  text += `\n\nבדוק בצ'אט איתו שהסכום נכון ושהכסף באמת נכנס (בביט העברה יכולה להיות עדיין "ממתין"), ואז סמן ששילם.`;
   const buttons = fees.slice(0, 2).map((e) => ({ id: `${CMD.feePaid} ${e.jobId} ${e.n}`, text: `✅ שילם ${shekel(e.amount)}`.slice(0, 20) }));
   buttons.push({ id: CMD.fees, text: "💰 עמלות" });
   return { text, buttons };

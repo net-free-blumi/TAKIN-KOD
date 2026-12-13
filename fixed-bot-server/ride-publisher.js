@@ -93,6 +93,13 @@ export function groupsWithPerson(allGroups, person = {}) {
     .map((g) => ({ id: g.id, name: g.subject || "קבוצה ללא שם" }));
 }
 
+// הודעה קצרה שנשמעת כמו "שילמתי": העברתי, שלחתי בביט, בוצע, קישור לתשלום בביט / פייבוקס
+const PAY_WORDS = /(?:^|[\s,.!])(?:שילמתי|שולם|העברתי|הועבר|העברה בוצעה|בוצע|בוצעה|שלחתי(?:\s+לך)?(?:\s+ב?(?:ביט|פייבוקס))?|ב?ביט|ב?פייבוקס|bit|paybox)(?=$|[\s,.!🙏👍✅])|bitpay\.co\.il|payboxapp|links\.payboxapp|bit\.ly\/|www\.bit\./i;
+export function looksLikePayment(text) {
+  const t = String(text || "").trim();
+  return Boolean(t) && t.length <= 200 && PAY_WORDS.test(t);
+}
+
 export class PublishError extends Error {
   constructor(status, message) {
     super(message);
@@ -981,7 +988,7 @@ export function createRidePublisher({
     const lines = ["🙏 *תודה {שם} על הנסיעה!*", "🚕 {נסיעה}", "🆔 נסיעה מספר {מספר}", ""];
     if (s.feeMode === "percent") lines.push("💵 מחיר הנסיעה: {מחיר}", "💰 *עמלה {אחוז}: {עמלה}*");
     else lines.push("💰 *עמלה: {עמלה}*");
-    lines.push("", "💳 *לתשלום:*", "• ביט: {ביט}", "• פייבוקס: {פייבוקס}", "• העברה בנקאית: {העברה}", "• {אחר}", "", "אשמח שתעביר כשנוח לך 🙂");
+    lines.push("", "💳 *לתשלום:*", "• ביט: {ביט}", "• פייבוקס: {פייבוקס}", "• העברה בנקאית: {העברה}", "• {אחר}", "", "אשמח שתעביר כשנוח לך 🙂", "📸 אחרי ההעברה, שלח לי צילום מסך");
     if (s.thanks) lines.push("", s.thanks);
     lines.push("", "נסיעה טובה ובהצלחה! 🍀");
     return lines.join("\n");
@@ -1015,7 +1022,7 @@ export function createRidePublisher({
       }
       const ways = PAY_METHODS.filter(([key]) => s.pay[key]).map(([key, label]) => `• ${label}: ${s.pay[key]}`);
       if (ways.length) text += `\n\n💳 *לתשלום:*\n${ways.join("\n")}`;
-      text += `\n\nאשמח שתעביר כשנוח לך 🙂`;
+      text += `\n\nאשמח שתעביר כשנוח לך 🙂\n📸 אחרי ההעברה, שלח לי צילום מסך`;
     }
     if (s.thanks) text += `\n\n${s.thanks}`;
     text += `\n\nנסיעה טובה ובהצלחה! 🍀`;
@@ -1195,6 +1202,7 @@ export function createRidePublisher({
     text += `\n💰 *${money(e.amount)}*`;
     const ways = PAY_METHODS.filter(([key]) => s.pay[key]).map(([key, label]) => `• ${label}: ${s.pay[key]}`);
     if (ways.length) text += `\n\n💳 *לתשלום:*\n${ways.join("\n")}`;
+    text += `\n📸 אחרי ההעברה, שלח לי צילום מסך`;
     text += `\n\nאם כבר העברת, תודה רבה ותתעלם מההודעה 🙏`;
     return text;
   }

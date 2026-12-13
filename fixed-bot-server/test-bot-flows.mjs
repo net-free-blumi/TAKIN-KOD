@@ -776,6 +776,7 @@ try {
       message: { imageMessage: { mimetype: "image/jpeg" } },
     }] }, { isMainBot: false, driverPhone: DRIVER });
     await sleep(200);
+    check("עמלות: בקשה לצילום מסך בהודעת התודה", /שלח לי צילום מסך/.test(thanks[0]?.content.text || ""), thanks[0]?.content.text);
     check("עמלות: תמונה ממי שלא חייב - בלי הודעה", !out.slice(mark).some((x) => /📸💰/.test(x.text)), textOf(out.slice(mark)));
     r = await type(DRIVER, "תזכורת אוטומטית 3");
     check("עמלות: תזכורת אוטומטית", /פועלת/.test(textOf(r)) && /3 ימים/.test(textOf(r)), textOf(r));
