@@ -1093,6 +1093,7 @@ export function createRidePublisher({
   function refillFromLabels(phone) {
     const d = driver(phone);
     const max = maxGroupsFor(phone);
+    let filled = 0;
     for (const [no, list] of Object.entries(d.lists || {})) {
       if (list?.source !== "whatsapp" || !list.labelId || String(list.labelId).startsWith("ignored:")) continue;
       const groups = list.groups || [];
@@ -1101,7 +1102,9 @@ export function createRidePublisher({
       if (!missing.length) continue;
       list.groups = [...groups, ...missing].slice(0, max);
       list.updatedAt = now();
+      filled++;
     }
+    return filled;
   }
 
   function labelGroups(d, labelId, groupNames) {
@@ -1257,6 +1260,15 @@ export function createRidePublisher({
     for (const job of state.jobs) if (["sending", "queued"].includes(job.state)) job.state = "paused";
     for (const t of [...syncTimers.values(), ...linkTimers.values()]) clearTimeout(t);
     flush();
+  }
+
+  // רשימות מוואטסאפ שנחתכו במגבלה הישנה (25) מושלמות מהתווית בעלייה
+  try {
+    let filled = 0;
+    for (const phone of Object.keys(state.drivers || {})) filled += refillFromLabels(phone);
+    if (filled) save();
+  } catch (err) {
+    onError(err);
   }
 
   return {

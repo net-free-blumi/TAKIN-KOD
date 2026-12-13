@@ -2976,6 +2976,8 @@ async function listDriverGroups(phone) {
 // הפצת נסיעה (ride-publisher.js)
 // השליחה לקבוצות מהוואטסאפ של הנהג. ההודעות לנהג (מבקשים, סיכום, רשימות) מהבוט הראשי.
 // ==========================================
+const groupNameOf = (id) => groupMetadataCache.get(id)?.subject || "קבוצה";
+
 const publisher = createRidePublisher({
   file: path.join(__dirname, "driver-app-data", "ride-publish.json"),
   // מחיר הנסיעה לעמלה באחוזים: אותו זיהוי מחיר של הבוט
@@ -2995,7 +2997,6 @@ const publisher = createRidePublisher({
   },
 });
 
-const groupNameOf = (id) => groupMetadataCache.get(id)?.subject || "קבוצה";
 
 // רשימות בוואטסאפ של הנהג: שם הקבוצה נטען לפני הסנכרון, כדי שההודעה לנהג תציג שמות
 setDriverLabelHandler(async (driverPhone, kind, data) => {
