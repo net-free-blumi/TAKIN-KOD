@@ -121,17 +121,37 @@ async function buildCity(city, osmName) {
   return { streets: result, poi };
 }
 
+// שם לצורך השוואה בין המאגר הרשמי (places-il.json) ל-OSM: "מודיעין-מכבים-רעות" = "מודיעין מכבים רעות", "קרית" = "קריית"
+const townKey = (s) => clean(s).replace(/\(.*?\)/g, " ").replace(/["'`\-–־]/g, " ").replace(/קריית/g, "קרית").replace(/\s+/g, " ").trim();
+
 async function buildTowns() {
+  // מלבן שמכסה את כל הארץ כולל יהודה ושומרון (הגבול הרשמי של ישראל ב-OSM לא כולל אותם, ולכן חסרו
+  // חשמונאים, מתתיהו, כפר האורנים, מודיעין עילית, ביתר עילית וכו')
   const data = await overpass(`[out:json][timeout:300];
-area["ISO3166-1"="IL"]->.il;
-(node(area.il)["place"~"^(city|town|village|hamlet|suburb|neighbourhood)$"]["name"];);
+node(29.45,34.2,33.35,35.9)["place"~"^(city|town|village|hamlet|isolated_dwelling|locality)$"]["name"];
 out;`);
   const towns = {};
-  for (const el of data.elements || []) {
-    if (!["city", "town", "village", "hamlet"].includes(el.tags?.place)) continue;
-    if (!Number.isFinite(el.lat)) continue;
-    for (const n of names(el.tags)) if (!towns[n]) towns[n] = [round(el.lat), round(el.lon)];
+  const byKey = new Map();
+  // קודם יישובים אמיתיים, ורק אחר כך "locality" (שם של מקום בלי תושבים) כדי שלא ידרוס יישוב
+  const rank = (el) => (["city", "town", "village", "hamlet"].includes(el.tags?.place) ? 0 : 1);
+  const elements = (data.elements || []).filter((el) => Number.isFinite(el.lat) && Number.isFinite(el.lon)).sort((a, b) => rank(a) - rank(b));
+  for (const el of elements) {
+    for (const n of names(el.tags)) {
+      const p = [round(el.lat), round(el.lon)];
+      if (rank(el) === 0 && !towns[n]) towns[n] = p;
+      if (!byKey.has(townKey(n))) byKey.set(townKey(n), p);
+    }
   }
+  // כל יישוב מהמאגר הרשמי מקבל נקודה גם כשהשם שלו כתוב אחרת ב-OSM
+  const il = JSON.parse(fs.readFileSync(path.join(here, "..", "places-il.json"), "utf8")).towns || [];
+  const missing = [];
+  for (const { name } of il) {
+    if (towns[name]) continue;
+    const p = byKey.get(townKey(name));
+    if (p) towns[name] = p;
+    else missing.push(name);
+  }
+  if (missing.length) console.log(`יישובים מהמאגר הרשמי בלי נקודה ב-OSM (${missing.length}):`, missing.join(", "));
   return towns;
 }
 
@@ -146,7 +166,8 @@ const NOTE = "נוצר ע\"י tools/build-street-points.mjs מ-OpenStreetMap (OD
 if ((!only || only === "towns") && (force || only === "towns" || !fs.existsSync(fileOf("_towns")))) {
   const towns = await buildTowns();
   console.log("יישובים:", Object.keys(towns).length);
-  if (Object.keys(towns).length) fs.writeFileSync(fileOf("_towns"), JSON.stringify({ _note: NOTE, towns }));
+  // לא לדרוס קובץ טוב בתשובה חלקית מהשרת
+  if (Object.keys(towns).length > 500) fs.writeFileSync(fileOf("_towns"), JSON.stringify({ _note: NOTE, towns }));
 }
 let total = 0;
 for (const [city, osmName] of Object.entries(CITIES)) {
