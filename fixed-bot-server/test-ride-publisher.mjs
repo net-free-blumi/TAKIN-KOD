@@ -1144,6 +1144,51 @@ test("מעקב עמלות: נרשם בתודה, שילם / לא שילם, תזכ
   assert.equal(f.unpaidCount, 2, "חובות ישנים נשארים ברשימה");
 });
 
+test('"מ" / "ס" ממי שקיבל את הנסיעה: מסמן ומודיע, בלי לסמן "ביצע" לבד', async () => {
+  const t = setup();
+  try {
+    t.pub.setList(PHONE, 1, [G(1), G(2)]);
+    const job = t.pub.start(PHONE, { text: "שמש ים 180", customerPhone: "0501234567" });
+    await tick();
+    t.pub.onGroupMessage(PHONE, { ...reply("M1"), groupJid: G(1).id, senderPhone: "972533333331" });
+    t.pub.onGroupMessage(PHONE, { ...reply("M1", { participant: "222@lid", name: "דני", id: "R2" }), groupJid: G(1).id, senderPhone: "972533333332" });
+    const dm = (from, text, id) => t.pub.onPrivateMessage(PHONE, { message: { conversation: text }, msgKey: { id }, chatJid: `${from}@s.whatsapp.net`, senderPhone: from, text });
+    // לפני שקיבל: "מ" לא נחשב לכלום
+    assert.equal(dm("972533333331", "מ", "S0"), false);
+    await t.pub.give(PHONE, job.id, 1);
+    // מישהו שלא קיבל כותב "ס": לא נוגע
+    assert.equal(dm("972533333332", "ס", "S1"), false);
+    assert.equal(dm("972533333331", "מ", "S2"), true);
+    let j = t.pub.job(PHONE, job.id);
+    assert.equal(j.requesters[0].signal, "calling");
+    assert.equal(j.requesters[0].status, "given");
+    assert.equal(dm("972533333331", "מ", "S3"), true, "פעם שנייה: בלי התראה");
+    assert.equal(dm("972533333331", "ס.", "S4"), true);
+    j = t.pub.job(PHONE, job.id);
+    assert.equal(j.requesters[0].signal, "agreed");
+    assert.equal(j.requesters[0].status, "given", "ביצע נשאר באישור ידני");
+    assert.equal(j.doneBy, 0);
+    dm("972533333331", "מ", "S5");
+    assert.equal(t.pub.job(PHONE, job.id).requesters[0].signal, "agreed", "מ אחרי ס לא מוריד");
+    await tick();
+    const signals = t.events.filter((e) => e.type === "signal");
+    assert.deepEqual(signals.map((e) => [e.signal, e.requester.n]), [["calling", 1], ["agreed", 1]]);
+    // בקבוצה, בציטוט ההפצה
+    t.pub.setOutcome(PHONE, job.id, 1, "cancelled");
+    await t.pub.give(PHONE, job.id, 2);
+    assert.equal(t.pub.onGroupMessage(PHONE, { ...reply("M1", { participant: "222@lid", name: "דני", id: "R3", text: "ס" }), groupJid: G(1).id, senderPhone: "972533333332" }), true);
+    j = t.pub.job(PHONE, job.id);
+    assert.equal(j.requesters[1].signal, "agreed");
+    assert.equal(j.requesters.length, 2, "לא נוסף מבקש חדש");
+    // נתינה מחדש מאפסת את הסימון
+    t.pub.setOutcome(PHONE, job.id, 2, "cancelled");
+    j = await t.pub.give(PHONE, job.id, 1);
+    assert.equal(j.requesters[0].signal, "");
+  } finally {
+    t.cleanup();
+  }
+});
+
 for (const [name, fn] of tests) {
   try {
     await fn();

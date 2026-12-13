@@ -611,12 +611,14 @@ export function createDriverApp({
   function publishEvent(rawPhone, event) {
     try {
       const phone = normalizeMobile(rawPhone);
-      if (!phone || !hasDevice(phone) || !["request", "finished"].includes(event?.type)) return;
+      if (!phone || !hasDevice(phone) || !["request", "finished", "signal"].includes(event?.type)) return;
       const feed = publishFeed.get(phone) || { seq: 0, items: [] };
       feed.seq = Math.max(feed.seq + 1, now());
       const job = event.job || {};
       const item = { seq: feed.seq, type: event.type, jobId: job.id || "", state: job.state || "", stopReason: job.stopReason || "", sent: job.sent || 0, total: job.groups?.length || 0, pending: job.pending || 0 };
       if (event.type === "request") Object.assign(item, { name: event.requester?.name || "", phone: event.requester?.phone || "", group: event.requester?.group || "", text: event.requester?.text || "" });
+      // "מ" / "ס" מהמבקש. בלי מצב ההפצה, כדי שגרסה ישנה של האפליקציה לא תציג אותו כ"ההפצה הסתיימה"
+      if (event.type === "signal") Object.assign(item, { state: "", stopReason: "", signal: event.signal || "", name: event.requester?.name || "", ride: String(job.text || "").split("\n").map((l) => l.trim()).find(Boolean) || "" });
       feed.items = [...feed.items, item].slice(-20);
       publishFeed.set(phone, feed);
       for (const waiter of [...waiters.values()]) if (waiter.phone === phone) waiter.finish();

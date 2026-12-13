@@ -400,7 +400,7 @@ export function createRidePublisher({
     requesters: job.requesters.map((r, i) => ({
       n: i + 1, name: r.name, phone: r.phone, group: r.groupName, text: r.text, at: r.at,
       private: Boolean(r.private), quoted: r.quoted !== false,
-      status: r.status || "", dismissed: Boolean(r.dismissed), thanked: Boolean(r.thankedAt), takenSent: Boolean(r.takenAt), paidFee: r.fee || 0, feePaid: Boolean(feeEntry(job.phone, job.id, i + 1)?.paidAt), canChat: Boolean(r.phone || r.jid),
+      status: r.status || "", dismissed: Boolean(r.dismissed), thanked: Boolean(r.thankedAt), takenSent: Boolean(r.takenAt), signal: r.signal || "", signalAt: r.signalAt || 0, paidFee: r.fee || 0, feePaid: Boolean(feeEntry(job.phone, job.id, i + 1)?.paidAt), canChat: Boolean(r.phone || r.jid),
     })),
     givenTo: job.givenTo || 0,
     price: job.price || 0,
@@ -724,6 +724,12 @@ export function createRidePublisher({
     const job = quoted ? jobForQuote(phone, quoted, groupJid) : jobForUnquoted(phone, groupJid, text);
     if (!job) return false;
     const realPhone = /^\d{9,13}$/.test(String(senderPhone)) ? String(senderPhone) : "";
+    // "מ" / "ס" בציטוט של ההפצה, ממי שכבר קיבל ממך את הנסיעה
+    const signal = signalOf(text);
+    if (signal) {
+      const r = givenRequester(job, { who: realPhone || idPart(msgKey?.participant), jid: msgKey?.participant || "", phone: realPhone });
+      if (r) return applySignal(phone, job, r, signal);
+    }
     return addRequester(phone, job, {
       who: realPhone || idPart(msgKey?.participant),
       jid: msgKey?.participant || "",
@@ -748,6 +754,17 @@ export function createRidePublisher({
     const who = realPhone || idPart(chatJid);
     if (!who) return false;
     const quoted = quotedIdOf(message);
+    // "מ" / "ס" בפרטי ממי שקיבל ממך נסיעה: מעדכן את הסימון שלו (עם ציטוט או בלי)
+    const signal = signalOf(text);
+    if (signal) {
+      const person = { who, jid: chatJid || "", phone: realPhone };
+      const quotedJob = quoted ? jobForQuote(phone, quoted, null) : null;
+      const jobs = quotedJob ? [quotedJob] : state.jobs.filter((j) => j.phone === phone && isLive(j)).reverse();
+      for (const j of jobs) {
+        const r = givenRequester(j, person);
+        if (r) return applySignal(phone, j, r, signal);
+      }
+    }
     let job = quoted ? jobForQuote(phone, quoted, null) : null;
     const quotedReply = Boolean(job);
     if (!job) {
@@ -773,6 +790,32 @@ export function createRidePublisher({
     }, { stops: quotedReply });
   }
 
+  // "מ" = מתקשר עכשיו ללקוח. "ס" = סגר עם הלקוח ולוקח את הנסיעה.
+  // רק מסמן ומודיע לך. "ביצע" נשאר באישור שלך
+  const SIGNALS = [["calling", /^(?:מ|מתקשר|מתקשרת|מתקשר אליו|מתקשר ללקוח)$/], ["agreed", /^(?:ס|סגור|סגרתי|סגרנו|סגרתי איתו|סגרתי עם הלקוח)$/]];
+  function signalOf(text) {
+    const clean = String(text || "").replace(/[\u200e\u200f\u202a-\u202e]/g, "").trim().replace(/[\s.,!'"׳״👍✅]+$/u, "").trim();
+    if (!clean || clean.length > 20) return "";
+    return SIGNALS.find(([, re]) => re.test(clean))?.[0] || "";
+  }
+
+  // המבקש שקיבל ממך את הנסיעה הזו (ועוד לא סומן "ביצע")
+  function givenRequester(job, person) {
+    return job.requesters.find((r) => r.status === "given" && !r.dismissed && samePerson(r, person)) || null;
+  }
+
+  function applySignal(phone, job, r, signal) {
+    // "מ" אחרי "ס" לא מוריד את הסימון; אותו סימון פעמיים: בלי התראה נוספת
+    if (r.signal === signal || (r.signal === "agreed" && signal === "calling")) return true;
+    r.signal = signal;
+    r.signalAt = now();
+    changed(phone);
+    const pub = publicJob(job);
+    const n = job.requesters.indexOf(r) + 1;
+    emit(phone, { type: "signal", signal, job: pub, requester: pub.requesters[n - 1] });
+    return true;
+  }
+
   function targetOf(r) {
     const target = r.phone ? `${r.phone}@s.whatsapp.net` : r.jid;
     if (!target) throw new PublishError(409, "אין מספר של המבקש. פנה אליו בקבוצה.");
@@ -793,6 +836,10 @@ export function createRidePublisher({
     await sock.sendMessage(targetOf(r), { text });
     for (const other of job.requesters) if (other !== r && other.status === "given") other.status = "cancelled";
     if (r.status !== "given") bump(phone, "given");
+    if (r.status !== "given") {
+      r.signal = "";
+      r.signalAt = 0;
+    }
     r.status = "given";
     r.dismissed = false;
     r.givenAt = now();
