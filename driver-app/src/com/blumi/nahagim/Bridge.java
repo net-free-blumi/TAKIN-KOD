@@ -20,6 +20,8 @@ final class Bridge {
     private final Session session;
     private final Settings settings;
     private final ExecutorService network = Executors.newFixedThreadPool(5);
+    // Address search can take a few seconds: its own thread, so it never holds up the rides
+    private final ExecutorService routes = Executors.newSingleThreadExecutor();
     private final ExecutorService chatNetwork = Executors.newFixedThreadPool(4);
     private final ChatLink chats;
     // every key the page saves must be here, or it is silently not saved (the "קיבלת" window came back on every refresh)
@@ -484,8 +486,8 @@ final class Bridge {
     /** Real driving distance, only on the driver's tap. */
     @JavascriptInterface
     public void route(int id, double lat, double lng, String query) {
-        if (network.isShutdown()) return;
-        network.execute(() -> {
+        if (routes.isShutdown()) return;
+        routes.execute(() -> {
             try {
                 activity.reply(id, RoutePlanner.plan(Locator.get(activity), lat, lng, query).toString());
             } catch (JSONException e) {
@@ -617,6 +619,7 @@ final class Bridge {
     void close() {
         recorder.cancel();
         network.shutdown();
+        routes.shutdown();
         chatNetwork.shutdown();
     }
 }

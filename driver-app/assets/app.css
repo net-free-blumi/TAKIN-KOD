@@ -224,6 +224,10 @@ details p { margin-bottom: 10px; }
 .distance .icon { width: 20px; height: 20px; margin-inline-end: 5px; }
 .distance .real { margin-inline-start: 8px; padding: 1px 8px; border-radius: 8px; background: var(--ok-soft); font-size: .85rem; }
 .distance-note { margin-top: 4px; color: var(--muted); font-size: .8rem; }
+.real-route { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 48px; margin-top: 8px; padding: 10px 14px; border: 2px solid var(--ok); border-radius: 12px; background: var(--ok-soft); color: var(--ok); font-size: 1.08rem; font-weight: bold; }
+.real-route .icon { width: 22px; height: 22px; }
+.real-route.busy { opacity: .7; pointer-events: none; }
+html.density-compact .real-route { min-height: 44px; margin-top: 6px; padding: 8px 12px; font-size: 1rem; }
 /* log */
 .log-total { margin-bottom: 10px; padding: 12px 14px; border-radius: 16px; background: var(--taxi-soft); }
 .log-total strong { font-size: 1.5rem; }
