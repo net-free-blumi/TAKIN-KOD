@@ -637,21 +637,30 @@ window.createSettings = function createSettings(ctx) {
 
     alerts() {
       const info = ctx.device();
+      // רשימה קצרה של בחירות, ואם נשמר ערך אחר הוא נשאר מסומן
+      const choices = (list, current) => (list.some(([v]) => v === current) ? list
+        : [...list, [current, current]].sort((a, b) => a[0] - b[0]));
+      const muteNote = info.mutedChats.length ? `${info.mutedChats.length} בלי התראה` : 'הכול';
       return [section(
-        item('התראות על נסיעות', 'בלעדיהן אין גם הקראה',
-          toggle(info.alerts, () => { native.setAlerts(!info.alerts); ctx.render(); }, 'התראות על נסיעות')),
-        h('p', { className: 'sub' }, 'כמה זמן הנסיעה קופצת על המסך'),
-        segments([[0, 'כמו בטלפון'], [2, '2 שנ\''], [3, '3 שנ\''], [5, '5 שנ\''], [10, '10 שנ\''], [30, '30 שנ\'']],
-          info.popupSeconds, (value) => { native.setPopupSeconds(value); ctx.render(); }),
-        h('p', { className: 'muted' }, 'אחרי הזמן הזה היא יורדת מהמסך ונשארת ברשימת ההתראות.'),
-        h('p', { className: 'sub' }, 'כמה זמן היא נשארת ברשימת ההתראות'),
-        segments([[1, 'דקה'], [3, '3 דק\''], [5, '5 דק\''], [10, '10 דק\''], [25, '25 דק\''], [60, 'שעה']],
-          info.alertMinutes, (value) => { native.setAlertMinutes(value); ctx.render(); }),
-        item('התראה על הודעות בצ\'אטים', 'בלי צליל, ורק כשיש חיפוש פעיל. צריך צ\'אטים מחוברים',
-          toggle(info.chatAlerts, () => { native.setChatAlerts(!info.chatAlerts); ctx.render(); }, 'התראה על הודעות בצ\'אטים')),
-        info.chatAlerts ? valueRow('ממי לא לקבל התראות', 'למשל צ\'אט שכבר מתריע בוואטסאפ',
-          info.mutedChats.length ? `${info.mutedChats.length} מושתקים` : 'מכולם', () => go('chatMute')) : null,
-        privateOnlySearching(),
+        h('h2', null, 'נסיעות'),
+        item('התראה על נסיעה חדשה', 'כבוי = בלי התראה וגם בלי הקראה',
+          toggle(info.alerts, () => { native.setAlerts(!info.alerts); ctx.render(); }, 'התראה על נסיעה חדשה')),
+        info.alerts ? h('p', { className: 'sub' }, 'כמה זמן היא קופצת על המסך') : null,
+        info.alerts ? segments(choices([[0, 'רגיל'], [5, '5 שנ\''], [10, '10 שנ\''], [30, '30 שנ\'']], info.popupSeconds),
+          info.popupSeconds, (value) => { native.setPopupSeconds(value); ctx.render(); }) : null,
+        info.alerts ? h('p', { className: 'sub' }, 'כמה זמן היא נשארת למעלה ברשימת ההתראות') : null,
+        info.alerts ? segments(choices([[3, '3 דק\''], [10, '10 דק\''], [25, '25 דק\''], [60, 'שעה']], info.alertMinutes),
+          info.alertMinutes, (value) => { native.setAlertMinutes(value); ctx.render(); }) : null),
+      section(
+        h('h2', null, 'הודעות פרטיות (צ\'אטים)'),
+        item('התראה למעלה בטלפון', info.chatAlerts
+          ? 'הודעה חדשה קופצת למעלה, בלי צליל'
+          : 'כבוי = לא קופץ כלום למעלה. ההודעות מחכות לך בלשונית וואטסאפ באפליקציה',
+          toggle(info.chatAlerts, () => { native.setChatAlerts(!info.chatAlerts); ctx.render(); }, 'התראה למעלה בטלפון על הודעות פרטיות')),
+        info.chatAlerts ? valueRow('צ\'אטים בלי התראה', 'למשל צ\'אט שכבר מתריע בוואטסאפ', muteNote, () => go('chatMute')) : null,
+        privateOnlySearching()),
+      section(
+        h('h2', null, 'לא מגיעות התראות?'),
         button('שלח התראת בדיקה', () => native.testNotification(), 'wide'),
         button('צליל והרשאות', () => native.fixNotifications(), 'wide'),
         info.battery ? null : button('ביטול הגבלת סוללה', () => native.fixBattery(), 'wide'))];
@@ -1204,14 +1213,14 @@ window.createSettings = function createSettings(ctx) {
     const me = ctx.me();
     if (!me || !('chatsAnytime' in me)) return null;
     const on = !me.chatsAnytime;
-    return item('הודעות פרטיות רק בזמן חיפוש',
-      on ? 'בלי חיפוש פעיל הודעות פרטיות לא מגיעות לאפליקציה. צ\'אט שכתבת בו או פתחת מנסיעה ב-3 השעות האחרונות ממשיך להגיע'
-        : 'הודעות פרטיות מגיעות לאפליקציה כל הזמן, גם בלי חיפוש',
+    return item('להכניס הודעות פרטיות רק בזמן חיפוש',
+      on ? 'בלי חיפוש פעיל לא נכנסות הודעות פרטיות, חוץ מצ\'אט שכתבת בו ב-3 השעות האחרונות'
+        : 'כבוי = כל ההודעות הפרטיות נכנסות לאפליקציה כל הזמן',
       toggle(on, async () => {
         const body = await api('POST', '/chats/settings', { anytime: on });
         me.chatsAnytime = body.chatsAnytime;
         ctx.render();
-      }, 'הודעות פרטיות רק בזמן חיפוש'));
+      }, 'להכניס הודעות פרטיות רק בזמן חיפוש'));
   }
 
   function home() {
