@@ -159,11 +159,34 @@ window.createPublish = function createPublish(ctx) {
       button('ביטול', closeSheet, 'wide'));
   }
 
+  // "מ" / "ס" שהמבקש כתב לך (בפרטי, או בציטוט בקבוצה) אחרי שקיבל ממך את הנסיעה
+  const SIGNAL = { calling: '📞 מתקשר ללקוח', agreed: '🤝 סגר עם הלקוח' };
+
+  // מה המצב ומה הצעד הבא, במשפט אחד מעל הכפתורים
+  function requesterHint(job, r) {
+    if (r.status === 'given') {
+      if (r.signal === 'agreed') return { text: `כתב "ס": סגר עם הלקוח ולוקח את הנסיעה. כשזה נכון, סמן ✅ ביצע.`, cls: 'ok' };
+      if (r.signal === 'calling') return { text: 'כתב "מ": מתקשר עכשיו ללקוח.', cls: '' };
+      return { text: 'קיבל ממך את הנסיעה. כשהוא מבצע, סמן ✅ ביצע.', cls: '' };
+    }
+    if (r.status === 'done' && !r.thanked && !job.closed) return { text: 'הנסיעה בוצעה. שלח לו תודה עם העמלה, או סגור בלי תשלום.', cls: '' };
+    if (r.status === 'done' && r.thanked && r.paidFee && !r.feePaid) return { text: `מחכה לעמלה של ${r.paidFee} ₪. כשהכסף הגיע אליך (ביט, העברה וכו'), סמן ✅ שילם.`, cls: 'wait' };
+    return null;
+  }
+
+  // כפתור קטן עם אייקון ושם מתחת, לשורת הכלים
+  function tool(glyph, label, action, aria, cls = '') {
+    return button([typeof glyph === 'string' ? h('span', { className: 'tool-glyph' }, glyph) : glyph, h('span', { className: 'tool-label' }, label)],
+      action, `req-tool ${cls}`.trim(), aria);
+  }
+
   function requesterRow(job, r) {
+    // שורה ראשונה: הצעד הבא, בכפתורים גדולים עם מילים. שורה שנייה: כלים קטנים עם שם
+    const main = [];
     const tools = [];
     const free = !job.doneBy && !job.closed;
     if (free && (r.status === '' || r.status === 'cancelled')) {
-      tools.push(button(job.givenTo ? '🤝 תן לו במקום' : '🤝 תן לו', () => confirmSheet(
+      main.push(button(job.givenTo ? '🤝 תן לו במקום' : '🤝 תן לו את הנסיעה', () => confirmSheet(
         `לתת את הנסיעה ל${r.name}?`,
         (job.customerPhone ? 'הוא יקבל ממך בפרטי את פרטי הנסיעה ואת מספר הלקוח.' : 'הוא יקבל ממך בפרטי את פרטי הנסיעה.') +
           (job.givenTo ? ' מי שקיבל קודם יסומן "לא לקח".' : ''),
@@ -171,41 +194,46 @@ window.createPublish = function createPublish(ctx) {
         () => act('/publish/give', { id: job.id, n: r.n }, `נשלח ל${r.name}`)), 'primary'));
     }
     if (r.status === 'given' && !job.closed) {
-      tools.push(button('✅ ביצע', () => act('/publish/outcome', { id: job.id, n: r.n, status: 'done' }, `${r.name} ביצע`), 'primary'));
-      tools.push(button('❌ בסוף לא', () => act('/publish/outcome', { id: job.id, n: r.n, status: 'cancelled' }, 'סומן "בסוף לא". הנסיעה פנויה שוב')));
-    }
-    // סימנת "ביצע" ובסוף לא הבאת לו: מחזירים ל"בסוף לא" (גם אחרי סגירה)
-    if (r.status === 'done') {
-      tools.push(button('↩️ בסוף לא', () => confirmSheet(`לסמן ש${r.name} בסוף לא ביצע?`,
-        r.thanked ? 'הודעת התודה כבר נשלחה לו, והיא לא נמחקת. רק הסימון אצלך משתנה.' : 'לא נשלחת לו שום הודעה. הנסיעה תחזור להיות פנויה.',
-        'כן, בסוף לא', () => act('/publish/outcome', { id: job.id, n: r.n, status: 'cancelled' }, 'סומן "בסוף לא"'))));
+      main.push(button('✅ ביצע', () => act('/publish/outcome', { id: job.id, n: r.n, status: 'done' }, `${r.name} ביצע`), 'primary'));
+      main.push(button('❌ בסוף לא', () => act('/publish/outcome', { id: job.id, n: r.n, status: 'cancelled' }, 'סומן "בסוף לא". הנסיעה פנויה שוב')));
     }
     if (r.status === 'done' && !r.thanked && !job.closed) {
-      tools.push(button(job.fee ? `💰 תודה ועמלה ${job.fee} ₪` : '💰 שלח תודה', () => thanksSheet(job, r), 'primary'));
-      tools.push(button('🔒 בלי תשלום', () => closeJobSheet(job)));
+      main.push(button(job.fee ? `💰 תודה ועמלה ${job.fee} ₪` : '💰 שלח תודה', () => thanksSheet(job, r), 'primary'));
+      main.push(button('🔒 בלי תשלום', () => closeJobSheet(job)));
     }
     // אחרי תודה עם עמלה: סימון ששילם (או ביטול הסימון)
     if (r.thanked && r.paidFee && r.status === 'done') {
-      tools.push(r.feePaid
-        ? button('↩️ לא שילם', () => act('/publish/fees/paid', { key: `${job.id}:${r.n}`, paid: false }, 'הסימון בוטל'))
+      main.push(r.feePaid
+        ? button('↩️ בעצם לא שילם', () => act('/publish/fees/paid', { key: `${job.id}:${r.n}`, paid: false }, 'הסימון בוטל'))
         : button(`✅ שילם ${r.paidFee} ₪`, () => act('/publish/fees/paid', { key: `${job.id}:${r.n}` }, `${r.name} שילם`), 'primary'));
     }
-    if (r.canChat) tools.push(button(icon('chat'), () => ctx.openPerson(job.id, r.n), 'more', `צ'אט עם ${r.name}`));
-    if (r.phone) tools.push(button(icon('phone'), () => native.dial(local(r.phone)), 'more', `חייג ל${r.name}`));
-    if (r.phone || r.canChat) tools.push(button('👥', () => sharedGroupsSheet(job, r), 'more', `הקבוצות המשותפות עם ${r.name}`));
-    tools.push(button('🗑️', () => dismissSheet(job, r), 'more', `הסר את הבקשה של ${r.name}`));
+    if (r.canChat) tools.push(tool(icon('chat'), "צ'אט", () => ctx.openPerson(job.id, r.n), `צ'אט עם ${r.name}`));
+    if (r.phone) tools.push(tool(icon('phone'), 'חייג', () => native.dial(local(r.phone)), `חייג ל${r.name}`));
+    if (r.phone || r.canChat) tools.push(tool('👥', 'קבוצות', () => sharedGroupsSheet(job, r), `הקבוצות המשותפות עם ${r.name}`));
+    // סימנת "ביצע" ובסוף לא הבאת לו: מחזירים ל"בסוף לא" (גם אחרי סגירה)
+    if (r.status === 'done') {
+      tools.push(tool('↩️', 'לא ביצע', () => confirmSheet(`לסמן ש${r.name} בסוף לא ביצע?`,
+        r.thanked ? 'הודעת התודה כבר נשלחה לו, והיא לא נמחקת. רק הסימון אצלך משתנה.' : 'לא נשלחת לו שום הודעה. הנסיעה תחזור להיות פנויה.',
+        'כן, בסוף לא', () => act('/publish/outcome', { id: job.id, n: r.n, status: 'cancelled' }, 'סומן "בסוף לא"')), `סמן ש${r.name} בסוף לא ביצע`));
+    }
+    tools.push(tool('🗑️', 'הסר', () => dismissSheet(job, r), `הסר את הבקשה של ${r.name}`, 'danger'));
     const where = r.private ? (r.group ? `בפרטי, על ${r.group}` : 'בפרטי') : r.group;
+    const hint = requesterHint(job, r);
+    const showSignal = r.signal && r.status === 'given';
     return h('div', { className: `requester ${r.status || 'new'}` },
       h('div', { className: 'requester-head' },
         h('strong', null, r.name),
         r.status ? h('span', { className: `req-state ${r.status}` }, REQ_STATUS[r.status] + (r.thanked ? (r.paidFee ? (r.feePaid ? ' · 💰 שילם' : ' · 💰 לא שילם עדיין') : ' · 💰') : '')) : null,
         r.takenSent ? h('span', { className: 'req-state' }, 'קיבל נ') : null),
+      showSignal ? h('div', { className: `req-signal ${r.signal}` }, SIGNAL[r.signal] + (r.signalAt ? ` · ${ctx.clock(r.signalAt)}` : '')) : null,
       h('div', { className: 'muted' }, [r.phone ? local(r.phone) : '', where, ctx.clock(r.at)].filter(Boolean).join(' · ')),
       r.text ? h('div', { className: 'requester-text' }, `"${r.text}"`) : null,
       !r.quoted ? h('div', { className: 'muted' }, r.private
         ? 'כתב בפרטי בלי ציטוט. ודא שזה על הנסיעה הזו.'
         : 'כתב בקבוצה בלי ציטוט, מיד אחרי ההפצה שלך. ודא שזה על הנסיעה הזו.') : null,
-      tools.length ? h('div', { className: 'actions' }, tools) : null);
+      hint ? h('div', { className: `req-hint ${hint.cls}` }, hint.text) : null,
+      main.length ? h('div', { className: 'req-main' }, main) : null,
+      h('div', { className: 'req-tools' }, tools));
   }
 
   // הסרת בקשה: "לא רוצה לתת לו". לא נשלחת לו שום הודעה, והוא עובר ל"הוסרו" (אפשר להחזיר)

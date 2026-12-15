@@ -3122,7 +3122,8 @@ async function notifyPublishEvent(phone, event) {
         message: { conversation: q.text || "ת" },
       };
     }
-  } else if (event.type === "finished") card = ui.publishFinishedCard(event);
+  } else if (event.type === "signal") card = ui.publishSignalCard(event);
+  else if (event.type === "finished") card = ui.publishFinishedCard(event);
   else if (event.type === "list-synced") card = ui.listSyncedCard(event);
   else if (event.type === "list-ask-merge") card = ui.listAskMergeCard(event);
   else if (event.type === "list-ask-delete") card = ui.listAskDeleteCard(event);
