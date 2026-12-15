@@ -713,6 +713,36 @@ export function createMatcher(citiesData, streetsData = {}, ilData = null) {
     return rideMatchesOne(text, state, groupName);
   }
 
+  // "יעד ים": כל נסיעה שמגיעה ל-ים, לא משנה מאיפה היא יוצאת. נסיעה בתוך העיר עצמה לא נחשבת
+  function destinationMatches(matchText, dest, places, groupName = "") {
+    const yes = (reason) => ({ ok: true, reason });
+    const no = (reason) => ({ ok: false, reason });
+    if (!dest) return no("לא נבחר יעד");
+    const declared = internalCityOf(matchText);
+    if (declared) return no(`נסיעה פנימית ב${declared}`);
+    const roles = resolveRoles(places, matchText);
+    if (!roles.cities.includes(dest)) return no(`${dest} לא מופיעה בהודעה`);
+    if (roles.cities.length === 1) {
+      // "רמה ד לרמה ב": נסיעה בתוך העיר, לא נסיעה שמגיעה אליה
+      const internal = checkInternalRide(matchText, dest, places, [], groupName);
+      if (internal.ok) return no(`נסיעה פנימית ב${dest}`);
+      return roles.to === dest ? yes(`נוסעת ל${dest}`) : no(`${dest} מופיעה כמוצא או כנסיעה פנימית`);
+    }
+    if (roles.to === dest) return yes(`נוסעת ל${dest}${roles.from ? ` (מ${roles.from})` : ""}`);
+    // "שמש ים לגבעז": היעד הוא העצירה הראשונה אחרי המוצא, והנסיעה ממשיכה הלאה
+    for (const line of String(matchText).split("\n")) {
+      const seq = [];
+      for (const p of findPlaces(line)) {
+        if (["street", "neighborhood", "village"].includes(p.kind)) continue;
+        if (seq.at(-1) !== p.city) seq.push(p.city);
+      }
+      if (seq.length < 2) continue;
+      if (seq[0] === roles.from && seq[1] === dest) return yes(`נוסעת ל${dest} (מ${roles.from}, וממשיכה ל${roles.to})`);
+      break;
+    }
+    return no(`${dest} מופיעה כמוצא ולא כיעד`);
+  }
+
   function rideMatchesOne(text, state, groupName = "") {
     const yes = (reason) => ({ ok: true, reason });
     const no = (reason) => ({ ok: false, reason });
@@ -722,6 +752,7 @@ export function createMatcher(citiesData, streetsData = {}, ilData = null) {
     // "סביב חשמונאים 5": כל נסיעה שהאיסוף שלה ברדיוס, לא משנה לאן ולא משנה מאיזו עיר
     if (state.mode === "near") return nearMatcher ? nearMatcher(matchText, state, groupName) : no("חיפוש לפי מיקום לא נטען");
     const places = findPlaces(matchText);
+    if (state.mode === "to") return destinationMatches(matchText, state.destination, places, groupName);
     const home = state.origin;
 
     // רשימת כל הערים שזוהו בהודעה
@@ -958,9 +989,36 @@ export const CITY_ALIAS_MAP = {
   "אלומה": "חזון יחזקאל",
 };
 
+// ---------- חיפוש לפי יעד: "יעד ים", "פנוי יעד שמש", "פ יעד בב" ----------
+// נוסח נפרד עם המילה "יעד", כדי שלא ישנה שום פקודה קיימת ("פנוי שמש", "פנוי לשמש" נשארים כמו שהיו)
+const DEST_CMD_RE = /^(?:(?:פנוי|פ)\s+)?(?:ל?יעד)\s+(.+)$/;
+
+// עיר (או יישוב) שהביטוי כולו הוא השם שלה. לא רחוב ולא שכונה
+function placeCity(phrase) {
+  if (!phrase) return null;
+  if (Object.hasOwn(CITY_ALIAS_MAP, phrase)) return CITY_ALIAS_MAP[phrase];
+  const words = phrase.split(" ").length;
+  const whole = findPlaces(phrase).find((p) => p.start === 0 && p.end === words - 1 && (p.kind === "alias" || p.kind === "village"));
+  return whole?.city || null;
+}
+
+// { mode: "to", destination } כשההודעה היא חיפוש לפי יעד, אחרת null
+export function parseDestinationCommand(rawText) {
+  const m = normalizeText(rawText).match(DEST_CMD_RE);
+  if (!m) return null;
+  const rest = m[1].replace(/^(?:ל|אל)\s+/, "").trim();
+  // "יעד לים", "יעד לבית שמש" (אבל "יעד לוד" הוא לוד)
+  const city = placeCity(rest) || (/^ל/.test(rest) ? placeCity(rest.slice(1)) : null);
+  if (!city) return null;
+  return { mode: "to", origin: null, destination: city, displayText: `🎯 ל${city} (מכל מקום)` };
+}
+
 export function processDriverCommand(rawText) {
   const raw = String(rawText || "").trim();
   const norm = normalizeText(raw);
+
+  const dest = parseDestinationCommand(raw);
+  if (dest) return dest;
 
   // 1. האם יש פקודת מסלול מקוצרת עם שני כינויים שונים? (למשל: "פ ים שמש", "ים שמש", "פנוי שמש בב")
   const cleanCmd = norm.replace(/^(?:פ|פנוי)\s+/, "");
@@ -1019,6 +1077,7 @@ const SEARCH_COMMAND_WORDS = new Set([
 export function isSearchCommand(rawText) {
   const norm = normalizeText(rawText);
   if (norm === "פנוי" || /^(?:פנוי|פ) /.test(norm)) return true;
+  if (!/[?؟]/.test(String(rawText)) && parseDestinationCommand(rawText)) return true;
 
   const hasKeyword = /(^| )(?:פנימי|צמצם|צמצום)( |$)/.test(norm) || / פ$/.test(norm);
   const looksLikeSearch = /מחפש|צמצם|פנימי| פ$/.test(norm) ||

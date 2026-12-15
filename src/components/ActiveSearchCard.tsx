@@ -78,6 +78,8 @@ export const ActiveSearchCard: React.FC<ActiveSearchCardProps> = ({
         return 'יציאה מעיר (חיצוני ופנימי)';
       case 'reduce':
         return 'מצב צמצום (פנימי וחיצוני)';
+      case 'to':
+        return 'לפי יעד (מכל מקום)';
       default:
         return 'לא מוגדר';
     }

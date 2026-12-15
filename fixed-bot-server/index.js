@@ -1554,6 +1554,7 @@ function describeMode(state) {
   if (state.mode === "internal") return `נסיעות פנימיות בתוך ${state.origin} בלבד`;
   if (state.mode === "city_all" || state.mode === "reduce") return `נסיעות בתוך ומחוץ ל-${state.origin}`;
   if (state.mode === "route") return `רק נסיעות מ-${state.origin} ל-${state.destination}`;
+  if (state.mode === "to") return `כל נסיעה ל-${state.destination}, לא משנה מאיפה`;
   if (state.mode === "near") return `כל נסיעה שהאיסוף שלה עד ${state.radiusKm} ק"מ מ${state.place}, לכל יעד`;
   return `נסיעות מ-${state.origin}`;
 }

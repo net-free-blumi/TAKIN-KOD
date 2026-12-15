@@ -29,6 +29,7 @@ export function searchKind(s) {
   if (s.mode === "internal") return "internal";
   if (s.mode === "reduce") return "reduce";
   if (s.mode === "near") return "near";
+  if (s.mode === "to") return "to";
   if (s.mode === "route" || s.destination) return "route";
   return "from";
 }
