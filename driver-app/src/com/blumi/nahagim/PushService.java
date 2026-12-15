@@ -267,6 +267,13 @@ public final class PushService extends Service {
                 if (!item.optString("group").isEmpty()) text += " · " + item.optString("group");
                 if (!item.optString("text").isEmpty()) text += "\n\"" + item.optString("text") + "\"";
                 Notifications.publish(this, job + ":" + item.optLong("seq"), "🙋 מבקש לנסיעה שהפצת", text);
+            } else if ("signal".equals(item.optString("type"))) {
+                // the driver who got the ride wrote "מ" (calling the customer) or "ס" (agreed, taking it)
+                boolean agreed = "agreed".equals(item.optString("signal"));
+                String title = agreed ? "🤝 " + item.optString("name") + " סגר עם הלקוח" : "📞 " + item.optString("name") + " מתקשר ללקוח";
+                String text = item.optString("ride");
+                if (agreed) text += (text.isEmpty() ? "" : "\n") + "כשזה נכון, סמן ✅ ביצע בהפצה";
+                Notifications.publish(this, job + ":" + item.optLong("seq"), title, text);
             } else if ("request".equals(item.optString("stopReason")) && "stopped".equals(item.optString("state"))) {
                 Notifications.publish(this, job, "⏸️ ההפצה נעצרה",
                         "נשלחה ל-" + item.optInt("sent") + " מתוך " + item.optInt("total") + " קבוצות. אפשר להמשיך לשאר מהאפליקציה.");

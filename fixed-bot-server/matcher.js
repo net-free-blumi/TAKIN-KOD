@@ -60,6 +60,8 @@ export function normalizeText(text) {
 // הודעה בקבוצת נסיעות שהיא לא נסיעה: חדשות, תאונות, מודעות דירה ועבודה, שאלות ושיחה, רשימות קהילה.
 // נסיעה אמיתית קצרה: "שמש ים 180" / "פ שמש 50". מחזיר סיבה, או null כשזו יכולה להיות נסיעה
 const NON_RIDE_WORDS = /(?:להשכרה|למכירה|להשכיר|דירת\s*\d|\d\s*חדרים|חדרים|מ"ר|מ״ר|תאונ[הת]|הוזנק|פצוע|נפגע|נפצע|הלווי[הת]|נפטר|ברוך דיין|תהילים|מלגו?ת|משרה|דרושים|דרוש\/ה|קורס|מבצע|הנחה של|קנס|מד"א|מד״א|איחוד הצלה|כונני|זק"א|זק״א|חדשות|שיעור תורה|לרפואת|לעילוי נשמת|מזל טוב|הזמנה לחתונה|שמחת|אירוסין|בר מצו|ברית מילה|מישהו יודע|למישהו יש|מה הכתובת|יש למישהו|מחפש דירה|מחפשת דירה|השכרה)/;
+// נהג שמציע את עצמו: "חוזר ריק", "חזרה ריק", "ריק מי צריך"
+const DRIVER_OFFER = /(?:^|\s)(?:חוזר|חוזרת|חוזרים|חזרה|נוסע|נוסעת|יוצא|יוצאת)\s+(?:ריק|ריקה|ריקים)(?:\s|$)|(?:^|\s)(?:ריק|ריקה)\s+מי\s+צריך/;
 // פרסומת לתחנה / קבוצה בתשלום ("מחפשים תחנה?", "דמי הצטרפות 50 ₪ לחודש", "נא לא ללחוץ על הקישור").
 // כל סימן לבד יכול להופיע גם בנסיעה אמיתית, לכן חוסמים רק כשיש כמה סימנים יחד
 const AD_SIGNALS = [
@@ -108,6 +110,10 @@ export function nonRideReason(text) {
   if (words.length > 11 && !/(?<!\d)\d{2,3}(?!\d)/.test(first)) return "משפט ארוך ולא נסיעה";
   const head = lines.slice(0, 4).join("\n");
   if (NON_RIDE_WORDS.test(head)) return "חדשות / מודעה / שאלה, לא נסיעה";
+  // נהג שמודיע שהוא פנוי / חוזר ריק ("פנוי שמש ים", "חוזר ריק ים שמש"): לא נסיעה, אלא נהג שמחפש נסיעה
+  if (/^(?:נהג\s+|נהגת\s+)?(?:פנוי|פנויה)(?:\s|$)/.test(first) || DRIVER_OFFER.test(head)) return "נהג פנוי / חוזר ריק, לא נסיעה";
+  // עדכון על נסיעה קודמת ("בוטל שמש ים", "נסגר", "נהג שהיה בשמש ים 170 שיחזור אלי"), בהודעה קצרה
+  if (lines.length <= 2 && (/^(?:בוטל|בוטלה|מבוטל|מבוטלת|התבטל|התבטלה|נסגר|נסגרה|נלקח|נלקחה)(?:\s|$)/.test(first) || /^(?:ה?נהג|ה?נהגת)\s+ש(?:היה|הייתה|לקח|לקחה|דיבר|דיברה|הביא|הביאה|נסע|נסעה)(?:\s|$)/.test(first))) return "עדכון על נסיעה קודמת, לא נסיעה";
   // שאלה בשורה הראשונה, בלי מחיר בכל ההודעה ובלי "נהג" ("פנימי פסגז יש נהג?" כן נסיעה)
   const hasPrice = /(?<![\d:.])\d{2,4}(?![\d:.])/.test(raw.replace(/(?:\+?972|0)[-\s]?5\d[-\s]?\d{3}[-\s]?\d{4}/g, " "));
   if (/\?\s*$/.test(lines[0]) && words.length > 3 && !hasPrice && !/נהג/.test(lines[0])) return "שאלה, לא נסיעה";
@@ -319,7 +325,12 @@ export function createMatcher(citiesData, streetsData = {}, ilData = null) {
   const byFirstToken = new Map();
   for (const [phrase, byCity] of phrases) {
     const best = Math.max(...[...byCity.values()].map((k) => KIND_RANK[k]));
-    const winners = [...byCity].filter(([, k]) => KIND_RANK[k] === best);
+    let winners = [...byCity].filter(([, k]) => KIND_RANK[k] === best);
+    // "תל ציון" הוא גם עיר בפני עצמה וגם כינוי של "שער בנימין": השם של העיר עצמה גובר (אחרת הביטוי נופל לגמרי)
+    if (winners.length > 1) {
+      const own = winners.filter(([c]) => normalizeText(c) === phrase);
+      if (own.length === 1) winners = own;
+    }
     if (winners.length !== 1) continue;
     const [city, kind] = winners[0];
     const tokens = phrase.split(" ");
@@ -702,6 +713,36 @@ export function createMatcher(citiesData, streetsData = {}, ilData = null) {
     return rideMatchesOne(text, state, groupName);
   }
 
+  // "יעד ים": כל נסיעה שמגיעה ל-ים, לא משנה מאיפה היא יוצאת. נסיעה בתוך העיר עצמה לא נחשבת
+  function destinationMatches(matchText, dest, places, groupName = "") {
+    const yes = (reason) => ({ ok: true, reason });
+    const no = (reason) => ({ ok: false, reason });
+    if (!dest) return no("לא נבחר יעד");
+    const declared = internalCityOf(matchText);
+    if (declared) return no(`נסיעה פנימית ב${declared}`);
+    const roles = resolveRoles(places, matchText);
+    if (!roles.cities.includes(dest)) return no(`${dest} לא מופיעה בהודעה`);
+    if (roles.cities.length === 1) {
+      // "רמה ד לרמה ב": נסיעה בתוך העיר, לא נסיעה שמגיעה אליה
+      const internal = checkInternalRide(matchText, dest, places, [], groupName);
+      if (internal.ok) return no(`נסיעה פנימית ב${dest}`);
+      return roles.to === dest ? yes(`נוסעת ל${dest}`) : no(`${dest} מופיעה כמוצא או כנסיעה פנימית`);
+    }
+    if (roles.to === dest) return yes(`נוסעת ל${dest}${roles.from ? ` (מ${roles.from})` : ""}`);
+    // "שמש ים לגבעז": היעד הוא העצירה הראשונה אחרי המוצא, והנסיעה ממשיכה הלאה
+    for (const line of String(matchText).split("\n")) {
+      const seq = [];
+      for (const p of findPlaces(line)) {
+        if (["street", "neighborhood", "village"].includes(p.kind)) continue;
+        if (seq.at(-1) !== p.city) seq.push(p.city);
+      }
+      if (seq.length < 2) continue;
+      if (seq[0] === roles.from && seq[1] === dest) return yes(`נוסעת ל${dest} (מ${roles.from}, וממשיכה ל${roles.to})`);
+      break;
+    }
+    return no(`${dest} מופיעה כמוצא ולא כיעד`);
+  }
+
   function rideMatchesOne(text, state, groupName = "") {
     const yes = (reason) => ({ ok: true, reason });
     const no = (reason) => ({ ok: false, reason });
@@ -711,6 +752,7 @@ export function createMatcher(citiesData, streetsData = {}, ilData = null) {
     // "סביב חשמונאים 5": כל נסיעה שהאיסוף שלה ברדיוס, לא משנה לאן ולא משנה מאיזו עיר
     if (state.mode === "near") return nearMatcher ? nearMatcher(matchText, state, groupName) : no("חיפוש לפי מיקום לא נטען");
     const places = findPlaces(matchText);
+    if (state.mode === "to") return destinationMatches(matchText, state.destination, places, groupName);
     const home = state.origin;
 
     // רשימת כל הערים שזוהו בהודעה
@@ -947,9 +989,39 @@ export const CITY_ALIAS_MAP = {
   "אלומה": "חזון יחזקאל",
 };
 
+// ---------- חיפוש לפי יעד: "יעד ים", "פנוי יעד שמש", "פ יעד בב" ----------
+// נוסח נפרד עם המילה "יעד", כדי שלא ישנה שום פקודה קיימת ("פנוי שמש", "פנוי לשמש" נשארים כמו שהיו)
+const DEST_CMD_RE = /^(?:(?:פנוי|פ)\s+)?(?:ל?יעד)\s+(.+)$/;
+
+// עיר (או יישוב) שהביטוי כולו הוא השם שלה. לא רחוב ולא שכונה
+function placeCity(phrase) {
+  if (!phrase) return null;
+  if (Object.hasOwn(CITY_ALIAS_MAP, phrase)) return CITY_ALIAS_MAP[phrase];
+  const words = phrase.split(" ").length;
+  const whole = findPlaces(phrase).find((p) => p.start === 0 && p.end === words - 1 && (p.kind === "alias" || p.kind === "village"));
+  return whole?.city || null;
+}
+
+// { mode: "to", destination } כשההודעה היא חיפוש לפי יעד, אחרת null
+export function parseDestinationCommand(rawText) {
+  const m = normalizeText(rawText).match(DEST_CMD_RE);
+  if (!m) return null;
+  const rest = m[1].replace(/^(?:ל|אל)\s+/, "").trim();
+  // "יעד לים", "יעד לבית שמש" (אבל "יעד לוד" הוא לוד)
+  const city = placeCity(rest) || (/^ל/.test(rest) ? placeCity(rest.slice(1)) : null);
+  if (!city) return null;
+  return { mode: "to", origin: null, destination: city, displayText: `🎯 ל${city} (מכל מקום)` };
+}
+
+// עיר שנכתבה בשמה קובעת, לפני שכונה או רחוב של עיר אחרת: "פנוי רמות בית שמש" = בית שמש, לא רמות שבירושלים
+const mainPlace = (places) => places.find((p) => p.kind !== "neighborhood" && p.kind !== "street") || places[0];
+
 export function processDriverCommand(rawText) {
   const raw = String(rawText || "").trim();
   const norm = normalizeText(raw);
+
+  const dest = parseDestinationCommand(raw);
+  if (dest) return dest;
 
   // 1. האם יש פקודת מסלול מקוצרת עם שני כינויים שונים? (למשל: "פ ים שמש", "ים שמש", "פנוי שמש בב")
   const cleanCmd = norm.replace(/^(?:פ|פנוי)\s+/, "");
@@ -979,7 +1051,7 @@ export function processDriverCommand(rawText) {
     let city = CITY_ALIAS_MAP[cleanWithoutInternal];
     if (!city) {
       const places = findPlaces(cleanWithoutInternal.length > 0 ? cleanWithoutInternal : raw);
-      city = places[0]?.city || "בית שמש";
+      city = mainPlace(places)?.city || "בית שמש";
     }
     return { mode: "internal", origin: city, destination: null, displayText: `${city} (פנימי בלבד)` };
   }
@@ -989,7 +1061,7 @@ export function processDriverCommand(rawText) {
   let singleCity = CITY_ALIAS_MAP[cleanCmd.replace(/(^|\s)(צמצם|צמצום)(\s|$)/g, "").trim()];
   if (!singleCity) {
     const places = findPlaces(raw);
-    singleCity = places[0]?.city || (raw.length > 0 ? raw : "בית שמש");
+    singleCity = mainPlace(places)?.city || (raw.length > 0 ? raw : "בית שמש");
   }
 
   return { mode: "city_all", origin: singleCity, destination: null, displayText: `${singleCity} (בתוך ומחוץ לעיר)` };
@@ -1008,6 +1080,7 @@ const SEARCH_COMMAND_WORDS = new Set([
 export function isSearchCommand(rawText) {
   const norm = normalizeText(rawText);
   if (norm === "פנוי" || /^(?:פנוי|פ) /.test(norm)) return true;
+  if (!/[?؟]/.test(String(rawText)) && parseDestinationCommand(rawText)) return true;
 
   const hasKeyword = /(^| )(?:פנימי|צמצם|צמצום)( |$)/.test(norm) || / פ$/.test(norm);
   const looksLikeSearch = /מחפש|צמצם|פנימי| פ$/.test(norm) ||

@@ -577,6 +577,7 @@ export function howSearchCard() {
       `*פנוי שמש*\nבתוך העיר וגם ממנה החוצה\n\n` +
       `*פנוי שמש פנימי*\nרק בתוך העיר\n\n` +
       `*פ שמש ים*\nרק ממקום אחד לשני\n\n` +
+      `🎯 *יעד ים*\nכל נסיעה לירושלים, לא משנה מאיפה\n\n` +
       `📍 *סביב חשמונאים 5*\nכל נסיעה שיוצאת עד 5 ק"מ מחשמונאים, לכל יעד\n` +
       `או שלח *מיקום* (📎 ← מיקום) ובחר רדיוס\n\n` +
       `אפשר כך עם כל עיר. חיפוש נוסף? פשוט כתוב אותו.`,
@@ -984,9 +985,10 @@ export function publishStartedCard({ job }) {
 }
 
 const STATUS_MARK = { given: "🤝 קיבל ממך", done: "✅ ביצע", cancelled: "❌ בסוף לא" };
+const SIGNAL_MARK = { calling: "📞 מתקשר ללקוח", agreed: "🤝 סגר עם הלקוח" };
 const requesterLine = (r) =>
   `${r.n}. *${r.name}*${r.phone ? ` ${localPhone(r.phone)}` : ""}` +
-  `${r.private ? " · בפרטי" : r.group ? ` · ${r.group}` : ""}${r.status ? ` · ${STATUS_MARK[r.status]}` : ""}${r.thanked ? (r.paidFee ? (r.feePaid ? " · 💰 שילם" : " · 💰 לא שילם עדיין") : " · 💰") : ""}${r.takenSent ? " · קיבל נ" : ""}${r.dismissed ? " · 🗑️ הוסר" : ""}`;
+  `${r.private ? " · בפרטי" : r.group ? ` · ${r.group}` : ""}${r.status ? ` · ${STATUS_MARK[r.status]}` : ""}${r.thanked ? (r.paidFee ? (r.feePaid ? " · 💰 שילם" : " · 💰 לא שילם עדיין") : " · 💰") : ""}${r.status === "given" && r.signal ? ` · ${SIGNAL_MARK[r.signal] || ""}` : ""}${r.takenSent ? " · קיבל נ" : ""}${r.dismissed ? " · 🗑️ הוסר" : ""}`;
 
 export function publishRequestCard({ job, requester }) {
   const title = requester.private ? "🙋 *מבקש בפרטי*" : "🙋 *מבקש לנסיעה שלך*";
@@ -1046,6 +1048,20 @@ export function publishGivenCard({ job }) {
         : { id: `${CMD.publishJob} ${job.id}`, text: "📋 ההפצה" },
     ],
   };
+}
+
+// המבקש שקיבל ממך כתב "מ" (מתקשר ללקוח) או "ס" (סגר עם הלקוח). "ביצע" נשאר באישור שלך
+export function publishSignalCard({ job, requester, signal }) {
+  const agreed = signal === "agreed";
+  const text =
+    (agreed ? `🤝 *${requester.name} כתב "ס"*: סגר עם הלקוח ולוקח את הנסיעה.` : `📞 *${requester.name} כתב "מ"*: מתקשר עכשיו ללקוח.`) +
+    `\n\n🚕 ${firstLine(job.text)}` +
+    (agreed ? `\n\nכשזה נכון, סמן *ביצע*. לא סימנתי לבד.` : "");
+  const buttons = [];
+  if (agreed) buttons.push({ id: `${CMD.publishDone} ${job.id} ${requester.n}`, text: "✅ ביצע" });
+  buttons.push({ id: `${CMD.publishCancelled} ${job.id} ${requester.n}`, text: "❌ בסוף לא" });
+  buttons.push({ id: `${CMD.publishJob} ${job.id}`, text: "📋 ההפצה" });
+  return { text, buttons };
 }
 
 // אחרי "נ לשאר"

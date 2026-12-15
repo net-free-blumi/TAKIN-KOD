@@ -224,6 +224,10 @@ details p { margin-bottom: 10px; }
 .distance .icon { width: 20px; height: 20px; margin-inline-end: 5px; }
 .distance .real { margin-inline-start: 8px; padding: 1px 8px; border-radius: 8px; background: var(--ok-soft); font-size: .85rem; }
 .distance-note { margin-top: 4px; color: var(--muted); font-size: .8rem; }
+.real-route { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 48px; margin-top: 8px; padding: 10px 14px; border: 2px solid var(--ok); border-radius: 12px; background: var(--ok-soft); color: var(--ok); font-size: 1.08rem; font-weight: bold; }
+.real-route .icon { width: 22px; height: 22px; }
+.real-route.busy { opacity: .7; pointer-events: none; }
+html.density-compact .real-route { min-height: 44px; margin-top: 6px; padding: 8px 12px; font-size: 1rem; }
 /* log */
 .log-total { margin-bottom: 10px; padding: 12px 14px; border-radius: 16px; background: var(--taxi-soft); }
 .log-total strong { font-size: 1.5rem; }
@@ -464,7 +468,7 @@ button.send, button.send:active {
 .requesters h3 { margin-bottom: 6px; font-size: 1rem; }
 .requester { padding: 10px 12px; margin-bottom: 8px; border-radius: 14px; background: var(--soft); }
 .requester.given { background: var(--ok-soft); }
-.requester-head { display: flex; align-items: baseline; justify-content: space-between; }
+.requester-head { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; justify-content: space-between; }
 .requester-text { margin-top: 4px; overflow-wrap: anywhere; }
 .requester .actions { margin-top: 8px; }
 .requesters-dismissed { margin-top: 10px; }
@@ -776,3 +780,25 @@ button.tg-button.busy { opacity: .5; }
 button.tg-approved-go { margin-top: 4px; min-height: 42px; border: 0; border-radius: 8px; background: #1f7a5c; color: #fff; font-weight: bold; display: flex; align-items: center; justify-content: center; gap: 4px; }
 .fee-summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: bold; }
 .fee-summary .fee-change { width: auto; padding: 4px 8px; }
+
+/* כרטיס מבקש בהפצה: הצעד הבא בכפתורים גדולים עם מילים, ומתחת כלים קטנים עם שם */
+.req-hint { margin-top: 8px; padding: 6px 10px; border-radius: 10px; background: var(--bg); font-size: .88rem; line-height: 1.4; }
+.req-hint.ok { color: var(--ok); font-weight: bold; }
+.req-hint.wait { border: 1px dashed var(--line); }
+.req-signal { display: inline-block; margin-top: 6px; padding: 2px 10px; border-radius: 10px; background: var(--bg); font-size: .88rem; font-weight: bold; }
+.req-signal.agreed { background: var(--ok); color: #fff; }
+.req-main { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.req-main > button { flex: 1 1 40%; min-width: 0; min-height: 48px; padding: 6px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.req-main > button.primary { flex: 2 1 55%; }
+.req-main > button:not(.primary) { background: var(--btn-second); color: var(--btn-second-text); }
+.req-tools { display: flex; gap: 6px; margin-top: 8px; }
+.req-tools > button.req-tool {
+  flex: 1 1 0; min-width: 0; min-height: 52px; padding: 4px 2px; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 2px; background: var(--bg); color: var(--ink); border: 1px solid var(--line);
+}
+.req-tool .tool-glyph { font-size: 1.15rem; line-height: 1; }
+.req-tool .icon { width: 20px; height: 20px; }
+.req-tool .tool-label { font-size: .74rem; line-height: 1.1; white-space: nowrap; color: var(--muted); }
+.req-tools > button.req-tool.danger .tool-label { color: var(--bad); }
+html.density-compact .req-main > button { min-height: 42px; }
+html.density-compact .req-tools > button.req-tool { min-height: 44px; }

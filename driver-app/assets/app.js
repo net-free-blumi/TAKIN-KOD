@@ -16,7 +16,7 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
     ['settings', 'הגדרות', 'sliders'],
   ];
   const STATUS = { requested: 'הבקשה נשלחה, ממתין לסדרן', got: 'קיבלתי', done: 'בוצעה', missed: 'לא קיבלתי' };
-  const MODES = [['city_all', 'מהעיר ובתוכה'], ['internal', 'רק פנימי'], ['route', 'מעיר לעיר'], ['near', 'לפי מיקום']];
+  const MODES = [['city_all', 'מהעיר ובתוכה'], ['internal', 'רק פנימי'], ['route', 'מעיר לעיר'], ['to', 'לפי יעד'], ['near', 'לפי מיקום']];
   // חיפוש לפי מיקום: כל נסיעה שיוצאת ברדיוס, לא משנה לאן
   const NEAR_RADII = [3, 5, 10, 15, 20];
 
@@ -394,6 +394,7 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
     if (s.mode === 'near') return `📍 ${s.place || 'סביבי'} · ${s.radiusKm || 5} ק"מ`;
     if (s.mode === 'route' && s.destination) return `${s.origin} ← ${s.destination}`;
     if (s.mode === 'internal') return `${s.origin}, פנימי`;
+    if (s.mode === 'to') return `🎯 ל${s.destination}, מכל מקום`;
     return s.origin || s.displayText || 'חיפוש';
   }
 
@@ -403,6 +404,8 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
     if (s.mode === 'near') return `פנוי ${s.origin}`;
     if (s.mode === 'route') return `פנוי ${name(s.origin)} ${name(s.destination)}`;
     if (s.mode === 'internal') return `פנוי ${name(s.origin)} פנימי`;
+    // "יעד ים": כל נסיעה שמגיעה לעיר, לא משנה מאיפה
+    if (s.mode === 'to') return `יעד ${name(s.destination)}`;
     return `פנוי ${name(s.origin)}`;
   }
 
@@ -685,6 +688,32 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
     return Boolean(info.location && info.locationAllowed);
   }
 
+  // נסיעות שהמסלול שלהן מחושב עכשיו (הכפתור מראה "מחפש...")
+  const routing = new Set();
+
+  // הכתובת בכמה ניסוחים: רחוב ועיר, רחוב בלי מספר, בלי "רחוב"/"רח'", והטקסט של Waze
+  function addressQueries(ride) {
+    const town = ride.pickupTown || '';
+    const out = [];
+    const add = (text) => {
+      const q = String(text || '').replace(/['׳"״]/g, ' ').replace(/\s+/g, ' ').trim();
+      if (q.length >= 2 && !out.includes(q)) out.push(q);
+    };
+    const label = String(ride.pickupLabel || '').replace(/^(?:ב|מ)?(?:רחוב|רח['׳]?)\s+/, '').trim();
+    if (label) {
+      add(`${label} ${town}`);
+      const noNumber = label.replace(/\s*\d+[א-ת]?\s*$/, '').trim();
+      if (noNumber && noNumber !== label) add(`${noNumber} ${town}`);
+      if (!town) add(label);
+    }
+    try {
+      add(ride.waze ? new URL(ride.waze).searchParams.get('q') : '');
+    } catch (err) {
+      // אין טקסט ב-Waze
+    }
+    return out.slice(0, 4);
+  }
+
   async function realRoute(ride, quiet = false) {
     const info = device();
     if (!info.location || !info.locationAllowed) {
@@ -692,29 +721,28 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
       native.setLocation(true);
       throw new Error('צריך לאשר מיקום, ואז ללחוץ שוב');
     }
-    let query = '';
-    if (exactPickup(ride)) query = '';
-    else if (ride.pickupLabel) query = `${ride.pickupLabel.replace(/['׳]/g, '')} ${ride.pickupTown || ''}`.trim();
-    else {
-      try {
-        query = ride.waze ? new URL(ride.waze).searchParams.get('q') || '' : '';
-      } catch (err) {
-        query = '';
-      }
+    // כמה ניסוחים של הכתובת, שורה לכל אחד. הטלפון מנסה אותם לפי הסדר בשני שירותי מפות
+    const query = exactPickup(ride) ? '' : addressQueries(ride).join('\n');
+    if (routing.has(ride.id)) return;
+    routing.add(ride.id);
+    if (!quiet) render();
+    let result;
+    try {
+      result = await new Promise((resolve) => {
+        const id = ++nextId;
+        pending.set(id, resolve);
+        native.route(id, ride.pickup.lat, ride.pickup.lng, query);
+      });
+    } finally {
+      routing.delete(ride.id);
     }
-    if (!quiet) toast('מחשב מסלול...');
-    const result = await new Promise((resolve) => {
-      const id = ++nextId;
-      pending.set(id, resolve);
-      native.route(id, ride.pickup.lat, ride.pickup.lng, query);
-    });
+    if (!quiet) render();
     if (result.status !== 200) {
       if (quiet) return;
       throw new Error(result.status === 0 ? 'אין חיבור' : result.body?.error || 'לא הצלחתי לחשב מסלול');
     }
     // נקודה מדויקת מהשרת (בית או רחוב): המסלול מדויק גם בלי חיפוש כתובת בטלפון
     realRoutes.set(ride.id, { ...result.body, exact: Boolean(result.body.exact || exactPickup(ride)) });
-    if (!quiet) document.getElementById('toast').classList.remove('show');
     render();
   }
 
@@ -887,6 +915,11 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
           h('span', { className: 'real' }, real.exact ? 'מסלול אמיתי' : 'מסלול עד השכונה'))
         : distance ? h('div', { className: 'distance' }, icon('pin'), distance)
           : live && ride.pickup && locationWaiting() ? h('div', { className: 'distance waiting' }, icon('pin'), 'מחפש את המיקום שלך...') : null,
+      // הכפתור הגדול: מרחק וזמן אמיתיים, ישר בכרטיס (לא בתפריט ⋯)
+      live && ride.pickup && !(real && real.exact)
+        ? button([icon('route'), routing.has(ride.id) ? 'מחפש את הכתובת...' : real ? 'חפש שוב את הכתובת המדויקת' : 'מרחק אמיתי עד האיסוף'],
+          () => realRoute(ride), routing.has(ride.id) ? 'real-route busy' : 'real-route')
+        : null,
       real && !real.exact && ride.pickup?.precision !== 'zone' ? h('p', { className: 'distance-note' }, 'עד מרכז השכונה. הכתובת המדויקת לא נמצאה') : null,
       ride.manual ? null : opts.full ? h('p', { className: 'ride-text' }, plainText(ride.text)) : rideText(ride.text),
       ride.note ? h('p', { className: 'note' }, ride.note) : null,
@@ -947,7 +980,6 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
           native.stopSpeaking();
           return chats.openRide(ride);
         }) : null,
-        live && ride.pickup ? tool('route', 'מרחק אמיתי', () => realRoute(ride)) : null,
         checked && ride.waze ? tool('nav', 'Waze', () => native.navigate(ride.waze)) : null,
         ride.status !== 'new' && !full ? tool('more', 'פרטים מלאים', () => openRide(ride)) : null,
         ride.status !== 'new' && ride.status !== 'done' ? tool('edit', 'עריכה', () => log.editSheet(ride)) : null,
@@ -1342,8 +1374,10 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
       const saved = savedSearches();
       const nearOk = Boolean(state.me?.features?.nearSearch);
       if (b.mode === 'near' && !nearOk) b.mode = 'city_all';
-      const ready = b.origin && (b.mode !== 'route' || (b.destination && b.destination !== b.origin));
-      const draft = { mode: b.mode, origin: b.origin, destination: b.mode === 'route' ? b.destination : '' };
+      const toMode = b.mode === 'to';
+      const ready = toMode ? Boolean(b.destination) : b.origin && (b.mode !== 'route' || (b.destination && b.destination !== b.origin));
+      const draft = toMode ? { mode: 'to', origin: '', destination: b.destination }
+        : { mode: b.mode, origin: b.origin, destination: b.mode === 'route' ? b.destination : '' };
       const isSaved = saved.some((s) => searchKey(s) === searchKey(draft));
 
       const field = (label, key) => button(
@@ -1371,6 +1405,8 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
       let preview = 'בחר עיר, והבוט יחפש בשבילך.';
       if (b.mode === 'route' && b.origin && b.origin === b.destination) preview = 'בחר שתי ערים שונות.';
       else if (ready && b.mode === 'route') preview = `רק נסיעות מ${b.origin} אל ${b.destination}.`;
+      else if (ready && toMode) preview = `כל נסיעה שמגיעה ל${b.destination}, לא משנה מאיפה היא יוצאת.`;
+      else if (toMode) preview = 'בחר לאן, והבוט ישלח כל נסיעה לשם.';
       else if (ready && b.mode === 'internal') preview = `רק נסיעות בתוך ${b.origin}.`;
       else if (ready) preview = `נסיעות בתוך ${b.origin} וגם ממנה החוצה.`;
 
@@ -1398,8 +1434,8 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
           h('h2', null, 'חיפוש חדש'),
           segments(nearOk ? MODES : MODES.filter(([m]) => m !== 'near'), b.mode, (mode) => { b.mode = mode; render(); }),
           b.mode === 'near' ? nearPart() : [
-          field(b.mode === 'route' ? 'מאיפה' : 'עיר', 'origin'),
-          b.mode === 'route' ? field('לאן', 'destination') : null,
+          toMode ? null : field(b.mode === 'route' ? 'מאיפה' : 'עיר', 'origin'),
+          b.mode === 'route' || toMode ? field('לאן', 'destination') : null,
           h('p', { className: 'preview' }, preview),
           go],
           b.mode !== 'near' && ready && !isSaved ? button('שמור כקיצור', () => {

@@ -74,13 +74,13 @@ function normalizeSearchState(st) {
   }
 
   let searches = Array.isArray(st.searches) ? [...st.searches] : [];
-  if (searches.length === 0 && st.active && st.origin) {
+  if (searches.length === 0 && st.active && (st.origin || st.destination)) {
     searches = [{
       id: "s_migrated",
       mode: st.mode || "city_all",
       origin: st.origin,
       destination: st.destination || null,
-      displayText: st.displayText || `${st.origin}`,
+      displayText: st.displayText || `${st.origin || st.destination}`,
       addedAt: new Date().toISOString(),
     }];
   }
