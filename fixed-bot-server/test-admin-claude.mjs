@@ -17,7 +17,7 @@ let lastSpawn;
 const spawnStub = (b, args, opts) => { lastSpawn = { args, opts }; const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kill = () => c.emit('close', null, 'SIGTERM');
   setTimeout(() => { c.stdout.emit('data', JSON.stringify({ result: 'תיקנתי.\nREADY_TO_DEPLOY: כפתור חדש', session_id: 's1', is_error: false, num_turns: 3 })); c.emit('close', 0, null); }, 20); return c; };
 const runStub = async (cmd, args) => { gitCalls.push(args.join(' ')); if (args[0] === 'rev-parse') return { code: 0, out: 'abc123\n', err: '' }; if (args[0] === 'diff' && args[1] === '--stat') return { code: 0, out: ' a.js | 2 +\n', err: '' }; if (args[0] === 'diff' && args[1] === '--name-only') return { code: 0, out: 'fixed-bot-server/x.txt\n', err: '' }; return { code: 0, out: '', err: '' }; };
-const a = createAdminClaude({ env, botDir: '/home/ubuntu/wa-rides-bot', home: H, spawnImpl: spawnStub, runImpl: runStub, log: () => {} });
+const a = createAdminClaude({ env, botDir: '/home/ubuntu/wa-rides-bot', home: H, spawnImpl: spawnStub, runImpl: runStub, log: () => {}, groupJid: 'G1@g.us' });
 const ok = (c, m) => { if (!c) { console.log('FAIL', m, out); process.exit(1); } console.log('ok', m); };
 ok(!a.maybeHandle({ key: admin, text: 'שלום', send }), 'normal msg ignored');
 ok(!a.maybeHandle({ key: other, text: 'מצב חכם', send }), 'other number ignored');
@@ -32,6 +32,15 @@ a.maybeHandle({ key: admin, text: 'אשר 4321', send }); await wait(300);
 ok(gitCalls.some(c => c.startsWith('push ')) && out.at(-1).includes('עלה ל-main'), 'deploy pushes');
 a.maybeHandle({ key: admin, text: 'מצב רגיל', send }); await wait(5);
 ok(!a.maybeHandle({ key: admin, text: 'חיפוש', send }), 'back to normal');
+// קבוצת התיקונים
+const gk = { remoteJid: 'G1@g.us', participant: '972533333333@s.whatsapp.net', fromMe: false };
+ok(!a.maybeHandleGroup({ key: { ...gk, fromMe: true }, jid: 'G1@g.us', text: 'דיווח 👎', send }), 'group: bot own msg ignored');
+ok(!a.maybeHandleGroup({ key: gk, jid: 'OTHER@g.us', text: 'היי', send }), 'group: other group ignored');
+ok(a.maybeHandleGroup({ key: gk, jid: 'G1@g.us', text: 'למה זה נשלח?', quoted: 'נסיעה מבית שמש', send }), 'group: any message handled'); await wait(400);
+ok(lastSpawn.args[1].includes('קבוצת התיקונים') && lastSpawn.args[1].includes('נסיעה מבית שמש'), 'group: quoted text in prompt');
+ok(a.state.groupSessionId === 's1', 'group: own session');
+ok(a.maybeHandleGroup({ key: gk, jid: 'G1@g.us', text: 'קלוד תבדוק שוב', send }), 'group: with prefix'); await wait(400);
+ok(lastSpawn.args.includes('--resume') && !lastSpawn.args[1].includes('קלוד תבדוק'), 'group: prefix stripped and resumed');
 // תזכורות
 const t = parseIsraelTime('2026-12-17T08:00'); ok(new Date(t).toISOString() === '2026-12-17T06:00:00.000Z', 'israel winter time');
 ok(new Date(parseIsraelTime('2026-07-01T08:00')).toISOString() === '2026-07-01T05:00:00.000Z', 'israel summer time');

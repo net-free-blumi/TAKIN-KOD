@@ -173,11 +173,11 @@ const adminAi = createAdminAiFromEnv({
   }),
 });
 
-// מצב חכם: Claude Code על המנוי של המנהל (בלי מפתח API). כבוי כל עוד אין CLAUDE_CODE_OAUTH_TOKEN ב-.env
-const adminClaude = createAdminClaude({ botDir: __dirname });
-adminClaude.startReminders(() => getMainBotSock());
-
 export const BUG_REPORT_GROUP_JID = "120363402521442927@g.us";
+
+// מצב חכם: Claude Code על המנוי של המנהל (בלי מפתח API), בפרטי ובקבוצת התיקונים. כבוי כל עוד אין CLAUDE_CODE_OAUTH_TOKEN ב-.env
+const adminClaude = createAdminClaude({ botDir: __dirname, groupJid: BUG_REPORT_GROUP_JID });
+adminClaude.startReminders(() => getMainBotSock());
 
 // מספר שכבר במערכת: מנהל, נהג מאושר או ממתין לאישור
 function isRegisteredPhone(raw) {
@@ -1966,6 +1966,13 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
       const adminSend = (t) => (getMainBotSock() || sock).sendMessage(jid, { text: t });
       if (adminClaude.maybeHandle({ key: m.key, text, send: adminSend })) continue;
       if (adminAi.maybeHandle({ key: m.key, text, send: (t) => (getMainBotSock() || sock).sendMessage(jid, { text: t }) })) continue;
+    }
+    // קבוצת התיקונים: Claude עונה לכל הודעה של אדם. תגובה להודעה (למשל דיווח 👎) מגיעה עם ההודעה המצוטטת
+    if (isGroup && jid === BUG_REPORT_GROUP_JID && sessionContext.isMainBot && !m.key.fromMe && text) {
+      const quotedMsg = unwrapMessage(m.message)?.extendedTextMessage?.contextInfo?.quotedMessage;
+      const quoted = quotedMsg ? extractMessageText({ message: quotedMsg }) : "";
+      const groupSend = (t) => (getMainBotSock() || sock).sendMessage(jid, { text: t });
+      if (adminClaude.maybeHandleGroup({ key: m.key, jid, text, quoted, send: groupSend })) continue;
     }
     // אישור הצ'אטים של האפליקציה מטופל בסשן של הנהג. הבוט לא עונה עליו
     if (!isGroup && sessionContext.isMainBot && CONFIRM_RE.test(text.trim())) continue;
