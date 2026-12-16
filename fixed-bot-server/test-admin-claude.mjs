@@ -1,0 +1,46 @@
+// בדיקה: node fixed-bot-server/test-admin-claude.mjs <תיקיית fixed-bot-server> [claude.exe] <תיקייה זמנית>
+import fs from 'fs'; import path from 'path'; import { EventEmitter } from 'events';
+const dir = process.argv[2], bin = process.argv[3], H = process.argv[4];
+process.env.ADMIN_REMINDERS_PATH = path.join(H, 'rem.json');
+const { createAdminClaude } = await import(path.join(dir, 'admin-claude.js').replace(/^/, 'file:///'));
+const { hashPin } = await import('file:///' + path.join(dir, 'admin-ai.js'));
+const { addReminder, loadReminders, parseIsraelTime } = await import('file:///' + path.join(dir, 'admin-reminders.js'));
+fs.rmSync(H, { recursive: true, force: true }); fs.mkdirSync(path.join(H, 'repo', '.git'), { recursive: true });
+const admin = { remoteJid: '972515157166@s.whatsapp.net', fromMe: false };
+const other = { remoteJid: '972500000000@s.whatsapp.net', fromMe: false };
+const env = { ADMIN_AI_JIDS: '972515157166@s.whatsapp.net', CLAUDE_CODE_OAUTH_TOKEN: 'fake-token-123', ADMIN_AI_PIN_HASH: hashPin('4321'), ANTHROPIC_API_KEY: 'sk-ant-should-not-pass' };
+const out = []; const send = async (t) => out.push(t);
+const wait = (ms) => new Promise(r => setTimeout(r, ms));
+const gitCalls = [];
+// stub: מחזיר תשובה עם READY_TO_DEPLOY
+let lastSpawn;
+const spawnStub = (b, args, opts) => { lastSpawn = { args, opts }; const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kill = () => c.emit('close', null, 'SIGTERM');
+  setTimeout(() => { c.stdout.emit('data', JSON.stringify({ result: 'תיקנתי.\nREADY_TO_DEPLOY: כפתור חדש', session_id: 's1', is_error: false, num_turns: 3 })); c.emit('close', 0, null); }, 20); return c; };
+const runStub = async (cmd, args) => { gitCalls.push(args.join(' ')); if (args[0] === 'rev-parse') return { code: 0, out: 'abc123\n', err: '' }; if (args[0] === 'diff' && args[1] === '--stat') return { code: 0, out: ' a.js | 2 +\n', err: '' }; if (args[0] === 'diff' && args[1] === '--name-only') return { code: 0, out: 'fixed-bot-server/x.txt\n', err: '' }; return { code: 0, out: '', err: '' }; };
+const a = createAdminClaude({ env, botDir: '/home/ubuntu/wa-rides-bot', home: H, spawnImpl: spawnStub, runImpl: runStub, log: () => {} });
+const ok = (c, m) => { if (!c) { console.log('FAIL', m, out); process.exit(1); } console.log('ok', m); };
+ok(!a.maybeHandle({ key: admin, text: 'שלום', send }), 'normal msg ignored');
+ok(!a.maybeHandle({ key: other, text: 'מצב חכם', send }), 'other number ignored');
+ok(a.maybeHandle({ key: admin, text: 'מצב חכם', send }), 'smart on'); await wait(5);
+ok(a.maybeHandle({ key: admin, text: 'תוסיף כפתור', send }), 'ask'); await wait(400);
+ok(!('ANTHROPIC_API_KEY' in lastSpawn.opts.env) && lastSpawn.opts.env.CLAUDE_CODE_OAUTH_TOKEN === 'fake-token-123', 'no api key in child env');
+ok(out.some(t => t.includes('תיקון מוכן') && t.includes('אשר')), 'pending shown');
+ok(a.state.pending?.head === 'abc123', 'pending stored');
+a.maybeHandle({ key: admin, text: 'אשר 1111', send }); await wait(20);
+ok(out.at(-1).includes('קוד שגוי') && a.state.pending, 'wrong pin rejected');
+a.maybeHandle({ key: admin, text: 'אשר 4321', send }); await wait(300);
+ok(gitCalls.some(c => c.startsWith('push ')) && out.at(-1).includes('עלה ל-main'), 'deploy pushes');
+a.maybeHandle({ key: admin, text: 'מצב רגיל', send }); await wait(5);
+ok(!a.maybeHandle({ key: admin, text: 'חיפוש', send }), 'back to normal');
+// תזכורות
+const t = parseIsraelTime('2026-12-17T08:00'); ok(new Date(t).toISOString() === '2026-12-17T06:00:00.000Z', 'israel winter time');
+ok(new Date(parseIsraelTime('2026-07-01T08:00')).toISOString() === '2026-07-01T05:00:00.000Z', 'israel summer time');
+addReminder({ at: '2030-01-01T09:00', text: 'בדיקה' }); ok(loadReminders().length === 1, 'reminder saved');
+// CLI אמיתי עם טוקן מזויף: בודק שהדגלים עוברים ושהשגיאה מוצגת יפה
+if (bin) {
+  const out2 = []; fs.rmSync(path.join(H, 'state.json'), { force: true });
+  const b = createAdminClaude({ env: { ...env, ADMIN_CLAUDE_BIN: bin }, botDir: 'C:/x/wa-rides-bot', home: H, runImpl: async () => ({ code: 0, out: '', err: '' }), log: console.log });
+  b.maybeHandle({ key: admin, text: 'קלוד מה שלומך', send: async (x) => out2.push(x) });
+  for (let i = 0; i < 120 && !out2.some(x => x.includes('⚠️')); i++) await wait(500);
+  console.log('real CLI replies:', out2);
+}

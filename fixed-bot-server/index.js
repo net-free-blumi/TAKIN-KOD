@@ -8,6 +8,7 @@ import { isCommandDisabled, disabledReplyText } from "./bot-texts.js";
 import { startDashboard, recordEvent, recordError, getRecentEvents, getErrorReports } from "./dashboard-api.js";
 import { createAdminAiFromEnv } from "./admin-ai.js";
 import { createReadOnlyTools } from "./admin-ai-tools.js";
+import { createAdminClaude } from "./admin-claude.js";
 
 import "dotenv/config";
 
@@ -171,6 +172,10 @@ const adminAi = createAdminAiFromEnv({
     loadUsers: () => loadUsersData(),
   }),
 });
+
+// מצב חכם: Claude Code על המנוי של המנהל (בלי מפתח API). כבוי כל עוד אין CLAUDE_CODE_OAUTH_TOKEN ב-.env
+const adminClaude = createAdminClaude({ botDir: __dirname });
+adminClaude.startReminders(() => getMainBotSock());
 
 export const BUG_REPORT_GROUP_JID = "120363402521442927@g.us";
 
@@ -1958,6 +1963,8 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
     }
     // צ'אט AI של המנהל: זיהוי לפי jid מדויק בלבד, לפני כל מיפוי LID. העבודה רצה ברקע
     if (!isGroup && sessionContext.isMainBot && !m.key.fromMe && text) {
+      const adminSend = (t) => (getMainBotSock() || sock).sendMessage(jid, { text: t });
+      if (adminClaude.maybeHandle({ key: m.key, text, send: adminSend })) continue;
       if (adminAi.maybeHandle({ key: m.key, text, send: (t) => (getMainBotSock() || sock).sendMessage(jid, { text: t }) })) continue;
     }
     // אישור הצ'אטים של האפליקציה מטופל בסשן של הנהג. הבוט לא עונה עליו
