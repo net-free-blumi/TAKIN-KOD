@@ -167,25 +167,6 @@ export const Navbar: React.FC<NavbarProps> = ({
               {wa.connected ? 'וואטסאפ מחובר' : 'וואטסאפ מנותק'}
             </span>
           </div>
-
-          {/* Search Status */}
-          <div
-            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border ${
-              search.active
-                ? 'bg-amber-950/40 border-amber-500/40 text-amber-300 shadow-[0_0_12px_rgba(245,158,11,0.15)]'
-                : 'bg-slate-900 border-slate-700/60 text-slate-400'
-            }`}
-          >
-            <span
-              className={`w-2 h-2 rounded-full ${
-                search.active ? 'bg-amber-400 animate-ping' : 'bg-slate-500'
-              }`}
-            />
-            <span className="flex items-center gap-1">
-              <Radio className="w-3 h-3 opacity-80" />
-              {search.active ? 'חיפוש פעיל' : 'מצב שינה / תפוס'}
-            </span>
-          </div>
         </div>
 
         {/* Action Buttons */}
