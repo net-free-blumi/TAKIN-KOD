@@ -252,7 +252,11 @@ export function createAdminClaude({
       "Bash(git branch:*)", "Bash(git rev-parse:*)",
       "Bash(node --check:*)",
       `Bash(node ${path.join(botDir, "admin-reminder.mjs")}:*)`,
-      "Bash(pm2 logs:*)", "Bash(pm2 status:*)", "Bash(pm2 list:*)",
+      "Bash(pm2 logs:*)", "Bash(pm2 status:*)", "Bash(pm2 list:*)", "Bash(pm2 jlist:*)", "Bash(pm2 show:*)", "Bash(pm2 describe:*)",
+      // פקודות קריאה, כולל בשרשור (|, ;) לסינון לוגים ונתונים
+      "Bash(cat:*)", "Bash(head:*)", "Bash(tail:*)", "Bash(grep:*)", "Bash(ls:*)", "Bash(wc:*)", "Bash(sort:*)", "Bash(uniq:*)",
+      "Bash(cut:*)", "Bash(tr:*)", "Bash(echo:*)", "Bash(date:*)", "Bash(uptime:*)", "Bash(free:*)", "Bash(df:*)", "Bash(du:*)",
+      "Bash(ps:*)", "Bash(jq:*)", "Bash(stat:*)", "Bash(file:*)",
     ];
     const denied = [
       "WebFetch", "WebSearch",
