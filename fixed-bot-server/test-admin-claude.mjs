@@ -2,6 +2,7 @@
 import fs from 'fs'; import path from 'path'; import { EventEmitter } from 'events';
 const dir = process.argv[2], bin = process.argv[3], H = process.argv[4];
 process.env.ADMIN_REMINDERS_PATH = path.join(H, 'rem.json');
+process.env.ADMIN_ACTION_PATH = path.join(H, 'act.json');
 const { createAdminClaude } = await import(path.join(dir, 'admin-claude.js').replace(/^/, 'file:///'));
 const { hashPin } = await import('file:///' + path.join(dir, 'admin-ai.js'));
 const { addReminder, loadReminders, parseIsraelTime } = await import('file:///' + path.join(dir, 'admin-reminders.js'));
@@ -74,4 +75,20 @@ if (bin) {
   ok(out3.at(-1).includes('קוד האישור'), 'asks for pin');
   c.maybeHandleGroup({ key: gk2, jid: 'G1@g.us', text: '4321', send: send3 }); await wait(300);
   ok(pushed.length === 1 && out3.at(-1).includes('עלה ל-main'), 'pin after button deploys');
+}
+// פעולה חיה שמחכה לאישור, ומחיקת הודעת הקוד
+{
+  const out4 = []; const removed = [];
+  const send4 = async (t) => out4.push(t); send4.buttons = async (t) => out4.push(t); send4.remove = async (k) => removed.push(k.id);
+  fs.rmSync(path.join(H, 'state.json'), { force: true });
+  const { ACTION_PATH } = await import('file:///' + path.join(dir, 'admin-api.mjs'));
+  const sp = () => { const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kill = () => {};
+    setTimeout(() => { fs.writeFileSync(ACTION_PATH, JSON.stringify({ method: 'POST', path: '/api/sessions/disconnect', body: { phone: '9725' }, summary: 'ניתוק נהג' })); c.stdout.emit('data', JSON.stringify({ result: 'הכנתי ניתוק.', session_id: 's7', is_error: false })); c.emit('close', 0, null); }, 10); return c; };
+  const d = createAdminClaude({ env, botDir: '/b', home: H, spawnImpl: sp, runImpl: async () => ({ code: 0, out: '', err: '' }), log: () => {}, groupJid: 'G1@g.us' });
+  const gk3 = { remoteJid: 'G1@g.us', participant: 'x@s.whatsapp.net', fromMe: false, id: 'PINMSG' };
+  d.maybeHandleGroup({ key: { ...gk3, id: 'Q' }, jid: 'G1@g.us', text: 'תנתק את הנהג', send: send4 }); await wait(300);
+  ok(out4.at(-1).includes('פעולה שמחכה לאישור') && d.state.pending?.type === 'action', 'action pending');
+  ok(!fs.existsSync(ACTION_PATH), 'action file consumed');
+  d.maybeHandleGroup({ key: gk3, jid: 'G1@g.us', text: 'אשר 1111', send: send4 }); await wait(50);
+  ok(removed.includes('PINMSG') && d.state.pending, 'pin msg deleted, wrong pin keeps pending');
 }
