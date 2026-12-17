@@ -1,3 +1,4 @@
+import { shouldAskDailySearch } from "./work-day.js";
 import cron from "node-cron";
 import fs from "node:fs";
 import path from "node:path";
@@ -788,7 +789,8 @@ export async function sendDailySearchQuestion() {
     return false;
   }
 }
-cron.schedule("50 20 * * *", () => { sendDailySearchQuestion().catch(() => {}); }, { timezone: "Asia/Jerusalem" });
+// ראשון-חמישי בלבד, ולא בערב חג / חג
+cron.schedule("50 20 * * 0-4", () => { if (shouldAskDailySearch()) sendDailySearchQuestion().catch(() => {}); }, { timezone: "Asia/Jerusalem" });
 
 async function handleDailySearchAnswer(text, send) {
   const t = String(text || "").trim();
