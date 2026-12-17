@@ -53,3 +53,25 @@ if (bin) {
   for (let i = 0; i < 120 && !out2.some(x => x.includes('⚠️')); i++) await wait(500);
   console.log('real CLI replies:', out2);
 }
+// כפתורים ואישור בשני שלבים
+{
+  const out3 = []; const btnSent = [];
+  const send3 = async (t) => out3.push(t); send3.buttons = async (t, l) => btnSent.push([t, l]);
+  fs.rmSync(path.join(H, 'state.json'), { force: true });
+  let reply = 'מה לעשות?\nBUTTONS: להסיר | להשאיר';
+  const sp = (b, args, opts) => { const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kill = () => {};
+    setTimeout(() => { c.stdout.emit('data', JSON.stringify({ result: reply, session_id: 's9', is_error: false })); c.emit('close', 0, null); }, 10); return c; };
+  const pushed = [];
+  const rs = async (cmd, args) => { if (args[0] === 'push') pushed.push(1); if (args[0] === 'rev-parse') return { code: 0, out: 'h1\n', err: '' }; if (args[0] === 'diff' && args[1] === '--stat') return { code: 0, out: ' a | 1\n', err: '' }; if (args[0] === 'diff' && args[1] === '--name-only') return { code: 0, out: 'src/x.tsx\n', err: '' }; return { code: 0, out: '', err: '' }; };
+  const c = createAdminClaude({ env, botDir: '/b', home: H, spawnImpl: sp, runImpl: rs, log: () => {}, groupJid: 'G1@g.us' });
+  const gk2 = { remoteJid: 'G1@g.us', participant: 'x@s.whatsapp.net', fromMe: false };
+  c.maybeHandleGroup({ key: gk2, jid: 'G1@g.us', text: 'תסיר את התג', send: send3 }); await wait(300);
+  ok(btnSent[0] && btnSent[0][1].join() === 'להסיר,להשאיר' && !btnSent[0][0].includes('BUTTONS'), 'buttons sent');
+  reply = 'הסרתי.\nREADY_TO_DEPLOY: הוסר התג';
+  c.maybeHandleGroup({ key: gk2, jid: 'G1@g.us', text: 'להסיר', send: send3 }); await wait(300);
+  ok(btnSent[1] && btnSent[1][1].join() === 'אשר,בטל', 'approve buttons');
+  c.maybeHandleGroup({ key: gk2, jid: 'G1@g.us', text: 'אשר', send: send3 }); await wait(30);
+  ok(out3.at(-1).includes('קוד האישור'), 'asks for pin');
+  c.maybeHandleGroup({ key: gk2, jid: 'G1@g.us', text: '4321', send: send3 }); await wait(300);
+  ok(pushed.length === 1 && out3.at(-1).includes('עלה ל-main'), 'pin after button deploys');
+}

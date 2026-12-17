@@ -1964,6 +1964,7 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
     // צ'אט AI של המנהל: זיהוי לפי jid מדויק בלבד, לפני כל מיפוי LID. העבודה רצה ברקע
     if (!isGroup && sessionContext.isMainBot && !m.key.fromMe && text) {
       const adminSend = (t) => (getMainBotSock() || sock).sendMessage(jid, { text: t });
+      adminSend.buttons = (t, labels) => sendCard(getMainBotSock() || sock, jid, { text: t, buttons: labels.map((l) => ({ id: l, text: l })) });
       if (adminClaude.maybeHandle({ key: m.key, text, send: adminSend })) continue;
       if (adminAi.maybeHandle({ key: m.key, text, send: (t) => (getMainBotSock() || sock).sendMessage(jid, { text: t }) })) continue;
     }
@@ -1972,6 +1973,7 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
       const quotedMsg = unwrapMessage(m.message)?.extendedTextMessage?.contextInfo?.quotedMessage;
       const quoted = quotedMsg ? extractMessageText({ message: quotedMsg }) : "";
       const groupSend = (t) => (getMainBotSock() || sock).sendMessage(jid, { text: t });
+      groupSend.buttons = (t, labels) => sendCard(getMainBotSock() || sock, jid, { text: t, buttons: labels.map((l) => ({ id: l, text: l })) });
       if (adminClaude.maybeHandleGroup({ key: m.key, jid, text, quoted, send: groupSend })) continue;
     }
     // אישור הצ'אטים של האפליקציה מטופל בסשן של הנהג. הבוט לא עונה עליו
