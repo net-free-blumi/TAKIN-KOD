@@ -770,6 +770,43 @@ cron.schedule("0 2 * * *", async () => {
   recordEvent("system", "איפוס יומי ב-2:00: החיפושים הופסקו");
 }, { timezone: "Asia/Jerusalem" });
 
+// שאלה יומית ב-20:50 בקבוצת התיקונים: להתחיל חיפוש להיום (פנימי שמש)? כפתורים כן/לא, בלי מעורבות של Claude
+const DAILY_SEARCH_YES = "כן, תתחיל חיפוש";
+const DAILY_SEARCH_NO = "לא היום";
+const DAILY_SEARCH_COMMAND = "פנוי שמש פנימי";
+export async function sendDailySearchQuestion() {
+  const mainSock = getMainBotSock();
+  if (!mainSock || !getMainBotStatus().connected) return false;
+  try {
+    await sendCard(mainSock, BUG_REPORT_GROUP_JID, {
+      text: "🚖 להתחיל חיפוש נסיעות בשבילך להיום (פנימי שמש)?",
+      buttons: [{ id: DAILY_SEARCH_YES, text: DAILY_SEARCH_YES }, { id: DAILY_SEARCH_NO, text: DAILY_SEARCH_NO }],
+    });
+    return true;
+  } catch (e) {
+    console.log("שגיאה בשליחת השאלה היומית על חיפוש:", e.message);
+    return false;
+  }
+}
+cron.schedule("50 20 * * *", () => { sendDailySearchQuestion().catch(() => {}); }, { timezone: "Asia/Jerusalem" });
+
+async function handleDailySearchAnswer(text, send) {
+  const t = String(text || "").trim();
+  if (t === DAILY_SEARCH_NO) {
+    await send("👍 לא מתחיל חיפוש היום.");
+    return true;
+  }
+  if (t !== DAILY_SEARCH_YES) return false;
+  try {
+    const adminClean = cleanPhone(loadUsersData().adminPhone);
+    const r = await dashboardRuntime.driverSearch.apply(adminClean, DAILY_SEARCH_COMMAND);
+    await send(r?.ok ? `✅ ${r.message || "החיפוש הופעל"}` : `⚠️ לא הצלחתי להפעיל חיפוש: ${r?.error || "שגיאה"}`);
+  } catch (e) {
+    await send(`⚠️ לא הצלחתי להפעיל חיפוש: ${e.message}`);
+  }
+  return true;
+}
+
 // שליחת דיווח לקבוצת תיקוני הבוט הייעודית (120363402521442927@g.us)
 export async function sendBugReportToGroup(sock, reportText) {
   // 1. קודם כל: שליחה דרך הבוט הראשי (0555081810) שהוא חבר/מנהל קבוע בקבוצת התיקונים!
@@ -1976,6 +2013,7 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
       const groupSend = (t) => (getMainBotSock() || sock).sendMessage(jid, { text: t });
       groupSend.remove = (k) => (getMainBotSock() || sock).sendMessage(jid, { delete: k });
       groupSend.buttons = (t, labels) => sendCard(getMainBotSock() || sock, jid, { text: t, buttons: labels.map((l) => ({ id: l, text: l })) });
+      if (await handleDailySearchAnswer(text, groupSend)) continue;
       if (adminClaude.maybeHandleGroup({ key: m.key, jid, text, quoted, send: groupSend })) continue;
     }
     // אישור הצ'אטים של האפליקציה מטופל בסשן של הנהג. הבוט לא עונה עליו
