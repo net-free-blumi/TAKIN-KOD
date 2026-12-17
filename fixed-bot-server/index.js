@@ -49,7 +49,8 @@ import {
 } from "./interactive.js";
 import * as ui from "./bot-ui.js";
 import { 
-  loadUsersData, 
+  loadUsersData,
+  getAdminSearchPhone, 
   saveUsersData,
   isUserApproved, 
   isUserAdmin, 
@@ -800,7 +801,7 @@ async function handleDailySearchAnswer(text, send) {
   }
   if (t !== DAILY_SEARCH_YES) return false;
   try {
-    const adminClean = cleanPhone(loadUsersData().adminPhone);
+    const adminClean = getAdminSearchPhone();
     const r = await dashboardRuntime.driverSearch.apply(adminClean, DAILY_SEARCH_COMMAND);
     await send(r?.ok ? `✅ ${r.message || "החיפוש הופעל"}` : `⚠️ לא הצלחתי להפעיל חיפוש: ${r?.error || "שגיאה"}`);
   } catch (e) {

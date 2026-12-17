@@ -11,6 +11,7 @@ import { createBroadcastMedia, MAX_FILES as MAX_BROADCAST_FILES } from "./broadc
 import { parseNearCommand, lastLocation, rememberLocation, sameNear } from "./near-search.js";
 import { 
   loadUsersData, 
+  getAdminSearchPhone,
   saveUsersData, 
   approveUser, 
   rejectUser, 
@@ -1412,7 +1413,7 @@ export function startDashboard(runtime) {
 
   // חיפוש כללי או לפי נהג ספציפי - מוגן באבטחה מלאה
   app.get("/api/search", requireAuth, (req, res) => {
-    const phone = req.query.phone || loadUsersData().adminPhone;
+    const phone = req.query.phone || getAdminSearchPhone();
     const state = ctx?.getUserSearch ? ctx.getUserSearch(phone) : {};
     res.json({ ok: true, activeSearch: state.active ? state.displayText : null, search: state, phone: cleanPhone(phone) });
   });
@@ -1509,13 +1510,13 @@ export function startDashboard(runtime) {
   }
 
   app.post("/api/search", requireAuth, async (req, res) => {
-    const phone = cleanPhone(req.body?.phone || loadUsersData().adminPhone);
+    const phone = cleanPhone(req.body?.phone || getAdminSearchPhone());
     const result = await applySearch(phone, String(req.body?.command || req.body?.text || "").trim());
     res.status(result.ok ? 200 : 400).json(result);
   });
 
   app.post("/api/search/stop", requireAuth, async (req, res) => {
-    res.json(await stopSearch(cleanPhone(req.body?.phone || loadUsersData().adminPhone)));
+    res.json(await stopSearch(cleanPhone(req.body?.phone || getAdminSearchPhone())));
   });
 
   runtime.driverSearch = {

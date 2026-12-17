@@ -470,6 +470,13 @@ export function editUserDetails(oldPhone, { name, phone: newPhone, role }) {
   return { success: true, user: target };
 }
 
+// המספר שעליו מופעל החיפוש של המנהל (הפעלה מהצ'אט ומהשאלה היומית): מספר הנסיעות שלו, ואם אין אז מספר המנהל
+export function getAdminSearchPhone() {
+  const data = loadUsersData();
+  const rides = (data.approvedUsers || []).find((u) => String(u.name || "").includes("נסיעות מספר"));
+  return cleanPhone(rides?.phone || data.adminPhone);
+}
+
 export function loadUsersData() {
   try {
     if (existsSync(USERS_FILE)) {
