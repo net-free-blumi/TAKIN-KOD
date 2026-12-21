@@ -78,6 +78,11 @@ public final class MainActivity extends Activity {
         }
         setContentView(root);
         web.loadUrl(PAGE);
+        // Targeting Android 16, onBackPressed is no longer called there. Below that, Android ignores this and calls it
+        if (Build.VERSION.SDK_INT >= 33) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::goBack);
+        }
 
         if (new Session(this).loggedIn()) askNotificationPermission();
     }
@@ -345,6 +350,11 @@ public final class MainActivity extends Activity {
     @SuppressWarnings("deprecation")
     @Override
     public void onBackPressed() {
+        goBack();
+    }
+
+    private void goBack() {
+        if (web == null) return;
         web.evaluateJavascript("!!(window.onNativeBack && window.onNativeBack())", handled -> {
             if (!"true".equals(handled)) moveTaskToBack(true);
         });
@@ -394,6 +404,14 @@ public final class MainActivity extends Activity {
 
     @SuppressLint("BatteryLife")
     void requestBatteryExemption() {
+        if (BuildInfo.STORE) {
+            // Google Play does not allow the direct question here, so the driver sets it on the app's own page
+            Toast.makeText(this, "בחר סוללה, ואז ללא הגבלה", Toast.LENGTH_LONG).show();
+            start(Build.VERSION.SDK_INT >= 31
+                    ? new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))
+                    : new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+            return;
+        }
         start(new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
                 Uri.parse("package:" + getPackageName())));
     }

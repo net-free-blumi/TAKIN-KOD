@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>תפסתי בוט · מדיניות פרטיות ומחיקת חשבון</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <style>
+    body { max-width: 720px; margin: 0 auto; padding: 28px 18px 48px; background: #f6f4ee; color: #18222f; font: 17px/1.65 system-ui, "Segoe UI", Arial, sans-serif; }
+    h1 { font-size: 1.55rem; line-height: 1.3; margin: 0; }
+    h2 { font-size: 1.15rem; margin: 28px 0 6px; }
+    p { margin: 8px 0; }
+    ul, ol { margin: 8px 0; padding-inline-start: 24px; }
+    li { margin: 6px 0; }
+    a { color: #1b5fa8; }
+    .muted { color: #5d6673; font-size: .92rem; }
+    .delete { margin-top: 28px; padding: 4px 20px 14px; border: 1px solid #e3dfd3; border-radius: 18px; background: #fff; }
+    .delete h2 { margin-top: 14px; }
+    [dir=ltr] { text-align: left; }
+  </style>
+</head>
+<body>
+<h1>תפסתי בוט · מדיניות פרטיות</h1>
+<p class="muted">עודכן: 22 בדצמבר 2026 · <a href="#delete">מחיקת החשבון והמידע</a> · <a href="#en">English</a></p>
+
+<p>תפסתי בוט מיועדת לנהגים שמנהל השירות אישר. היא מראה לנהג נסיעות שפורסמו בקבוצות הוואטסאפ והטלגרם שלו, ומאפשרת לבקש אותן, לכתוב לסדרנים ולפרסם נסיעות. כאן כתוב איזה מידע נשמר, איפה, ולמי הוא מגיע.</p>
+
+<h2>מה נשמר בשרת של השירות</h2>
+<ul>
+  <li><b>פרטי הנהג:</b> מספר טלפון, שם, סוג המכשיר, זמני התחברות ושימוש, וגרסת האפליקציה.</li>
+  <li><b>חיבור לוואטסאפ:</b> השרת מחובר לחשבון של הנהג כמכשיר מקושר, אחרי שהנהג אישר זאת. דרך החיבור השרת קורא הודעות בקבוצות כדי למצוא נסיעות, ושולח את מה שהנהג ביקש לשלוח. פרטי החיבור נשמרים בשרת.</li>
+  <li><b>חיבור לטלגרם</b> (רק אם הנהג חיבר): פרטי החיבור, והודעות מהקבוצות ומהבוטים שהנהג משתמש בהם.</li>
+  <li><b>נסיעות:</b> טקסט ההודעה, הקבוצה, הזמן, ומה הנהג עשה עם הנסיעה. ההודעה יכולה לכלול כתובת או מספר טלפון שהמפרסם כתב.</li>
+  <li><b>צ'אטים פרטיים</b> (רק אם הנהג חיבר אותם לאפליקציה): עד 30 שיחות אחרונות ועד 300 הודעות בכל אחת. הן עוברות מוצפנות בין הטלפון לשרת, ונשמרות בשרת בלי הצפנה נוספת. קבצים, תמונות והקלטות לא נשמרים בשרת לאורך זמן.</li>
+  <li><b>הגדרות ופעילות:</b> חיפושים, סינונים, נסיעות שהנהג הפיץ ומי ביקש אותן, עמלות שהנהג רשם, מצב המנוי ופניות למנהל.</li>
+</ul>
+
+<h2>מיקום</h2>
+<ul>
+  <li>המרחק מכל נסיעה מחושב בטלפון. אם הנהג הדליק את האפשרות, זה עובד גם כשהאפליקציה סגורה, כל עוד יש חיפוש פעיל. המיקום הזה לא נשלח לשרת.</li>
+  <li>"חפש סביבי" שולח לשרת את הנקודה שבה הנהג נמצא באותו רגע, והיא נשמרת כחלק מהחיפוש.</li>
+  <li>"מרחק אמיתי" שולח את הנקודה ואת כתובת האיסוף לשירותי מפות חיצוניים: OSRM, ‏Nominatim (OpenStreetMap) ו-Photon.</li>
+</ul>
+
+<h2>הרשאות נוספות</h2>
+<ul>
+  <li><b>אנשי קשר:</b> כדי להראות שם שמור במקום מספר. הרשימה נקראת בטלפון ולא נשלחת לשרת.</li>
+  <li><b>מיקרופון:</b> רק כשהנהג מקליט הודעה קולית. ההקלטה נשלחת לשיחה שבחר.</li>
+  <li><b>התראות ושירות פעיל ברקע:</b> כדי שנסיעות יגיעו גם כשהאפליקציה סגורה. אפשר לכבות בהגדרות.</li>
+</ul>
+
+<h2>למי המידע מגיע</h2>
+<ul>
+  <li>לא מוכרים מידע, ואין באפליקציה פרסומות.</li>
+  <li>הודעות שהנהג שולח מגיעות לנמענים שלהן דרך וואטסאפ או טלגרם, לפי המדיניות שלהם.</li>
+  <li>התקשורת בין האפליקציה לשרת עוברת דרך Vercel, והשרת נמצא אצל ספק אחסון.</li>
+  <li>מנהל השירות רואה נתוני שימוש, חיפושים ופניות. לתחזוקה הוא נעזר בכלי בינה מלאכותית של Anthropic, שיכול לראות יומנים טכניים של השרת.</li>
+</ul>
+<p>השירות אינו שייך ל-WhatsApp, ל-Meta או ל-Telegram, ואינו פועל מטעמן.</p>
+
+<h2>כמה זמן נשמר</h2>
+<p>המידע נשמר כל עוד החשבון פעיל. התראות על נסיעות שהנהג לא נגע בהן מתחלפות אחרי 500. ניתוק הצ'אטים מהאפליקציה בכל המכשירים מוחק את הצ'אטים ששמורים בשרת.</p>
+
+<section class="delete" id="delete">
+  <h2>מחיקת החשבון והמידע</h2>
+  <ol>
+    <li>באפליקציה: הגדרות, ולמטה "מחיקת החשבון והמידע".</li>
+    <li>בלי האפליקציה: שולחים הודעה או מתקשרים ל-<a href="tel:0515157166" dir="ltr">051-5157166</a> ומבקשים למחוק, מהמספר שרשום בשירות.</li>
+  </ol>
+  <p>מנהל השירות מוחק בתוך 30 יום את פרטי הנהג, החיבורים לוואטסאפ ולטלגרם, הנסיעות, הצ'אטים, ההגדרות והגיבויים שלהם. רישום של תשלומים נשמר רק אם החוק מחייב. הודעות שכבר נשלחו בוואטסאפ ובטלגרם נשארות שם.</p>
+</section>
+
+<h2>ילדים</h2>
+<p>האפליקציה מיועדת לנהגים בלבד, מגיל 18.</p>
+
+<h2>יצירת קשר</h2>
+<p>מ בלומי, <a href="tel:0515157166" dir="ltr">051-5157166</a></p>
+
+<section dir="ltr" lang="en" id="en">
+  <h2>Privacy policy (English summary)</h2>
+  <p>This app ("תפסתי בוט", Tafasti Bot) is for drivers approved by the service operator. With the driver's approval, our server is connected to the driver's WhatsApp account as a linked device, and optionally to their Telegram account. It reads group messages to find rides and sends the messages the driver asks it to send.</p>
+  <p><b>Stored on our server:</b> phone number, name, device type, usage times, connection credentials, ride messages and what the driver did with them, searches and settings, rides the driver published, subscription status and support requests. If the driver connects private chats, up to 30 chats of 300 messages each are stored. They are encrypted in transit and stored without additional encryption.</p>
+  <p><b>Location:</b> ride distances are calculated on the phone, also in the background while a search is active. "Search around me" sends one point to our server. "Real distance" sends the point and the pickup address to OSRM, Nominatim and Photon.</p>
+  <p><b>Contacts</b> are read on the phone only and are never uploaded. The <b>microphone</b> is used only while recording a voice message.</p>
+  <p>We do not sell data or show ads. Traffic passes through Vercel. The operator uses an AI tool by Anthropic for maintenance, which may see technical server logs. The service is not affiliated with WhatsApp, Meta or Telegram.</p>
+  <p><b>Deleting your account and data:</b> in the app, open Settings and choose "מחיקת החשבון והמידע". Without the app, call or message +972-51-5157166 from your registered number. The operator deletes the data and its backups within 30 days. Payment records are kept only where the law requires it.</p>
+</section>
+</body>
+</html>

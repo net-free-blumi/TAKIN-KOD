@@ -313,6 +313,7 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
         button('החלף מספר', () => { state.challenge = null; renderLogin(); }, 'link'),
       ];
     }
+    if (native.openPrivacy) content.push(button('מדיניות פרטיות', () => native.openPrivacy(), 'link'));
     root.replaceChildren(h('div', { className: 'login' },
       h('div', { className: 'mark' }, icon('car')), h('h1', null, 'תפסתי בוט'), content, error));
   }
@@ -329,12 +330,13 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
       },
       {
         key: 'battery', glyph: '🔋', title: 'לעבוד גם כשהמסך כבוי',
-        why: 'מבטל את הגבלת הסוללה, כדי שהטלפון לא ירדים את ההתראות.',
+        why: info.store ? 'כדי שהטלפון לא ירדים את ההתראות: לוחצים אשר, בוחרים "סוללה", ואז "ללא הגבלה".'
+          : 'מבטל את הגבלת הסוללה, כדי שהטלפון לא ירדים את ההתראות.',
         done: info.battery, action: () => native.fixBattery(),
       },
       {
         key: 'location', glyph: '📍', title: 'מיקום, למרחק עד הנסיעה',
-        why: 'מציג כמה רחוקה כל נסיעה. המיקום נשלח לשרת רק כשמחפשים סביבך.',
+        why: 'מציג כמה רחוקה כל נסיעה, גם כשהאפליקציה סגורה ויש חיפוש פעיל. המיקום נשלח לשרת רק כשמחפשים סביבך, ולשירות מפות רק כשלוחצים "מרחק אמיתי".',
         done: info.location && info.locationAllowed, action: () => native.setLocation(true),
       },
       has('micAllowed') ? {
@@ -1344,8 +1346,9 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
     const billing = state.me?.billing;
     return [
       billing?.blocked ? h('div', { className: 'notice' },
-        h('strong', null, '🔄 המנוי הסתיים'), h('p', null, `כדי לקבל שוב נסיעות: ${billing.price} ₪ לחודש, ביט או פייבוקס ל-${billing.payPhone}.`),
-        button('לחידוש המנוי', () => { state.tab = 'settings'; settings.go('subscription'); }, 'primary wide')) : null,
+        h('strong', null, '🔄 המנוי הסתיים'), h('p', null, device().store ? 'לכן לא מגיעות נסיעות חדשות.'
+          : `כדי לקבל שוב נסיעות: ${billing.price} ₪ לחודש, ביט או פייבוקס ל-${billing.payPhone}.`),
+        button(device().store ? 'למצב המנוי' : 'לחידוש המנוי', () => { state.tab = 'settings'; settings.go('subscription'); }, 'primary wide')) : null,
       warnings(),
       state.me ? statusPanel() : null,
       hidden ? h('p', { className: 'notice' }, `${hidden} נסיעות הוסתרו לפי מרחק`) : null,
@@ -1678,7 +1681,7 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
   // גרסה חדשה של האפליקציה: מציעים פעם אחת לכל גרסה (לא חובה). אחר כך זה נשאר כשורה בהגדרות
   let updateOffered = false;
   function offerUpdate() {
-    const update = state.me?.appUpdate;
+    const update = device().store ? null : state.me?.appUpdate; // גרסת החנות מתעדכנת רק מגוגל פליי
     if (!update || updateOffered || typing() || document.querySelector('.overlay')) return;
     if (pref('updateSkipped', '') === update.version) return;
     updateOffered = true;

@@ -307,6 +307,9 @@ export const LegalModal: React.FC<LegalModalProps> = ({
                   <p className="text-slate-300">
                     המערכת אוספת אך ורק מידע טכני הנחוץ לתפעול השירות: מספר הטלפון המורשה של הנהג לצורך אימות וחיבור לסשן, ושאילתות חיפוש נסיעות מוגדרות ("פנימי", "שמש", וכו'). המערכת אינה שומרת פרטי אשראי, מסמכים אישיים או מיקומי GPS חיים.
                   </p>
+                  <a href="/app/privacy.html" target="_blank" rel="noopener noreferrer" className="text-teal-300 underline">
+                    באפליקציית הנהגים נשמר מידע נוסף. למדיניות הפרטיות של האפליקציה
+                  </a>
                 </div>
 
                 <div className="space-y-1">

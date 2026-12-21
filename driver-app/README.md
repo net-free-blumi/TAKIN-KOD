@@ -20,6 +20,8 @@ node driver-app/build.mjs --server https://nsiot.vercel.app --version 1.2.0 --co
 
 התוצאה: `driver-app/build/nahagim-1.2.0.apk`. בכל עדכון מעלים את `--code` ב-1.
 
+גרסה לגוגל פליי: `--store`. ההבדלים, ההצהרות והסיכונים ב-[GOOGLE-PLAY.md](GOOGLE-PLAY.md).
+
 ### מפתח החתימה
 
 נוצר בבנייה הראשונה ב-`~/.nahagim-signing`, מחוץ לריפו. **גבה את התיקייה.**

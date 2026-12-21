@@ -106,15 +106,17 @@ window.createSettings = function createSettings(ctx) {
     if (!b) return [h('p', { className: 'muted' }, 'אין חיבור לשרת. נסה שוב.')];
     if (!b.enabled) return [section(h('p', null, 'כרגע אין מנוי בתשלום. הבוט והאפליקציה פתוחים לכולם 🚖'))];
     if (b.status === 'exempt') return [section(h('p', null, '✅ החשבון שלך פטור מתשלום.'))];
+    // בגרסת החנות אסור להפנות לתשלום מחוץ לגוגל פליי: רואים את מצב המנוי בלבד
+    const store = ctx.device().store;
     const tone = b.blocked ? 'bad' : b.daysLeft && b.daysLeft <= 3 ? 'warn' : 'ok';
     return [
       section(
         h('h2', null, b.blocked ? '🔄 המנוי הסתיים' : `מנוי: ${b.label}`),
         h('p', { className: tone }, b.blocked
-          ? 'כדי לקבל שוב נסיעות צריך לחדש.'
+          ? (store ? 'לכן לא מגיעות נסיעות חדשות.' : 'כדי לקבל שוב נסיעות צריך לחדש.')
           : b.endText ? `בתוקף עד ${b.endText}${b.daysLeft ? ` (עוד ${b.daysLeft} ימים)` : ''}` : ''),
         b.lastPayment ? h('p', { className: 'muted' }, `תשלום אחרון: ${b.lastPayment.amount} ₪`) : null),
-      section(
+      store ? null : section(
         h('h2', null, `💰 ${b.price} ₪ לחודש`),
         h('p', null, 'משלמים בביט או בפייבוקס למספר:'),
         button(`📲 ${b.payPhone} (העתק)`, () => copyText(b.payPhone), 'wide'),
@@ -1035,6 +1037,20 @@ window.createSettings = function createSettings(ctx) {
     return card;
   }
 
+  // בקשת מחיקה מגיעה למנהל כפנייה רגילה, והוא מוחק. שום דבר לא נמחק לבד בלחיצה
+  function deleteAccount() {
+    sheet(
+      h('h2', null, 'מחיקת החשבון והמידע'),
+      h('p', null, 'נשלח למנהל בקשה למחוק את החשבון שלך: הנסיעות, הצ\'אטים ששמורים בשרת, ההגדרות והחיבורים לוואטסאפ ולטלגרם. אחרי המחיקה אי אפשר לשחזר.'),
+      button('שלח בקשת מחיקה', async () => {
+        await api('POST', '/support', { text: '🗑️ בקשה למחיקת החשבון וכל המידע שלי' });
+        closeSheet();
+        go('support');
+        toast('הבקשה נשלחה למנהל');
+      }, 'danger wide'),
+      button('ביטול', closeSheet, 'link wide'));
+  }
+
   const STATUS_TEXT = { open: '⏳ מחכה לתשובה', answered: '💬 נענתה', closed: '🔒 סגורה' };
 
   function supportComposer(id) {
@@ -1089,7 +1105,7 @@ window.createSettings = function createSettings(ctx) {
 
   // עדכון אפליקציה זמין: שורה בולטת בראש ההגדרות
   function updateRow() {
-    const update = ctx.me()?.appUpdate;
+    const update = ctx.device().store ? null : ctx.me()?.appUpdate; // גרסת החנות מתעדכנת רק מגוגל פליי
     if (!update) return null;
     return button([
       h('div', null, h('strong', null, `📲 עדכון זמין: גרסה ${update.version}`), h('p', { className: 'muted' }, 'מומלץ לעדכן. לחץ לפרטים')),
@@ -1271,13 +1287,15 @@ window.createSettings = function createSettings(ctx) {
         icon('forward'),
       ], ctx.openSetup, 'menu-row'),
       link('telegram', ctx.me()?.telegram?.connected ? 'מחובר · קבוצות, בוט וניתוק' : 'חיבור הקבוצות והבוט מכאן'),
-      me?.billing?.enabled ? link('subscription', me.billing.blocked ? '⚠️ המנוי הסתיים. לחידוש'
-        : me.billing.status === 'exempt' ? 'פטור' : `${me.billing.label} עד ${me.billing.endText} · ${me.billing.price} ₪ לחודש`) : null,
+      me?.billing?.enabled ? link('subscription', me.billing.blocked ? `⚠️ המנוי הסתיים${info.store ? '' : '. לחידוש'}`
+        : me.billing.status === 'exempt' ? 'פטור' : `${me.billing.label} עד ${me.billing.endText}${info.store ? '' : ` · ${me.billing.price} ₪ לחודש`}`) : null,
       head('עזרה'),
       link('help', 'מדריך לכל נושא'),
       adminCard(),
       info.chatKey ? button('ניתוק הצ\'אטים מהטלפון הזה', ctx.chatsOff, 'wide') : null,
       button('התנתק', ctx.logout, 'danger wide'),
+      native.openPrivacy ? button('מדיניות פרטיות', () => native.openPrivacy(), 'link wide') : null,
+      me?.features?.support ? button('מחיקת החשבון והמידע', deleteAccount, 'link wide') : null,
       h('p', { className: 'muted version' }, `גרסה ${info.version} · `,
         h('button', { type: 'button', className: 'link whats-new', onclick: whatsNew }, 'מה חדש')),
     ];
