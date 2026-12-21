@@ -98,6 +98,71 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
   }
   const setPref = (key, value) => native.setPref(key, JSON.stringify(value));
 
+  // הגדרות שנשמרות בטלפון נשמרות גם בשרת לפי מספר הנהג, וחוזרות אחרי מחיקה והתקנה מחדש.
+  // לא כולל הרשאות של הטלפון (מיקום, התראות, סוללה): את אלה אנדרואיד דורש לאשר שוב.
+  const BACKUP_PAGE = ['saved', 'last', 'usage', 'size', 'compact', 'theme', 'showKm', 'showEta', 'askBusy', 'logRange',
+    'colors', 'density', 'lines', 'hiddenChats', 'replies', 'tgKeys'];
+  // שם בהגדרות הטלפון -> הפעולה שמחזירה אותו. alerts אחרון, כי הדלקת הקראה מדליקה גם התראות
+  const BACKUP_DEVICE = {
+    speechMode: 'setSpeechMode', alertSound: 'setAlertSound', speakPrice: 'setSpeakPrice', speakScreenOff: 'setSpeakScreenOff',
+    speechRate: 'setSpeechRate', speechVolume: 'setSpeechVolume', respectQuiet: 'setRespectQuiet', maxKm: 'setMaxKm',
+    alertMinutes: 'setAlertMinutes', popupSeconds: 'setPopupSeconds', chatAlerts: 'setChatAlerts', speech: 'setSpeech', alerts: 'setAlerts',
+  };
+  let backupSent = null; // מה ששמור בשרת עכשיו. null = עוד לא נבדק מאז הכניסה
+  let backupBusy = false;
+
+  function phoneSettings() {
+    const info = device();
+    const page = {};
+    for (const key of BACKUP_PAGE) {
+      const value = pref(key, null);
+      if (value !== null) page[key] = value;
+    }
+    const phone = { speakParts: info.speakParts, mutedChats: info.mutedChats };
+    for (const key of Object.keys(BACKUP_DEVICE)) phone[key] = info[key];
+    return { page, phone };
+  }
+
+  function restoreSettings(saved) {
+    for (const key of BACKUP_PAGE) if (saved.page?.[key] !== undefined) setPref(key, saved.page[key]);
+    const phone = saved.phone || {};
+    for (const [part, on] of Object.entries(phone.speakParts || {})) native.setSpeakPart(part, on === true);
+    if (Array.isArray(phone.mutedChats)) native.setMutedChats(JSON.stringify(phone.mutedChats));
+    for (const [key, setter] of Object.entries(BACKUP_DEVICE)) if (phone[key] !== undefined) native[setter](phone[key]);
+    applySize();
+  }
+
+  async function syncSettings() {
+    const phone = state.me?.phone;
+    if (!phone || !state.me.features?.prefsBackup || backupBusy || !device().loggedIn) return;
+    backupBusy = true;
+    try {
+      if (backupSent === null) {
+        const { saved } = await api('GET', '/prefs');
+        if (state.me?.phone !== phone) return;
+        // טלפון חדש, התקנה מחדש או נהג אחר באותו טלפון: מחזירים. אחרת מה שבטלפון הוא הקובע
+        const owner = pref('prefsOwner', '');
+        if (saved && (pref('prefsFresh', false) || (owner && owner !== phone))) {
+          restoreSettings(saved);
+          toast('ההגדרות שלך חזרו');
+          if (!typing()) render();
+        }
+        setPref('prefsOwner', phone);
+        setPref('prefsFresh', false);
+        backupSent = JSON.stringify(saved);
+      }
+      const now = phoneSettings();
+      const text = JSON.stringify(now);
+      if (text === backupSent) return;
+      await api('POST', '/prefs', now);
+      if (state.me?.phone === phone) backupSent = text;
+    } catch (err) {
+      // בלי חיבור: ננסה שוב בטעינה הבאה
+    } finally {
+      backupBusy = false;
+    }
+  }
+
   // כפתורי התשובה המהירה לבוט בטלגרם: הנהג עורך בהגדרות. מה שמוצג = מה שנשלח
   const TG_KEYS_DEFAULT = ['0', '3', '5', '7', '10', '15'];
   const TG_KEYS_MAX = 8;
@@ -212,6 +277,7 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
     busyRides.clear();
     realRoutes.clear();
     reportedSearching = null;
+    backupSent = null;
     chats.reset();
     log.reset();
     settings.reset();
@@ -1642,6 +1708,7 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
       state.offline = true;
       state.loaded = true;
     }
+    if (!state.offline) syncSettings();
     // לא מוחקים לנהג את מה שהוא מקליד
     if (!typing()) render();
     if (state.setup) return;
@@ -1709,6 +1776,7 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
     if (!device().loggedIn) return renderLogin();
     // פעם אחת אחרי ההתקנה (או אחרי העדכון שהוסיף את המסך), ורק אם משהו עוד לא מאושר
     if (!pref('setupDone', false)) {
+      setPref('prefsFresh', true); // עד שההגדרות השמורות בשרת נבדקו
       if (setupItems().some((item) => !item.done)) state.setup = true;
       else setPref('setupDone', true);
     }
@@ -1726,6 +1794,7 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
   };
   window.onNativePause = () => {
     state.hidden = true;
+    syncSettings(); // שינוי אחרון לפני היציאה
     chats.setActive(false);
   };
   window.onNativeResume = () => {

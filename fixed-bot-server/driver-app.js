@@ -35,6 +35,8 @@ export function compareVersions(a, b) {
   return 0;
 }
 
+const MAX_PREFS_CHARS = 50000;
+
 export function createDriverApp({
   dir,
   isApproved,
@@ -926,7 +928,7 @@ export function createDriverApp({
       phone: device.phone,
       ...getProfile(device.phone),
       search: getSearch().get(device.phone),
-      features: { multiSearch: true, nearSearch: true, filters: true, chats: true, report: true, telegramGroups: true, publish: Boolean(getPublisher()), week: true, style: true, billing: Boolean(billing), support: Boolean(support) },
+      features: { multiSearch: true, nearSearch: true, filters: true, chats: true, report: true, telegramGroups: true, publish: Boolean(getPublisher()), week: true, style: true, billing: Boolean(billing), support: Boolean(support), prefsBackup: true },
       // גרסה חדשה של האפליקציה (לא חובה לעדכן)
       appUpdate: updateFor(appVersion),
       support: support ? { unread: support.driverUnread(device.phone) } : null,
@@ -951,6 +953,17 @@ export function createDriverApp({
       data.chatsAnytime = body.anytime === true;
       store.changed(device.phone);
       return { chatsAnytime: data.chatsAnytime };
+    },
+    // הגדרות שנשמרות בטלפון (תצוגה, הקראה, תשובות מוכנות): עותק לפי מספר הנהג, שחוזר אחרי התקנה מחדש
+    "GET /prefs": ({ device }) => ({ saved: store.driver(device.phone).appPrefs || null }),
+    "POST /prefs": ({ device, body }) => {
+      const isObject = (v) => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+      if (!isObject(body.page) || !isObject(body.phone)) throw new AppError(400, "ההגדרות לא תקינות");
+      const saved = { page: body.page, phone: body.phone };
+      if (JSON.stringify(saved).length > MAX_PREFS_CHARS) throw new AppError(413, "יותר מדי הגדרות לשמירה");
+      store.driver(device.phone).appPrefs = saved;
+      store.changed(device.phone);
+      return {};
     },
     "GET /style": ({ device }) => ({ style: styleState(device.phone) }),
     "POST /style": ({ device, body }) => {

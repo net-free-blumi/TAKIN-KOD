@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createDriverApp, compareVersions } from "./driver-app.js";
@@ -160,6 +160,38 @@ test("הצעת עדכון: אפליקציה חדשה רואה חלון, ישנה
     // גרסה לא תקינה בכותרת = כמו בלי
     me = await call(env.app, "GET", "/api/app/me", null, token, { "x-app-version": "<script>" });
     assert.equal(me.body.appUpdate.version, "1.9.3");
+  } finally {
+    cleanup(env);
+  }
+});
+
+test("הגדרות הטלפון נשמרות לפי המספר, וחוזרות אחרי כניסה מחדש והפעלה מחדש", async () => {
+  const env = makeApp();
+  try {
+    const token = await login(env);
+    assert.equal((await call(env.app, "GET", "/api/app/me", null, token)).body.features.prefsBackup, true);
+    assert.equal((await call(env.app, "GET", "/api/app/prefs", null, token)).body.saved, null);
+    const saved = { page: { tgKeys: ["1", "2"], theme: "dark" }, phone: { maxKm: 12, speech: true } };
+    assert.equal((await call(env.app, "POST", "/api/app/prefs", saved, token)).status, 200);
+    await call(env.app, "POST", "/api/app/logout", {}, token);
+    env.app.shutdown();
+    const file = JSON.parse(readFileSync(path.join(env.dir, "app", `rides-${PHONE}.json`), "utf8"));
+    assert.deepEqual(file.appPrefs, saved, "נשמר בדיסק");
+    assert.equal((await call(env.app, "POST", "/api/app/prefs", { page: [], phone: {} }, token)).status, 401);
+  } finally {
+    cleanup(env);
+  }
+});
+
+test("הגדרות הטלפון: קלט לא תקין או גדול מדי נדחה, והשמור לא נדרס", async () => {
+  const env = makeApp();
+  try {
+    const token = await login(env);
+    const saved = { page: { size: "big" }, phone: {} };
+    await call(env.app, "POST", "/api/app/prefs", saved, token);
+    assert.equal((await call(env.app, "POST", "/api/app/prefs", { page: [], phone: {} }, token)).status, 400);
+    assert.equal((await call(env.app, "POST", "/api/app/prefs", { page: { a: "x".repeat(60000) }, phone: {} }, token)).status, 413);
+    assert.deepEqual((await call(env.app, "GET", "/api/app/prefs", null, token)).body.saved, saved);
   } finally {
     cleanup(env);
   }
