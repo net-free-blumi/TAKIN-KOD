@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>תפסתי בוט · כל הגרסאות</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <style>
+    * { box-sizing: border-box; margin: 0; }
+    body { max-width: 560px; margin: 0 auto; padding: 24px 16px 48px; background: #f6f4ee; color: #18222f; font: 17px/1.5 system-ui, "Segoe UI", Arial, sans-serif; }
+    h1 { font-size: 1.5rem; }
+    .note { margin: 14px 0 20px; padding: 14px 16px; border-radius: 16px; background: #fdf0c9; }
+    .note p + p { margin-top: 8px; }
+    ul { list-style: none; padding: 0; }
+    .version { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: center; padding: 14px 0; border-top: 1px solid #e3dfd3; }
+    .version h2 { font-size: 1.15rem; }
+    .version p, summary { color: #5d6673; font-size: .92rem; }
+    .version a { grid-row: 1 / 3; grid-column: 2; display: flex; align-items: center; min-height: 48px; padding: 0 20px; border-radius: 14px; background: #f5c542; color: #18222f; font-weight: 700; text-decoration: none; }
+    details { grid-column: 1 / -1; }
+    summary { min-height: 32px; cursor: pointer; }
+    details li { margin: 4px 0; font-size: .95rem; }
+  </style>
+</head>
+<body>
+  <h1>כל הגרסאות</h1>
+  <div class="note">
+    <p><b>לחזור לגרסה ישנה:</b> אנדרואיד לא מתקין גרסה ישנה מעל חדשה. קודם מוחקים את האפליקציה, ואז מתקינים את הישנה ונכנסים שוב עם קוד.</p>
+    <p>הנסיעות וההיסטוריה שמורות בשרת. הגדרות שנשמרו בטלפון וחיבור הצ'אטים נמחקים, וצריך להגדיר אותם שוב.</p>
+  </div>
+  <ul id="list"><li>טוען...</li></ul>
+  <script>
+    const el = (tag, text, props) => Object.assign(document.createElement(tag), { textContent: text || '' }, props);
+    Promise.all(['/app/versions/versions.json', '/app-version.json'].map((u) => fetch(u, { cache: 'no-store' }).then((r) => r.json())))
+      .then(([versions, current]) => {
+        document.getElementById('list').replaceChildren(...versions.map((v) => {
+          const row = el('li', '', { className: 'version' });
+          const label = v.label || (v.version === current.version ? 'הגרסה שהנהגים מורידים היום' : '');
+          row.append(
+            el('h2', 'גרסה ' + v.version),
+            el('p', [v.date.split('-').reverse().join('/'), label].filter(Boolean).join(' · ')),
+            el('a', 'הורדה', { href: '/app/versions/' + v.file, download: v.file, ariaLabel: 'הורדת גרסה ' + v.version + (v.label ? ', ' + v.label : '') }));
+          if (v.notes?.length) {
+            const more = el('details');
+            const notes = el('ul');
+            notes.append(...v.notes.map((n) => el('li', n)));
+            more.append(el('summary', 'מה היה חדש'), notes);
+            row.append(more);
+          }
+          return row;
+        }));
+      })
+      .catch(() => { document.getElementById('list').replaceChildren(el('li', 'הרשימה לא נטענה. רענן את הדף.')); });
+  </script>
+</body>
+</html>

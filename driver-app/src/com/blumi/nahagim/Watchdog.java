@@ -29,7 +29,9 @@ public final class Watchdog extends BroadcastReceiver {
         PendingIntent pending = pending(context);
         long at = SystemClock.elapsedRealtime() + delayMs;
         try {
-            // An exact alarm also lets the service start from the background on Android 12+
+            // An exact alarm also lets the service start from the background on Android 12+.
+            // The store build has no exact alarm permission on Android 13+: there, both still work once the driver
+            // removes the battery restriction, because Android exempts such apps
             if (Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()) {
                 alarms.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pending);
             } else {

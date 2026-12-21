@@ -20,6 +20,8 @@ node driver-app/build.mjs --server https://nsiot.vercel.app --version 1.2.0 --co
 
 התוצאה: `driver-app/build/nahagim-1.2.0.apk`. בכל עדכון מעלים את `--code` ב-1.
 
+גרסה לגוגל פליי: `--store`. ההבדלים, ההצהרות והסיכונים ב-[GOOGLE-PLAY.md](GOOGLE-PLAY.md).
+
 ### מפתח החתימה
 
 נוצר בבנייה הראשונה ב-`~/.nahagim-signing`, מחוץ לריפו. **גבה את התיקייה.**
@@ -87,7 +89,9 @@ node driver-app/build.mjs --server https://nsiot.vercel.app --version 1.2.0 --co
 
 מעתיקים את ה-APK אל `public/nahagim.apk` ומעדכנים את מספר הגרסה ב-`src/components/LoginScreen.tsx`.
 
-אחרי הבנייה: `node driver-app/release.mjs --version X.Y.Z` מעתיק את ה-APK ומעדכן את הגרסה בכל המקומות, כולל שם הקובץ שנשמר בטלפון ("נהגים X.Y.Z.apk"). את "מה חדש" כותבים ב-`public/app-version.json`. דף ההורדה הקבוע לנהגים הוא `/app` (גם `/download`): הקישור לא משתנה, והכפתור תמיד מוריד את ה-APK האחרון.
+אחרי הבנייה: `node driver-app/release.mjs --version X.Y.Z --code N` מעתיק את ה-APK ומעדכן את הגרסה בכל המקומות, כולל שם הקובץ שנשמר בטלפון ("נהגים X.Y.Z.apk"). את "מה חדש" כותבים ב-`public/app-version.json`. דף ההורדה הקבוע לנהגים הוא `/app` (גם `/download`): הקישור לא משתנה, והכפתור תמיד מוריד את ה-APK האחרון.
+
+כל גרסה נשמרת גם ב-`public/app/versions/`, ומופיעה בדף `/app/versions`.
 
 ## הפצת נסיעה
 

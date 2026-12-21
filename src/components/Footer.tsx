@@ -1,15 +1,18 @@
 import React from 'react';
-import { ShieldCheck, Phone, Globe, Info, Scale, Lock, Heart } from 'lucide-react';
+import { ShieldCheck, Phone, Globe, Info, Scale, Lock, Heart, Smartphone } from 'lucide-react';
 import { LegalTab } from './LegalModal.tsx';
 
 interface FooterProps {
   onOpenLegalTab: (tab: LegalTab) => void;
   className?: string;
+  /** רק למנהל, אחרי כניסה */
+  showAppVersions?: boolean;
 }
 
 export const Footer: React.FC<FooterProps> = ({
   onOpenLegalTab,
   className = '',
+  showAppVersions = false,
 }) => {
   return (
     <footer className={`border-t border-[#1a2536] bg-[#070b12]/95 backdrop-blur-md text-[#94a3b8] py-6 px-4 select-none ${className}`} dir="rtl">
@@ -84,6 +87,21 @@ export const Footer: React.FC<FooterProps> = ({
             <Lock className="w-3 h-3 text-slate-400" />
             מדיניות פרטיות
           </button>
+
+          {showAppVersions && (
+            <>
+              <span className="text-slate-700 hidden sm:inline">•</span>
+              <a
+                href="/app/versions"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hover:text-slate-200 transition-colors flex items-center gap-1"
+              >
+                <Smartphone className="w-3 h-3 text-slate-400" />
+                כל גרסאות האפליקציה
+              </a>
+            </>
+          )}
         </div>
 
         {/* Copyright & Certified Safe Badge */}

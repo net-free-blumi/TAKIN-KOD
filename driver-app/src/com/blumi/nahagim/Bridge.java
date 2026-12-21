@@ -352,6 +352,7 @@ final class Bridge {
                 .put("mutedChats", new org.json.JSONArray(settings.mutedChats()))
                 .put("sleeping", !session.searching())
                 .put("version", BuildInfo.VERSION)
+                .put("store", BuildInfo.STORE)
                 .toString();
     }
 
@@ -603,9 +604,16 @@ final class Bridge {
         }
     }
 
-    /** The latest app from our own site, never another address. */
+    /** The app's privacy page, or the part about deleting the account. */
+    @JavascriptInterface
+    public void openPrivacy() {
+        activity.runOnUiThread(() -> activity.openExternal(BuildInfo.SERVER + "/app/privacy.html"));
+    }
+
+    /** The latest app from our own site, never another address. The store build updates only through Google Play. */
     @JavascriptInterface
     public void openUpdate() {
+        if (BuildInfo.STORE) return;
         activity.runOnUiThread(() -> activity.openExternal(BuildInfo.SERVER + "/nahagim.apk"));
     }
 
