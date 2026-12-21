@@ -576,7 +576,7 @@ export default function App() {
       </main>
 
       {/* Footer */}
-      <Footer onOpenLegalTab={handleOpenLegalTab} className="mt-12" />
+      <Footer onOpenLegalTab={handleOpenLegalTab} className="mt-12" showAppVersions />
 
       {/* Modals */}
       <ConnectionModal
