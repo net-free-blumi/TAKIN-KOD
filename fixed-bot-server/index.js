@@ -1,4 +1,4 @@
-import { shouldAskDailySearch } from "./work-day.js";
+import { shouldAskDailySearch, shouldAskNoonSearch } from "./work-day.js";
 import cron from "node-cron";
 import fs from "node:fs";
 import path from "node:path";
@@ -792,6 +792,8 @@ export async function sendDailySearchQuestion() {
 }
 // ראשון-חמישי בלבד, ולא בערב חג / חג
 cron.schedule("50 20 * * 0-4", () => { if (shouldAskDailySearch()) sendDailySearchQuestion().catch(() => {}); }, { timezone: "Asia/Jerusalem" });
+// אותה שאלה גם בצהריים ב-13:30 (ראשון-חמישי, לא בחג)
+cron.schedule("30 13 * * 0-4", () => { if (shouldAskNoonSearch()) sendDailySearchQuestion().catch(() => {}); }, { timezone: "Asia/Jerusalem" });
 
 async function handleDailySearchAnswer(text, send) {
   const t = String(text || "").trim();

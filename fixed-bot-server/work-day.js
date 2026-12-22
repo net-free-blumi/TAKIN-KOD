@@ -21,3 +21,12 @@ export function shouldAskDailySearch(now = new Date()) {
   if (isYomTov(tomorrow)) return false;
   return true;
 }
+
+// בצהריים (13:30) בודקים את היום עצמו: ראשון-חמישי, ולא בחג
+export function shouldAskNoonSearch(now = new Date()) {
+  const [y, m, d] = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jerusalem" }).format(now).split("-").map(Number);
+  const today = new Date(Date.UTC(y, m - 1, d, 12));
+  const dow = today.getUTCDay();
+  if (dow === 5 || dow === 6) return false;
+  return !isYomTov(today);
+}
