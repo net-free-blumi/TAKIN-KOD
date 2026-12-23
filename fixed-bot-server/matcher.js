@@ -410,6 +410,8 @@ export function createMatcher(citiesData, streetsData = {}, ilData = null) {
     tokens.forEach((tok, i) => {
       // מילים רגילות שאסור לפרק לאות + מקום: "במספר" הוא לא ב+מ+"ספר" (מודיעין עילית), "משמש" הוא לא מ+"שמש"
       if (NO_PREFIX_WORDS.has(tok)) return;
+      // "מפתח של רכב" הוא לא מ+"פתח" (תקווה)
+      if (/^[הול]?מפתח$/.test(tok) && !/^תקוו?ה$/.test(tokens[i + 1] || "")) return;
       // אם המילה השלמה היא "מנחם", אסור לחתוך "מ" כדי להתאים למושב "נחם"
       const isMenachemName = tok === "מנחם";
 
