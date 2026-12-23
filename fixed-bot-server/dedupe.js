@@ -164,13 +164,14 @@ export function createDeduper(findPlaces, { windowMs = 5 * 60 * 1000, windowFor 
     // 1. מזהה כרטיס נסיעה ייחודי מקישורי בוטים (מזהה זהה בין קבוצות שונות!)
     const ticket = extractRideTicket(text);
     if (ticket) {
-      keys.push({ key: `${shared}ticket:${ticket}`, label: `אותו מספר נסיעה (${ticket}) מקבוצות שונות` });
+      // אותו מספר נסיעה במחיר אחר ("70" ואז "80"): הסדרן עדכן מחיר, והנהג צריך לראות את החדש
+      keys.push({ key: `${shared}ticket:${ticket}|${extractPrice(text) || ""}`, label: `אותו מספר נסיעה (${ticket}) מקבוצות שונות` });
     }
 
     // 2. קישור נסיעה ייחודי ישיר
     for (const link of extractLinks(text)) {
       if (isUniqueRideLink(link)) {
-        keys.push({ key: `${shared}link:${link}`, label: "אותו קישור הזמנה ייחודי" });
+        keys.push({ key: `${shared}link:${link}|${extractPrice(text) || ""}`, label: "אותו קישור הזמנה ייחודי" });
       }
     }
 
