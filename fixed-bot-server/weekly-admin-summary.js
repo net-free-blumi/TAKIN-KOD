@@ -75,7 +75,7 @@ export function weeklyAdminText(stats, previous = null) {
     lines.push(
       "",
       `*${i + 1}. ${r.name}*`,
-      `🔎 ${r.searches} חיפושים (${pct(r.searches, total.searches)} מהכול) · ${hours(r.minutes)} · ${r.days === 1 ? "יום אחד" : `${r.days} ימים`}`,
+      `🔎 ${r.searches === 1 ? "חיפוש אחד" : `${r.searches} חיפושים`} (${pct(r.searches, total.searches)} מהכול) · ${hours(r.minutes)} · ${r.days === 1 ? "יום אחד" : `${r.days} ימים`}`,
       `🚖 קיבל ${num(r.received)} (${pct(r.received, total.received)}) · ✋ *ביקש ${num(r.requested)}*${r.received && r.requested <= r.received ? ` (${pct(r.requested, r.received)} ממה שקיבל)` : ""}${r.done ? ` · ✅ סימן שביצע ${r.done}` : ""}`,
     );
     if (r.top) lines.push(`📍 הכי הרבה: ${r.top}`);

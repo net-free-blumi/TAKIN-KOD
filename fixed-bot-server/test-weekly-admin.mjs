@@ -33,7 +33,7 @@ assert.deepEqual(stats.active.map((r) => [r.name, r.searches, r.received, r.requ
 assert.deepEqual(stats.idle, ["גדי"]);
 assert.equal(Math.round(stats.total.minutes), 210);
 const text = weeklyAdminText(stats, stats);
-for (const part of ["13.12–19.12", "2 חיפושים (67% מהכול)", "ביקש 2* (10% ממה שקיבל)", "ביקש 0*", "לא חיפשו השבוע:* גדי", "*2* מתוך 3", "3.5 שעות", "קיבל 20 (83%)"]) assert.ok(text.includes(part), `${part}\n${text}`);
+for (const part of ["13.12–19.12", "2 חיפושים (67% מהכול)", "ביקש 2* (10% ממה שקיבל)", "ביקש 0*", "לא חיפשו השבוע:* גדי", "*2* מתוך 3", "3.5 שעות", "חיפוש אחד (33%", "קיבל 20 (83%)"]) assert.ok(text.includes(part), `${part}\n${text}`);
 assert.match(weeklyAdminText(weeklyAdminStats({ days, sessions: [], drivers: [{ phone: "3", name: "גדי" }] })), /אף נהג לא הפעיל/);
 
 // נשלח רק לקבוצת התיקונים

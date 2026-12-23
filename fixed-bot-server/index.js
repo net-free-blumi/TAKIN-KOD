@@ -4152,8 +4152,9 @@ async function sendWeeklyAdminSummary() {
   const before = weekDays(Date.parse(`${days[0]}T12:00:00Z`), { previous: true });
   const sessions = usage._state.sessions;
   const phones = new Set([...billablePhones(), ...sessions.filter((s) => s.startedAt > Date.now() - 16 * 24 * 60 * 60 * 1000).map((s) => s.phone)]);
-  const admin = cleanPhone(loadUsersData().adminPhone);
-  const drivers = [...phones].map((phone) => {
+  const { adminPhone, botPhone } = loadUsersData();
+  const admin = cleanPhone(adminPhone);
+  const drivers = [...phones].filter((p) => cleanPhone(p) !== cleanPhone(botPhone)).map((phone) => {
     const name = driverName(phone);
     return {
       phone,
