@@ -141,6 +141,10 @@ export function extractPrice(text) {
   return null;
 }
 
+// "ים בב 80 משלוח": מחיר נמוך לעיר רחוקה הוא תקין כשכתוב שזה משלוח (החלטת מוישי, 24.12.2026)
+export const CHEAP_LONG_RIDE = 110;
+export const PARCEL = /(?:^|\s)[והבלמ]?(?:משלוח|משלוחון|חבילה|חבילות|חבילת|מעטפה|מעטפות|שקית|שקיות|קרטון|קרטונים)(?=\s|$)/;
+
 // זיהוי מסלול בינעירוני מרוחק (למשל ירושלים-גוש דן או חיפה-מרכז) למניעת זיהוי שגוי של נסיעות מקומיות זולות
 export function isDistantRoute(from, to) {
   if (!from || !to || from === to) return false;
@@ -920,7 +924,7 @@ export function createMatcher(citiesData, streetsData = {}, ilData = null) {
 
         // הגנה 2: בדיקת מחיר מינימלי לנסיעות בינעירוניות רחוקות (כמו ירושלים-בני ברק ב-70 ש"ח)
         const price = extractPrice(text);
-        if (roles.to && roles.to !== home && isDistantRoute(home, roles.to) && price && price <= 110) {
+        if (roles.to && roles.to !== home && isDistantRoute(home, roles.to) && price && price <= CHEAP_LONG_RIDE && !PARCEL.test(normalizeText(matchText))) {
           return no(`נפסל מיציאה מ${home}: מחיר נמוך (${price} ש"ח) לנסיעה בינעירונית ל-${roles.to}`);
         }
 

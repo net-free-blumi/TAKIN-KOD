@@ -11,7 +11,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "wa-flows-"));
 const DATA = new Set(["users.json", "users.backup.json", "searches.json", "lid-map.json", "group-metadata.json", "onboarding-alerts.json", "telegram-bot-links.json", "ui-settings.json"]);
 for (const f of fs.readdirSync(here)) {
-  if ((f.endsWith(".js") || f.endsWith(".json")) && !DATA.has(f)) fs.copyFileSync(path.join(here, f), path.join(tmp, f));
+  if ((f.endsWith(".js") || f === "admin-api.mjs" || f.endsWith(".json")) && !DATA.has(f)) fs.copyFileSync(path.join(here, f), path.join(tmp, f));
 }
 fs.symlinkSync(path.join(here, "node_modules"), path.join(tmp, "node_modules"), "junction");
 

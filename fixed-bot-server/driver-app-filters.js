@@ -1,6 +1,6 @@
 // הגדרות הנסיעות של כל נהג. חלות על החיפוש עצמו, כלומר גם על ההתראות בוואטסאפ.
 // ברירת המחדל לא מסננת כלום, כך שנהג שלא נגע בהגדרות מקבל בדיוק מה שקיבל קודם.
-import { extractPrice, normalizeText } from "./matcher.js";
+import { CHEAP_LONG_RIDE, PARCEL, extractPrice, normalizeText } from "./matcher.js";
 import { normalizeMobile } from "./driver-app-auth.js";
 
 export const DEFAULT_FILTERS = Object.freeze({
@@ -186,7 +186,9 @@ export function rejectReason(saved, { text, groupJid, senderPhone = "", senderNa
   }
   if (f.blockedWords.some((w) => padded.includes(` ${normalizeText(w)} `))) return "מילה שהנהג סינן";
   if (f.deliveries !== "all") {
-    const delivery = DELIVERY.test(norm);
+    // "ים בב 80 / שקית": משלוח גם בלי המילה, במחיר נמוך. במחיר של נוסע השקית היא כנראה של הנוסע
+    const price = extractPrice(text);
+    const delivery = DELIVERY.test(norm) || (PARCEL.test(norm) && Boolean(price) && price <= CHEAP_LONG_RIDE);
     if (f.deliveries === "none" && delivery) return "משלוח";
     if (f.deliveries === "only" && !delivery) return "לא משלוח";
   }
