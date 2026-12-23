@@ -2756,6 +2756,14 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
 
       if (isSearchCmd) {
         const parsed = near ? near.search : processDriverCommand(text);
+        // בלי עיר מוכרת לא מתחילים חיפוש ריק: הנהג היה מחכה לנסיעות שלא יגיעו
+        if (parsed.unknown) {
+          const place = normalizeText(text).replace(/^(?:פנוי|פ)(?:\s+|$)/, "").replace(/(?:^|\s)(?:עכשיו|הכל|פנוי)(?=\s|$)/g, " ").trim();
+          const around = place && !parseNearCommand(`סביב ${place} 5`)?.error;
+          recordEvent("command", `חיפוש לא הופעל עבור ${senderPhone}: מקום לא מוכר "${place}"`);
+          await sendCard(sock, jid, ui.unknownPlaceCard({ place, near: Boolean(around) }));
+          continue;
+        }
         const stageResult = addOrStageUserSearch(senderPhone, parsed);
 
         if (stageResult.status === "already_exists") {
@@ -2870,7 +2878,7 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
   
           const verdict = matchesAnySearch(cleanedText, driverSearch, groupName);
           if (!verdict.ok) {
-            if (DEBUG_FILTER) console.log(`[נדחה ${driverPhone}] ${verdict.reason} | "${text.replace(/\n/g, " / ").slice(0, 80)}"`);
+            if (DEBUG_FILTER) console.log(`[נדחה ${driverPhone}] ${verdict.reason} | "${text.replace(/\n/g, " / ").slice(0, 160)}"`);
             recordEvent("filter_reject", `נהג ${driverPhone} (${driverSearch.displayText}): ${verdict.reason}`);
             continue;
           }

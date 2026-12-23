@@ -1234,7 +1234,9 @@ export function processDriverCommand(rawText) {
     singleCity = mainPlace(places)?.city || (raw.length > 0 ? raw : "בית שמש");
   }
 
-  return { mode: "city_all", origin: singleCity, destination: null, displayText: `${singleCity} (בתוך ומחוץ לעיר)` };
+  // לא זוהתה שום עיר ("פנוי", "פנוי תפרח"): חיפוש כזה לעולם לא היה מוצא נסיעה. מי שקורא מבקש מהנהג שם אחר
+  const unknown = singleCity === raw && raw.length > 0 && !findPlaces(raw).length;
+  return { mode: "city_all", origin: singleCity, destination: null, displayText: `${singleCity} (בתוך ומחוץ לעיר)`, ...(unknown ? { unknown: true } : {}) };
 }
 
 // מילים שמותר שיופיעו בפקודת חיפוש לצד שמות מקומות
