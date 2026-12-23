@@ -4153,12 +4153,13 @@ async function sendWeeklyAdminSummary() {
   const sessions = usage._state.sessions;
   const phones = new Set([...billablePhones(), ...sessions.filter((s) => s.startedAt > Date.now() - 16 * 24 * 60 * 60 * 1000).map((s) => s.phone)]);
   const { adminPhone, botPhone } = loadUsersData();
-  const admin = cleanPhone(adminPhone);
-  const drivers = [...phones].filter((p) => cleanPhone(p) !== cleanPhone(botPhone)).map((phone) => {
+  // מספר הניהול והבוט לא נהגים (כמו ב-billablePhones), גם אם נדלק אצלם חיפוש
+  const notDrivers = [adminPhone, botPhone].map((p) => cleanPhone(p));
+  const drivers = [...phones].filter((p) => !notDrivers.includes(cleanPhone(p))).map((phone) => {
     const name = driverName(phone);
     return {
       phone,
-      name: name !== "נהג" ? name : cleanPhone(phone) === admin ? "המנהל" : `נהג …${String(phone).slice(-4)}`,
+      name: name !== "נהג" ? name : `נהג …${String(phone).slice(-4)}`,
       rides: driverApp.requestedRides(phone),
     };
   });
