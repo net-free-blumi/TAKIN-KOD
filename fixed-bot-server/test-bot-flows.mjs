@@ -13,6 +13,7 @@ const DATA = new Set(["users.json", "users.backup.json", "searches.json", "lid-m
 for (const f of fs.readdirSync(here)) {
   if ((f.endsWith(".js") || f === "admin-api.mjs" || f.endsWith(".json")) && !DATA.has(f)) fs.copyFileSync(path.join(here, f), path.join(tmp, f));
 }
+fs.symlinkSync(path.join(here, "street-points"), path.join(tmp, "street-points"), "junction");
 fs.symlinkSync(path.join(here, "node_modules"), path.join(tmp, "node_modules"), "junction");
 
 function patch(file, from, to) {

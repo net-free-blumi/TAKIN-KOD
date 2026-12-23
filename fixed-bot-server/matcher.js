@@ -496,6 +496,8 @@ export function createMatcher(citiesData, streetsData = {}, ilData = null) {
     for (const line of String(text).split("\n")) {
       const end = start + normalizeText(line).split(" ").filter(Boolean).length;
       const cities = [...new Set(places.filter((p) => p.kind === "alias" && p.start >= start && p.end < end).map((p) => p.city))];
+      // "ביתר צמצם / צור הדסה ים 120": העיר שבכותרת היא של הנהגים שמחפשים, וצריך להגיע אליהם
+      if (cities.length === 1 && !found) return null;
       if (cities.length >= 2) {
         if (found || cities.length > 2) return null;
         found = cities;
