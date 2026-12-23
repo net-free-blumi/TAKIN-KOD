@@ -122,6 +122,12 @@ export function nonRideReason(text) {
 
 // חילוץ מחיר נסיעה לצורך סינון מחירים חריגים
 export function extractPrice(text) {
+  // "ים (ישא ברכה 22) בב 250": מספר בסוגריים הוא כתובת, אם יש מחיר מחוץ להם
+  const outside = String(text || "").replace(/\([^()\n]*\)/g, " ");
+  return (outside !== String(text || "") && priceIn(outside)) || priceIn(text);
+}
+
+function priceIn(text) {
   const cleaned = String(text || "")
     .replace(/(?:https?:\/\/|www\.|chat\.whatsapp\.com\/|wa\.me\/|waze\.com\/|maps\.app\.goo\.gl\/|goo\.gl\/)[^\s]+/gi, " ")
     .replace(/(?:\+?972|0)[-\s]?5\d[-\s]?\d{3}[-\s]?\d{4}/g, " ")
@@ -482,7 +488,34 @@ export function createMatcher(citiesData, streetsData = {}, ilData = null) {
     "לשעה", "לילה", "לפון", "לתייג", "להיסגר", "לצרף", "לזריז", "לקחת", "למסור", "להביא",
   ]);
 
+  // שתי ערים (בשמן, לא רחובות) באותה שורה: [א, ב]. שלוש ומעלה, או בכמה שורות: null
+  function routeLineCities(places, text) {
+    if (!String(text || "").includes("\n")) return null;
+    let start = 0;
+    let found = null;
+    for (const line of String(text).split("\n")) {
+      const end = start + normalizeText(line).split(" ").filter(Boolean).length;
+      const cities = [...new Set(places.filter((p) => p.kind === "alias" && p.start >= start && p.end < end).map((p) => p.city))];
+      if (cities.length >= 2) {
+        if (found || cities.length > 2) return null;
+        found = cities;
+      }
+      start = end;
+    }
+    return found;
+  }
+
   function resolveRoles(places, text = "") {
+    // "ים אשקלון 450 / מלכי ישראל / מהרשבי זמן": כששתי ערים כתובות באותה שורה, הן המסלול.
+    // שם של עיר בהמשך ההודעה (רחוב, ישיבה, שולח) לא משנה מוצא ויעד
+    const route = routeLineCities(places, text);
+    if (route) {
+      const rest = [...new Set(places.map((p) => p.city))].filter((c) => !route.includes(c));
+      if (rest.length) {
+        const own = resolveRoles(places.filter((p) => route.includes(p.city)));
+        return { from: own.from, to: own.to, cities: [...own.cities, ...rest] };
+      }
+    }
     const seen = new Map();
     for (const p of places) {
       if (!seen.has(p.city)) {
@@ -647,8 +680,13 @@ export function createMatcher(citiesData, streetsData = {}, ilData = null) {
   // מה שכתוב מתחת לכותרת הוא רחובות של אותה עיר, גם כשיש מקום בשם הזה בעיר אחרת ("פנימי שמש 50 / דרכי איש ל ד").
   // מחזיר את המקומות בלי הערים שנקלטו בטעות
   function withoutStreetNamesakes(text, home, places) {
+    if (places.every((p) => p.city === home)) return places;
+    // "דרכי איש רמה ד 50": בלי שם של שום עיר, שכונה של העיר ולידה רחוב שקיים גם בה
+    if (!places.some((p) => p.kind === "alias") && places.some((p) => p.city === home && p.kind === "neighborhood")) {
+      return places.filter((p) => p.city === home || p.kind === "village" || !isLocalName(home, p.phrase));
+    }
     const header = internalHeader(text, home);
-    if (!header || places.every((p) => p.city === home)) return places;
+    if (!header) return places;
     const declared = internalCityOf(text) === home;
     // נסיעה נוספת באותה הודעה ("פ שמש / ים שמש 170"): לא נוגעים
     if (header.below.some((l) => findPlaces(l).some((p) => p.kind === "alias" && p.city !== home) && (extractPrice(l) || new Set(findPlaces(l).filter((p) => p.kind === "alias").map((p) => p.city)).size > 1))) return places;
@@ -661,6 +699,8 @@ export function createMatcher(citiesData, streetsData = {}, ilData = null) {
   function impliedInternal(text, home) {
     const header = internalHeader(text, home);
     if (!header?.below.length) return false;
+    // "שמש / זכריה שמש 80": שורת מסלול נוספת, לא רחובות
+    if (header.below.some((l) => findPlaces(l).some((p) => p.kind === "alias"))) return false;
     const price = extractPrice(text);
     if (!price || price > (home === "ירושלים" ? 110 : 90)) return false;
     const below = header.below.join("\n");
@@ -868,7 +908,9 @@ export function createMatcher(citiesData, streetsData = {}, ilData = null) {
     let places = findPlaces(matchText);
     // עין כרם / הדסה הם בירושלים: מי שמחפש ירושלים מקבל גם אותם. חיפוש "עין כרם" עצמו נשאר נפרד
     if ((home === "ירושלים" || state.destination === "ירושלים") && home !== "עין כרם" && state.destination !== "עין כרם") {
-      places = places.map((p) => (p.city === "עין כרם" ? { ...p, city: "ירושלים" } : p));
+      // "ים ביתר 120 / צמוד לעיכ": כשירושלים כבר כתובה בשמה, עין כרם היא שכונה ולא משנה את הכיוון
+      const named = places.some((p) => p.city === "ירושלים" && p.kind === "alias");
+      places = places.map((p) => (p.city === "עין כרם" ? { ...p, city: "ירושלים", ...(named ? { kind: "neighborhood" } : {}) } : p));
     }
     if (state.mode === "to") return destinationMatches(matchText, state.destination, places, groupName);
     if (state.mode !== "route") places = withoutStreetNamesakes(matchText, home, places);
@@ -926,6 +968,13 @@ export function createMatcher(citiesData, streetsData = {}, ilData = null) {
         const price = extractPrice(text);
         if (roles.to && roles.to !== home && isDistantRoute(home, roles.to) && price && price <= CHEAP_LONG_RIDE && !PARCEL.test(normalizeText(matchText))) {
           return no(`נפסל מיציאה מ${home}: מחיר נמוך (${price} ש"ח) לנסיעה בינעירונית ל-${roles.to}`);
+        }
+
+        // "ים 100 / גבעון החדשה למאה שערים": מיישוב אחר אל תוך העיר
+        const inward = places.findIndex((p) => p.city === home && p.kind !== "alias" && p.role === "to");
+        const village = places[inward - 1];
+        if (inward > 0 && roles.cities.length === 2 && village.kind === "village" && village.city !== home && village.role !== "to" && village.end === places[inward].start - 1) {
+          return no(`נוסעת מ${village.city} אל תוך ${home}`);
         }
 
         if (roles.from === home) {
