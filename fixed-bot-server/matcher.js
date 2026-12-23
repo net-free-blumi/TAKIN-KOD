@@ -423,7 +423,9 @@ export function createMatcher(citiesData, streetsData = {}, ilData = null) {
 
         const subWord = tok.slice(cut);
         for (const e of byFirstToken.get(subWord) || []) {
-          if (cut > e.maxCut) continue;
+          // "שמש לים 100": לירושלים. לא "לים המלח" / "לים סוף" / "לים התיכון"
+          const toJerusalem = tok === "לים" && e.phrase === "ים" && !/^(?:המלח|סוף|התיכון|כנרת|הכנרת)$/.test(tokens[i + 1] || "");
+          if (cut > e.maxCut && !toJerusalem) continue;
           // מהמאגר הארצי: רק "ל", "מ", "ב", "ה" לפני השם ("כנען" הוא לא כ+"נען"), ושם קצר בלי שום תחילית
           if (e.il && prefix && (!/^(?:ו?[למבה]|[למב]ה)$/.test(prefix) || (e.tokens.length === 1 && e.phrase.length <= 3))) continue;
 
