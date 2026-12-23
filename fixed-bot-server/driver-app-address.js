@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { findPlaces, normalizeText, extractPrice } from "./matcher.js";
+import { expandShorthand, extractPrice, findPlaces, normalizeText } from "./matcher.js";
 import { BEIT_SHEMESH_ZONES, STREET_TO_ZONE_MAP } from "./geo-helper.js";
 import { CITY_POINTS } from "./driver-app-geo.js";
 
@@ -53,8 +53,37 @@ const NOISE = new Set(`זמן זמנים זמןן יש זמן קצר קצרה ק
 קונה קונים לקנות מביא מביאה להביא לוקח לוקחת לקחת אוסף לאסוף מוריד להוריד ומביא ולוקח וקונה סידור סידורים קניות לחמניות לחם חלות חלה מכולת סופר תרופות פיצה
 במקום עיצוב תופס תופסת פגאז מעטפה מעטפות בנחת מיד בסיום יציאה מהעיר אתה את שיכול שיכולה להחזיר קרובה קרוב אזור לפי לשעה נכון כמה רוצה הרשמה ההרשמה עומדת`.split(/\s+/));
 
+// מילים שמופיעות במקום שבו כותבים כתובת, ואינן כתובת. נבדקות רק כשהמילה לא זוהתה כרחוב או כשכונה
+const NOT_ADDRESS = new Set(`בחוץ נחתו נחתה נחיתה נוחת נוחתת משוערת משוער מזוודה מזוודות מזודות מזודוות מזוודת דרכונים דרכון העמסה צמוד טרולי
+יוצא יוצאת יוצאים יוצאות זריז כעת תכף תיכף מייד בדיוק מדויק מדוייק גמיש יתכן אפשרי עדיף הערב הבוקר הצהריים שעות בשעה דקות מאוחר מוקדם
+מקדים מקדימים נקו נקי נקיה נקייה ריחן צדדים צד מעשן מעשנים תחנות תחנה פיצי פיצית פאגז פגז פגאז פגש סטישן סטישין סטישון סטיישין סייאנה סיאנא סיינב סיאנה ספישל ספיישיל ודומיו ומעלה ומלה
+נוסע נוסעת נוסעים נוסעות אדם אנשים אחת אחד שתי שתיים שלושה ארבעה חמישה וחמש נערה נערות בחור בחורה בחורים בנות בנים בנין תינוקת ילד ילדה חולה
+קצרים קצרצר קצרה ארוך גבוה חדיש רגיל ישן מתוק עמוס היימיש היימישער חסידיש מכובד מוכר סלב טייס אחראי זורם ערב עצלן שגר סדרן סדרנים דרוש מנהלים מנהל
+כביש כניסה ליד מול אצלי אישי באישיי סדר הצמדה המתנה חציש צילומים בתשלום תשלום העברה ארנונה מחיר הצעה הצעות סכום עיצובים פיי פייי פיבוקס פייבוקס פיבו בסיןם קיזוז בריידר ברידר ברידערס רעדליך ערייבים
+ברדיצב רוצים רוצה צריך צריכה מחפש מחפשת מישהו משהו שהגיע מכיר שמכיר תמידית קבוע ממש יש להניע כבלים בוסטר קבלים נגרר מעלון נכה מתקפל וכלב כלב חמוד עגלה עגלות באגז גגון
+להיסגר לצירופים לצירוף צירוף לפנות לתייג לאישי ללפ ללל ללט פון עבוד לעבוד בוא מגייסת קרטונים קופסאות קופסה שקיות מעטפות מעיל פירות חבילות חבילה סירים מיל מהלקוח מהתחנה מהלוקח מרווח מתאים
+מקום מקומות סוג אירוע פנצר ישלח שלח לשלוח צמצם דר יו שש כולל כל רק שאני בעד מוקדי
+הצעת הצעמ זיכוי קרובות קרוב חגורות חגורה מקבל מקבלת יקבל הכל צמצמי משמרות פנויות נמאס לך מהיובש לו קומפרסור הטחנה ברזל מתחייבת עוזרים עוזר מי יכול יכולה עזור לעזור זה לזה הלקוחה מקפל ופותח זוגות שיש לבחירה רואה חריגה זר פרחים אוטו בדיקה ייתכן יותר מיידיי לעזוב אצלך שברולט אימפלה איסוף קטנטנן`.split(/\s+/));
+const NOISE_PREFIX = /^(?:[ולבמשה]|ול|וב|ומ|מה|לה|בה)(?=[א-ת]{3,}$)/;
+const isNoise = (w) => NOISE.has(w) || NOT_ADDRESS.has(w) || (NOISE_PREFIX.test(w) && (NOISE.has(w.replace(NOISE_PREFIX, "")) || NOT_ADDRESS.has(w.replace(NOISE_PREFIX, ""))));
+// חלק של שם, שלבדו לא אומר איפה ("רמת", "הר", "רבי")
+const ONLY_TITLE = /^(?:[ולבמ]?ה?(?:רמת|רמה|הר|תל|בית|בן|גבעת|גבעה|נחל|נהר|רב|רבי|ר|שדרות|שד|רחוב|רח|כיכר|דרך|צומת|מושב|קיבוץ|עיר|אזור|איזור|נק|אולם|אולמי|תחנת|הנביא|ישראל|שמש|שדה|בב|ים|פת|גת|תא|ביתר|ספר))$/;
+
 /** מילה שאינה כתובת ("זמן", "ספיישל"). לכלי הבדיקה */
-export const isAddressNoise = (word) => NOISE.has(word);
+export const isAddressNoise = isNoise;
+
+/**
+ * מילים שלא זוהו, כמו שהסדרן כתב ("פינס"), כשהן יכולות להיות שם של מקום. אחרת null.
+ * מילה לא נכונה גרועה יותר מבלי כתובת: עדיף להציג רק את העיר
+ */
+function plainName(text, city = "") {
+  const words = normalizeText(text || "").split(" ").filter((w) => w && !isNoise(w) && !/\d/.test(w) && !/^[א-ת]$/.test(w));
+  if (!words.length || words.length > 3 || words.every((w) => ONLY_TITLE.test(w))) return null;
+  const name = words.join(" ");
+  // בשדה התעופה האיסוף הוא מהטרמינל. שום מילה אחרת שם היא לא כתובת
+  if (city === 'נתב"ג' && !/טרמינל|חניון|מלון|שער/.test(name)) return null;
+  return name;
+}
 
 const ZONE_LETTERS = "אבגדה";
 const PREFIXES = ["", "מ", "ל", "ב", "ו", "ומ", "ול", "וב", "מה", "לה", "בה", "ומה", "ולה"];
@@ -130,10 +159,11 @@ function cityIndex(city) {
     for (const v of variants(raw)) {
       const key = normalizeText(v);
       if (!key || key.length < 2 || NOISE.has(key) || /^\d/.test(key)) continue;
-      // שם במילה אחת: רק 3 אותיות ומעלה
-      if (!key.includes(" ") && key.length < 3) continue;
+      // שם במילה אחת: רק 3 אותיות ומעלה. קיצור מפורש ("ר"ל") גם בשתיים
+      if (!key.includes(" ") && key.length < 3 && !extra.alias) continue;
       const tokens = key.split(" ");
-      const shown = (display || v).trim().replace(new RegExp(`\\s+${city}$`), "") || (display || v).trim();
+      const short = (display || v).trim().replace(new RegExp(`\\s+${city}$`), "");
+      const shown = short && !ONLY_TITLE.test(short) ? short : (display || v).trim();
       const entry = { key, tokens, kind, name: (extra.alias || String(raw)).trim(), display: shown, ...extra };
       const list = byFirst.get(tokens[0]) || [];
       // חזק קודם: מקום עם נקודה גובר על שם בלי נקודה
@@ -155,7 +185,16 @@ function cityIndex(city) {
   for (const n of c?.neighborhoods || []) add(n, "hood");
   for (const s of Object.keys(pts.streets || {})) add(s, "street");
   for (const s of Object.keys(pts.poi || {})) add(s, "poi");
+  for (const [alias, official] of Object.entries(STREET_SHORT[city] || {})) add(alias, "street", { alias: official }, official);
   for (const [alias, official] of Object.entries(CITY_ALIASES_SPOTS[city] || {})) add(official, "hood", {}, null), add(alias, "hood", { alias: official }, official);
+  // "נרקיס לביג" = "הנרקיס": שם רחוב במילה אחת, גם בלי ה' הידיעה
+  for (const e of [...byFirst.values()].flat()) {
+    const bare = e.kind === "street" && !e.key.includes(" ") && /^ה[א-ת]{4,}$/.test(e.key) ? e.key.slice(1) : "";
+    if (bare && !isNoise(bare) && !ONLY_TITLE.test(bare) && !placeWords().has(bare) && !byFirst.get(bare)?.some((x) => x.key === bare)) {
+      // לא באינדקס הכתיב החופשי: "מסובין" הוא לא "סביון"
+      byFirst.set(bare, [...(byFirst.get(bare) || []), { ...e, key: bare, tokens: [bare] }]);
+    }
+  }
   if (city === "בית שמש") {
     for (const [s, zone] of Object.entries(STREET_TO_ZONE_MAP)) if (!/\d/.test(s) && !/^רמ/.test(s)) add(s, BS_SPOTS[s] ? "hood" : "street", { zone });
     for (const [s, zone] of Object.entries(BS_SPOTS)) add(s, "hood", { zone });
@@ -177,7 +216,7 @@ function cityIndex(city) {
   }
   // הארוך קודם
   for (const list of byFirst.values()) list.sort((a, b) => b.tokens.length - a.tokens.length);
-  const index = { byFirst, byLoose, city };
+  const index = { byFirst, byLoose, city, all: [...new Set(byLoose.values())] };
   indexCache.set(city, index);
   return index;
 }
@@ -191,17 +230,51 @@ const BS_SPOTS = {
   "נעימי": "קניון נעימי", "קניון נעימי": "קניון נעימי", "סאן מול": "קניון נעימי", "ותיקה": "העיר הוותיקה", "וותיקה": "העיר הוותיקה",
   "הוותיקה": "העיר הוותיקה", "הותיקה": "העיר הוותיקה", "ישנה": "העיר הוותיקה", "הישנה": "העיר הוותיקה", "העיר הוותיקה": "העיר הוותיקה",
   "רמת אברהם": "רמת אברהם", "הר טוב": "הר טוב", "נווה שמיר": "רמה ה", "נוה שמיר": "רמה ה",
+  // אושר עד ברחוב הגליל, צמוד לקניון נעימי
+  "אושר עד": "קניון נעימי",
 };
 
 // קיצורים וכינויים שהסדרנים כותבים, לשם הרשמי
 const CITY_ALIASES_SPOTS = {
-  "בית שמש": { "רכבת": "תחנת הרכבת", "הרכבת": "תחנת הרכבת", "תחנת רכבת": "תחנת הרכבת", "בן קסמא": "רבי יוסי בן קיסמא", "קסמא": "רבי יוסי בן קיסמא" },
+  "בית שמש": { "רכבת": "תחנת הרכבת", "הרכבת": "תחנת הרכבת", "תחנת רכבת": "תחנת הרכבת", "בן קסמא": "רבי יוסי בן קיסמא", "קסמא": "רבי יוסי בן קיסמא",
+    "איקאה אשתאול": "איקאה", "לב הרמה": "לב הרמה", "קניון לב הרמה": "לב הרמה", "פארהנד": "אולמי פארהאנד", "פארהאנד": "אולמי פארהאנד", "אולם פארהנד": "אולמי פארהאנד", "פאהרנד": "אולמי פארהאנד", "פורנד": "אולמי פארהאנד",
+    "כינור דוד": "אולמי כינור דוד", "אולם כינור דוד": "אולמי כינור דוד", "משרד הפנים": "משרד הפנים", "רטורנו": "רטורנו", "חוות רטורנו": "רטורנו", "אזור תעשיה": "אזור התעשייה", "איזור תעשיה": "אזור התעשייה", "אזור התעשיה": "אזור התעשייה", "איזור התעשיה": "אזור התעשייה",
+    "הרטוב": "הר טוב", "תעשיה": "אזור התעשייה", "תעשייה": "אזור התעשייה", "אמת אברהם": "רמת אברהם", "ישן": "ותיקה", "הישן": "ותיקה", "בייג": "ביג", "הבייג": "ביג", "דרך נעימי": "נעימי", "אוד עד": "אושר עד", "אושרעד": "אושר עד", "אשר עד": "אושר עד", "שוק קניון": "שוקניון", "קרי": "קריה", "חפצבה": "חפציבה", "חםציבה": "חפציבה", "חופציבה": "חפציבה" },
   "ירושלים": {
-    "עיכ": "עין כרם", "עי כ": "עין כרם", "הדסה": "הדסה עין כרם", "הדסה עכ": "הדסה עין כרם", "פסגז": "פסגת זאב", "פאגז": "פסגת זאב",
+    "עיכ": "עין כרם", "עי כ": "עין כרם", "הדסה": "הדסה עין כרם", "הדסה עכ": "הדסה עין כרם", "פסגז": "פסגת זאב", "פסג ז": "פסגת זאב",
     "גבעש": "גבעת שאול", "רמש": "רמת שלמה", "מאש": "מאה שערים", "שוק": "מחנה יהודה", "השוק": "מחנה יהודה", "כותל": "הכותל",
     "תחנה מרכזית": "תחנה מרכזית", "התחנה המרכזית": "תחנה מרכזית", "סנהדריה": "סנהדריה", "בעלזא": "קרית בעלז", "בעלז": "קרית בעלז", "ארנה": "פיס ארנה ירושלים", "פיס ארנה": "פיס ארנה ירושלים",
+    "מרכזית": "תחנה מרכזית", "המרכזית": "תחנה מרכזית", "קרית יובל": "קרית היובל", "קריית יובל": "קרית היובל", "ק יובל": "קרית היובל", "דוידקה": "כיכר הדוידקה", "הדוידקה": "כיכר הדוידקה",
+    "מושבה גרמנית": "המושבה הגרמנית", "המושבה הגרמנית": "המושבה הגרמנית", "גבעה הצרפתית": "הגבעה הצרפתית", "קטמון": "קטמון", "רובע": "הרובע היהודי", "הרובע": "הרובע היהודי", "סינמה": "סינמה סיטי",
+    "רב שפע": "רב שפע", "קניון רב שפע": "רב שפע", "צומת פת": "צומת פת", "הר חומה": "הר חומה", "ר אשכול": "רמת אשכול", "שעצ": "שערי צדק", "קבר רחל": "קבר רחל", "בין וגן": "בית וגן", "הגן הבוטני": "הגן הבוטני", "הבוטני": "הגן הבוטני", "בוטני": "הגן הבוטני",
   },
+  "ביתר עילית": { "גבעה ג": "גבעה ג", "אושר עד": "אושר עד", "אושר": "אושר עד", "נטו": "נטו חיסכון", "נטו חסכון": "נטו חיסכון", "נטו חיסכון": "נטו חיסכון", "רמי לוי": "רמי לוי", "רמי": "רמי לוי" },
   "בני ברק": { "חזוא": "חזון איש", "חזו א": "חזון איש", "רבי עקביא": "רבי עקיבא", "עקיבא": "רבי עקיבא" },
+};
+// ראשי תיבות וקיצורים של רחובות, בכל עיר בנפרד ("ר"ל" בבית שמש הוא ריש לקיש)
+const STREET_SHORT = {
+  "בית שמש": {
+    "רל": "ריש לקיש", "ר ל": "ריש לקיש", "ר לקיש": "ריש לקיש", "רש לקיש": "ריש לקיש", "לקיש לקיש": "ריש לקיש", "חזוא": "חזון איש", "חזו א": "חזון איש", "ריבז": "רבי יוחנן בן זכאי", "בן זכאי": "רבי יוחנן בן זכאי",
+    "חידא": "החיד\"א", "רשבי": "רבי שמעון בר יוחאי", "הרשבי": "רבי שמעון בר יוחאי", "אמוראים": "שדרות האמוראים", "המוראים": "שדרות האמוראים", "אהמוראים": "שדרות האמוראים",
+    "חלקיה בר טוב": "רב חלקיה בר טובי", "חילקיה בר טוב": "רב חלקיה בר טובי", "חלקיה": "רב חלקיה בר טובי", "רב חנינה": "רב חנינא", "צדקה": "רבי יהודה צדקה", "תחלת מרדכי": "תכלת מרדכי", "מצפה רשפ": "מצפה הרש\"פ", "מצפה הרשפ": "מצפה הרש\"פ",
+    "שלמה לורנס": "רבי שלמה לורנץ", "לורנץ": "רבי שלמה לורנץ", "רועי קליין": "רועי קליין", "ירקון": "הירקון", "דולב": "נחל דולב", "קישון": "נחל קישון", "מעשה חייא": "מעשי חייא", "מלאכי": "מלאכי הנביא", "עובדיה": "עובדיה הנביא", "עידו": "עידו הנביא", "חנינא": "רב חנינא", "רקפת": "הרקפת", "ארזים": "הארזים", "חרמון": "החרמון", "יסמין": "היסמין",
+    "בו עזאי": "בן עזאי", "בן עזי": "בן עזאי", "אחיה שלוני": "אחיה השילוני", "ר צדוק": "רבי צדוק", "קוק": "הרב קוק", "חנן": "רב חנן", "מצפה רשת": "מצפה הרש\"פ", "אוהל יהושע": "אוהל יהושע", "בוטל יהושע": "אוהל יהושע",
+  },
+  "ביתר עילית": {
+    "לוי": "קדושת לוי", "קעניג": "הרב קניג", "מגיד": "המגיד ממעזריטש", "חוזה": "החוזה מלובלין", "החוזה": "החוזה מלובלין", "צדקה": "יהודה צדקה", "שך": "הרב שך", "סאלי": "בבא סאלי", "נדבורנה": "הרב מנדבורנא", "נדבורנא": "הרב מנדבורנא",
+    "אוירבאך": "הרב אוירבך", "אויערבאך": "הרב אוירבך", "אוירבך": "הרב אוירבך", "איורבאך": "הרב אוירבך", "אויקבאך": "הרב אוירבך", "מאירים": "פנים מאירים", "דרכש": "דרכי איש", "יומי": "הדף היומי", "עקיבא": "רבי עקיבא",
+    "ברסלב": "רבי נחמן מברסלב", "אגרות": "אגרות משה", "שס": "מפעל הש\"ס", "השס": "מפעל הש\"ס", "חתס": "חת\"ם סופר", "חתם סופר": "חת\"ם סופר", "מודעי": "אלעזר המודעי", "כף": "כף החיים", "חיי": "חיי יצחק", "חבד": "חב\"ד", "חידא": "החיד\"א", "חזוא": "חזון איש", "תשובה": "התעוררות תשובה",
+  },
+  "ירושלים": { "כנפש": "כנפי נשרים", "אהליהב": "אהליאב" },
+  "בני ברק": {
+    "זבודינסקי": "ז'בוטינסקי", "זיבוטינסקי": "ז'בוטינסקי", "זבוטינסקי": "ז'בוטינסקי", "דמסק אליעזר": "דמשק אליעזר", "מעייני הישועה": "מעייני הישועה",
+  },
+};
+// מקום שבקובץ הנקודות כתוב בשם אחר
+const POI_NAME = {
+  "ירושלים": { "כותל": "הכותל המערבי", "הכותל": "הכותל המערבי", "קרית יובל": "קרית היובל", "קריית יובל": "קרית היובל", "מושבה גרמנית": "המושבה הגרמנית", "קטמון": "קטמון הישנה", "הגבעה הצרפתית": "גבעה הצרפתית" },
+  "בית שמש": { "לב הרמה": "קניון לב הרמה (רסידו)", "אזור התעשייה": "אזור התעשייה הר-טוב" },
+  "בני ברק": { "מעייני הישועה": "חניית מבקרים מעייני הישועה" },
 };
 // "עין כרם" ו"אסף הרופא" הם יעדים נפרדים בבוט, אבל לנהג זה מקום בתוך העיר
 const PARENT_CITY = { "עין כרם": "ירושלים" };
@@ -231,8 +304,11 @@ function pointOf(city, entry, number) {
     }
   }
   const poi = pts.poi || {};
-  const poiHit = poi[entry.name] || poi[entry.display];
+  const named = POI_NAME[city] || {};
+  const poiHit = poi[entry.name] || poi[entry.display] || poi[named[entry.name]] || poi[named[entry.display]];
   if (poiHit) return { ...pt(poiHit), precision: "place" };
+  const extra = PLACE_POINTS[entry.display];
+  if (extra) return { ...pt(extra), precision: "place" };
   const zone = entry.zone || (city === "בית שמש" ? STREET_TO_ZONE_MAP[entry.name] : null);
   if (zone && BEIT_SHEMESH_ZONES[zone]) {
     const z = BEIT_SHEMESH_ZONES[zone];
@@ -310,6 +386,33 @@ export function tokensOf(text) {
   return marked.split(/\s+/).flatMap((w) => (w === SEP ? [SEP] : normalizeText(w).split(" "))).filter(Boolean);
 }
 
+// מרחק של אות אחת: החלפה, השמטה, תוספת או היפוך של שתי אותיות סמוכות
+function oneLetterApart(a, b) {
+  if (a === b) return true;
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  const [x, y] = [a.slice(i), b.slice(i)];
+  return x.slice(1) === y.slice(1) || x.slice(1) === y || x === y.slice(1) || (x[0] === y[1] && x[1] === y[0] && x.slice(2) === y.slice(2));
+}
+
+/** שגיאת הקלדה של אות אחת ("חבקןק הנביא", "דבטרה הנביאה"): רק כשיש בעיר שם אחד כזה, והשם ארוך */
+function typoAt(index, tokens, i) {
+  for (let n = 3; n >= 1; n--) {
+    const words = tokens.slice(i, i + n);
+    if (words.length < n || words.some((w) => w === SEP || isNoise(w) || !/^[א-ת]{2,}$/.test(w))) continue;
+    for (const prefix of ["", "ל", "מ"]) {
+      if (prefix && !words[0].startsWith(prefix)) continue;
+      const text = words.join(" ").slice(prefix.length);
+      if (text.length < (n === 1 ? 7 : 8)) continue;
+      const hits = index.all.filter((e) => e.kind === "street" && e.tokens.length === n && e.key[0] === text[0] && oneLetterApart(text, e.key)
+        && e.tokens.every((t, k) => t.length > 3 || t === (k ? words[k] : words[k].slice(prefix.length))));
+      if (new Set(hits.map((e) => sameStreet(normalizeText(e.name).split(" ")))).size === 1) return { entry: hits[0], prefix, len: n };
+    }
+  }
+  return null;
+}
+
 function matchAt(index, tokens, i) {
   const tok = tokens[i];
   // "משלם" הוא לא מ+"שלם", "למתחייב" הוא לא ל+...
@@ -364,6 +467,17 @@ const SUB_ZONES = {
 };
 
 // "רמה ד", "רמת ד'", "רמד", "ד3", "לד", "מב", "ד" לבד
+// ביתר: "אי" / "בי" / "סי" = גבעה א / ב / ג, עם ל/ב/מ ("לאי", "בבי", "לסיי")
+const HILLS = { א: "גבעה א", ב: "גבעה ב", ס: "גבעה ג" };
+function hillAt(tokens, i) {
+  let m = tokens[i].match(/^([ומלב]?)(אי{1,2}|בי{1,2}|סי{1,2})$/);
+  if (m) return { zone: HILLS[m[2][0]], prefix: m[1], len: 1 };
+  m = tokens[i].match(/^([ומלב]?)ה?גבעה$/);
+  const next = tokens[i + 1] || "";
+  if (m && /^[אבג]$/.test(next)) return { zone: `גבעה ${next}`, prefix: m[1], len: 2 };
+  return null;
+}
+
 function zoneAt(tokens, i, afterSpot) {
   const t = tokens[i];
   const next = tokens[i + 1];
@@ -381,7 +495,7 @@ function zoneAt(tokens, i, afterSpot) {
     const after = edge(i + 1) || NOISE.has(tokens[i + 1]) || zoneLike(tokens[i + 1]) || /^ל/.test(tokens[i + 1] || "") || /^\d+$/.test(tokens[i + 1] || "");
     if (m[1] && !m[3] && ["לא", "מה", "לה"].includes(t) && !edge(i + 1)) return null;
     // "מד' לב' נהר הירדן": אות עם ל אחרי שכונה היא שכונה, גם כשאחריה רחוב
-    const afterZone = m[1] === "ל" && zoneLike(tokens[i - 1]);
+    const afterZone = (m[1] === "ל" || (!m[1] && afterSpot)) && zoneLike(tokens[i - 1]);
     if ((alone && after) || (m[1] && after) || afterZone || (m[3] && (alone || after))) return { zone: `רמה ${m[2]}`, sub: m[3], prefix: m[1], len: 1 };
   }
   return null;
@@ -392,6 +506,7 @@ const zoneLike = (t) => /^[מל]?[א-ה]\d?$/.test(t || "") || /^[מל]?רמ[א-
  * כל המקומות של העיר בטקסט, לפי הסדר, עם מ/ל ומספר בית.
  * גם המילים שלא זוהו, לפי קטעים ("בסר & האדמור מגור": בסר הוא האיסוף, גם בלי שזוהה)
  */
+const UNTIL_TIME = /^(\d.*|ה?שבת|מחר|היום|הערב|ערב|הלילה|לילה|ה?צהריים|ה?צהרים|הבוקר|בוקר|חצי|סוף|שעה|השעה|יום|ראשון|שני|שלישי|רביעי|חמישי|שישי|מוצש|מוצאי)$/;
 export function spotsIn(text, city, { price = null } = {}) {
   const tokens = tokensOf(text);
   const index = cityIndex(city);
@@ -408,6 +523,18 @@ export function spotsIn(text, city, { price = null } = {}) {
       if (raw[seg].length || spots.some((s) => s.seg === seg)) raw[++seg] = [];
       continue;
     }
+    // "משלוח עד שבת", "נחת עד 20": זמן, לא יעד
+    if (t === "עד" && UNTIL_TIME.test(tokens[i + 1] || "")) continue;
+    // "איסוף הרב מוצפי 35 / מסירה האורן 2": המילה אומרת מה היעד. "מסירה עד 17" ו"מסירה מחר" הן זמן
+    if (t === "מסירה") {
+      const next = tokens[i + 1] || SEP;
+      const street = /^רח(וב)?$/.test(next);
+      if (next !== SEP && next !== "עד" && !UNTIL_TIME.test(next) && (street || !isNoise(next))) {
+        pendingRole = "to";
+        if (raw[seg].length || spots.some((s) => s.seg === seg)) raw[++seg] = [];
+      }
+      continue;
+    }
     if (t === "ל" || t === "עד" || t === "אל") {
       pendingRole = "to";
       if (raw[seg].length || spots.some((s) => s.seg === seg)) raw[++seg] = [];
@@ -421,11 +548,13 @@ export function spotsIn(text, city, { price = null } = {}) {
       inside = true;
       continue;
     }
-    const zone = city === "בית שמש" ? zoneAt(tokens, i, lastEnd === i - 1) : null;
-    const hit = matchAt(index, tokens, i);
+    const zone = city === "בית שמש" ? zoneAt(tokens, i, lastEnd === i - 1) : city === "ביתר עילית" ? hillAt(tokens, i) : null;
+    const hit = matchAt(index, tokens, i) || (zone ? null : typoAt(index, tokens, i));
     let spot = null;
     if (hit && (!zone || hit.len > zone.len)) {
       const e = hit.entry;
+      // כותבים "הר טוב" וגם "הרטוב": אותו מקום, מצפון לעיר
+      const label = city === "בית שמש" && e.display === "הרטוב" ? "הר טוב" : e.display;
       let number = "";
       const n = tokens[i + hit.len];
       if (isNum(n) && !/^(ש|שח|שקל|דק|דקות|נפשות|מקומות|ילדים)$/.test(tokens[i + hit.len + 1] || "") && Number(n) <= 400 && !(price && Number(n) === price && priceCount < 2)) number = n;
@@ -433,7 +562,7 @@ export function spotsIn(text, city, { price = null } = {}) {
       spot = {
         kind: e.kind,
         name: e.name,
-        label: number ? `${e.display} ${number}` : e.display,
+        label: number ? `${label} ${number}` : label,
         number,
         zone: e.zone || null,
         point,
@@ -441,13 +570,13 @@ export function spotsIn(text, city, { price = null } = {}) {
         len: hit.len + (number ? 1 : 0),
       };
     } else if (zone) {
-      const z = SUB_ZONES[`${zone.zone}${zone.sub || ""}`] || BEIT_SHEMESH_ZONES[zone.zone];
+      const z = SUB_ZONES[`${zone.zone}${zone.sub || ""}`] || BEIT_SHEMESH_ZONES[zone.zone] || pt(cityPoints(city).poi?.[zone.zone]);
       spot = { kind: "zone", name: zone.zone, label: zoneLabel(zone.zone), zone: zone.zone, point: z ? { lat: z.lat, lng: z.lng, precision: "zone" } : null, prefix: zone.prefix, len: zone.len };
     }
     if (!spot) {
-      if (!NOISE.has(t) && !/^\d/.test(t) && !/^[א-ת]$/.test(t) && !/^(פ|פנימי)$/.test(t)) {
+      if (!isNoise(t) && !/^\d/.test(t) && !/^[א-ת]$/.test(t) && !/^(פ|פנימי)$/.test(t)) {
         // "הגפן להרימון": "ל" צמודה פותחת את היעד גם כשהשמות לא מוכרים
-        if (/^ל[א-ת]{3,}/.test(t) && raw[seg].length) raw[++seg] = [t.slice(1)];
+        if (/^ל[א-ת]{3,}/.test(t) && (raw[seg].length || spots.some((s) => s.seg === seg))) raw[++seg] = [t.slice(1)];
         else raw[seg].push(t);
       }
       continue;
@@ -478,8 +607,23 @@ const CLEAN_LINE = (raw) => String(raw || "")
   .replace(/[֑-ׇ]/g, "")
   .replace(/&amp;/g, "&").replace(/&gt;/g, ">")
   .replace(/[*_~`]+/g, "")
+  // "זמןןן", "בחוץץ", "קצררר": אות שנמתחה
+  .replace(/([ןםץףך])\1+/g, "$1")
+  .replace(/([א-ת])\1{2,}/g, "$1")
+  .replace(/הה(?![א-ת])/g, "ה")
+  // "זאב250ש", "שדה200": מחיר שנדבק למילה
+  .replace(/([א-ת]{3,})(\d{2,3})(?!\d)/g, "$1 $2")
   .replace(/\s+/g, " ")
   .trim();
+
+// ביטויים שלמים שאינם כתובת, גם כשכל מילה בהם יכולה להיות שם
+const NOT_PLACE = /(?:ו?ביט\s+או\s+)?פי{2,}\s+בסיום|חל"?ת\s+[בה]בית|מושב\s+מתקפל|ו?כלב\s+חמוד|(?:תשלום|משלם|משלמת)\s+(?:אצלי|בדלק)|(?:\d+|שתי|שני|שלוש)\s+תחנות|כביש\s+\d+|(?<![א-ת])(?:איש|אשה|אישה)\s+(?:אחד|אחת|1)(?![א-ת])|[בל]?פתק\s+\S+/g;
+// שגיאות כתיב וצורות של ערים, כדי שהמסלול יזוהה
+const CITY_TYPOS = [
+  [/^(\s*)נימי(?=\s)/, "$1פנימי"], [/(^|\s)לים(?=\s(?!המלח|התיכון)|$)/, "$1לירושלים"], [/(^|\s)לבב(?=\s|$)/, "$1לבני ברק"],
+  [/(^|\s)(ל?)(?:טלסטון|טלזטון|טלז)(?=\s|$)/, "$1$2טלזסטון"], [/(^|\s)(ל?)מודעין(?=\s|$)/, "$1$2מודיעין"], [/(^|\s)(ל?)הר טוב(?=\s|$)/, "$1$2הרטוב"], [/(^|\s)(ל?)עמונאל(?=\s|$)/, "$1$2עמנואל"],
+];
+const fixLine = (line) => CITY_TYPOS.reduce((t, [re, to]) => t.replace(re, to), line);
 
 // שורה של פסים מפרידה בין הנסיעה לחתימה
 const SEPARATOR = /^[^\p{L}\p{N}]{3,}$/u;
@@ -526,11 +670,11 @@ const isRouteLine = (line) => {
 
 /** מילים שנשארות בשורה אחרי שמורידים מילות רעש, מספרים ושמות ערים */
 function meaningful(line, dropCities = true) {
-  const text = CLEAN_LINE(line).replace(/\d+([:.,/-]\d+)*\s*(ש"ח|שח|ש|₪)?/g, " ").replace(/[^\p{L}\s'"״׳]/gu, " ");
+  const text = CLEAN_LINE(line).replace(/\d+([:.,/-]\d+)*\s*(?:(?:ש"ח|שח|ש)(?![א-ת])|₪)?/g, " ").replace(/[^\p{L}\s'"״׳]/gu, " ");
   const tokens = normalizeText(text).split(" ");
   const skip = new Set();
   if (dropCities) for (const p of cityPlaces(text)) for (let k = p.start; k <= p.end; k++) skip.add(k);
-  return tokens.filter((w, k) => w && !skip.has(k) && !NOISE.has(w) && !/^[א-ת]$/.test(w) && !INTERNAL.test(w));
+  return tokens.filter((w, k) => w && !skip.has(k) && !NOISE.has(w) && !/^[א-ת]$/.test(w) && !isNoise(w) && !INTERNAL.test(w));
 }
 
 /** הזמן של הנסיעה: שעה, "בעוד 20 דק'", "מיידי", "יש זמן" */
@@ -575,7 +719,16 @@ export function rideWhen(text) {
 
 const SHORT = { "בית שמש": "שמש" };
 // קיצורים של יישובים שהבוט לא מכיר
-const RAW_TOWNS = { "תלצ": "תל ציון", "גבעז": "גבעת זאב", "קמלאכי": "קריית מלאכי" };
+const RAW_TOWNS = {
+  "תלצ": "תל ציון", "גבעז": "גבעת זאב", "קמלאכי": "קריית מלאכי", "מלאכי": "קריית מלאכי", "רשלצ": "ראשון לציון", "תהש": "תל השומר", "תהלש": "תל השומר", "אתא": "קריית אתא",
+  "חבד": "כפר חב״ד", "שריגין": "שריגים", "סריגים": "שריגים", "אשתואל": "אשתאול", "הר שמאול": "הר שמואל", "ספסופה": "כפר חושן", "איירפוסט סיטי": "איירפורט סיטי", "צומת הרטוב": "צומת הרטוב",
+};
+// מקומות מחוץ לעיר שאינם יישוב: נקודות מ-OpenStreetMap. לא ב-_towns.json, כי משם נבחר היישוב הקרוב לנהג
+const PLACE_POINTS = {
+  "תל השומר": [32.0531, 34.8366], "עטרות": [31.85258, 35.22456], "מחלף חמד": [31.79886, 35.11995], "הרטוב": [31.76471, 34.99961], "צומת הרטוב": [31.76471, 34.99961],
+  "גלילות": [32.14917, 34.80536], "ביג גלילות": [32.14917, 34.80536], "עמק חפר": [32.37796, 34.89884], "קבר רחל": [31.71935, 35.20209],
+  "טרמינל 1": [31.99492, 34.89462], "טרמינל 3": [32.00296, 34.87306],
+};
 const prettyRaw = (s) => RAW_TOWNS[s] || s;
 const MAJOR = ["ירושלים", "בני ברק", "בית שמש"];
 
@@ -583,7 +736,7 @@ const MAJOR = ["ירושלים", "בני ברק", "בית שמש"];
 function townPoint(name) {
   const n = normalizeText(name);
   const all = towns();
-  const hit = CITY_POINTS[name] || all[name] || Object.entries(all).find(([k]) => normalizeText(k) === n)?.[1];
+  const hit = CITY_POINTS[name] || all[name] || PLACE_POINTS[name] || Object.entries(all).find(([k]) => normalizeText(k) === n)?.[1];
   return hit ? { lat: hit[0], lng: hit[1], precision: "city" } : null;
 }
 
@@ -592,7 +745,8 @@ function townPoint(name) {
  * hint: עיר מתוך שם הקבוצה ("פנימי שמש בלבד") כשאין עיר בטקסט
  */
 export function rideAddress(rawText, { hint = "" } = {}) {
-  const lines = rideLines(rawText);
+  // "לוי 31 לאי 25": נסיעה פנימית שנכתבה בלי שם העיר
+  const lines = rideLines(expandShorthand(rawText)).map((l) => fixLine(l).replace(NOT_PLACE, " ").replace(/\s+/g, " ").trim()).filter(Boolean);
   const result = { kind: "", fromCity: "", toCity: "", pickup: null, drop: null, title: "", when: rideWhen(rawText) };
 
   // שורת המסלול: הראשונה שיש בה עיר
@@ -660,9 +814,9 @@ export function rideAddress(rawText, { hint = "" } = {}) {
     const restWords = meaningful(afterCities.join(" ").split(/\s\d/)[0]);
     const lead = meaningful(beforeCities.join(" "));
     if (lead.length && lead.length <= 3 && from) {
-      fromRaw = lead.join(" ");
-      toCity = fromCity;
-      fromCity = "";
+      fromRaw = prettyRaw(plainName(lead.join(" ")) || "");
+      if (fromRaw) toCity = fromCity;
+      if (fromRaw) fromCity = "";
     } else if (restWords.length && restWords.length <= 3 && from) {
       // מקום בעיר אחרת? ("נווה יעקב" בירושלים)
       const words = restWords.join(" ");
@@ -676,8 +830,9 @@ export function rideAddress(rawText, { hint = "" } = {}) {
         }
       }
       if (!toCity && !spotsIn(words, fromCity).length) {
-        const town = townPoint(words);
-        dropFromRoute = { label: words, point: town, kind: town ? "town" : "text" };
+        const label = prettyRaw(plainName(words));
+        const town = label ? townPoint(label) : null;
+        if (label) dropFromRoute = { label, point: town, kind: town ? "town" : "text" };
         toCity = "";
       }
     }
@@ -686,7 +841,8 @@ export function rideAddress(rawText, { hint = "" } = {}) {
   // בלי עיר בכלל, אבל שכונות של בית שמש ("מרמה ד לדבורה הנביאה")
   if (!fromCity && !toCity && !fromRaw) {
     const bs = spotsIn(lines.slice(0, 4).join("\n"), "בית שמש", { price });
-    if (bs.some((s) => s.kind === "zone") || bs.length >= 2) fromCity = "בית שמש";
+    // "מה" ו"לא" לבד הן מילים, לא רמה ה ורמה א
+    if (bs.length >= 2 || (bs.some((s) => s.kind === "zone" && s.len > 1) && price)) fromCity = "בית שמש";
   }
   const internal = Boolean(fromCity) && !fromRaw && !dropFromRoute && (!toCity || toCity === fromCity);
   result.fromCity = fromCity;
@@ -698,15 +854,20 @@ export function rideAddress(rawText, { hint = "" } = {}) {
     const textForSpots = routeAt >= 0 ? [routeRest, ...detail].join("\n") : lines.slice(0, 4).join("\n");
     const spots = spotsIn(textForSpots, fromCity, { price });
     let pick = spots.find((s) => s.role !== "to") || null;
-    let drop = pick ? spots.find((s) => s.at > pick.at && s.name !== pick.name) || null : spots[0] || null;
+    // "שמש הרטוב 70 / תלמוד בבלי": בלי "פנימי", מה שצמוד לעיר בשורת המסלול הוא היעד, והשורה שאחריה היא האיסוף
+    const target = !internalWord && routeAt >= 0 && price && !beforeCities.length ? spotsIn(routeRest, fromCity, { price }) : [];
+    const start = target.length === 1 && target[0].at === 0 && !target[0].role ? spotsIn(detail[0] || "", fromCity, { price }) : [];
+    const swapped = start.length === 1 && !start[0].role && start[0].name !== target[0].name;
+    if (swapped) pick = start[0];
+    let drop = swapped ? { ...target[0], seg: -1, at: Infinity } : pick ? spots.find((s) => s.at > pick.at && s.name !== pick.name) || null : spots[0] || null;
     // "רמה ג חגי": שכונה ואחריה רחוב באותו קטע, הרחוב הוא הכתובת
-    if (pick && drop && pick.kind === "zone" && drop.kind !== "zone" && drop.seg === pick.seg && drop.role !== "to") {
+    if (pick && drop && pick.kind === "zone" && !["zone", "hood"].includes(drop.kind) && drop.seg === pick.seg && drop.role !== "to") {
       pick = { ...drop, hood: pick.label, hoodWritten: true };
       drop = spots.find((s) => s.at > pick.at && s.name !== pick.name) || null;
     }
     // "רמה ב ל רמה ד נהר הירדן": גם ביעד, הרחוב שאחרי השכונה הוא הכתובת
     if (drop && drop.kind === "zone") {
-      const street = spots.find((s) => s.at > drop.at && s.seg === drop.seg && s.kind !== "zone");
+      const street = spots.find((s) => s.at > drop.at && s.seg === drop.seg && !["zone", "hood"].includes(s.kind));
       if (street) drop = { ...street, hood: drop.label, hoodWritten: true };
     }
     // "בתוך רמה ב / קדושת אהרון": האיסוף ברחוב, בתוך השכונה
@@ -718,7 +879,7 @@ export function rideAddress(rawText, { hint = "" } = {}) {
       drop = null;
     }
     // קטע שלא זוהה לפני המקום הראשון: "בסר & האדמור מגור"
-    const raws = spots.raw || [];
+    const raws = (spots.raw || []).map((w) => plainName(w, fromCity)).map((w) => (w && fromCity === "ירושלים" ? prettyRaw(w) : w));
     if (pick && pick.seg > 0 && raws[0] && !drop) {
       drop = pick;
       pick = { label: raws[0], kind: "text", point: null };
@@ -740,8 +901,16 @@ export function rideAddress(rawText, { hint = "" } = {}) {
     // הכתובת בעיר המוצא: השורה שאחרי המסלול. "ל..." היא ביעד
     const pickSpots = fromCity ? spotsIn(detailText, fromCity, { price }).filter((s) => s.role !== "to") : [];
     let pick = pickSpots[0] || null;
+    // "הדסה עכ שמש 150": מקום בתוך ירושלים שהבוט מכיר כיעד נפרד. הוא נקודת האיסוף
+    if (!pick && from?.spot && from.city === fromCity) {
+      const spot = /הדסה/.test(from.phrase) ? "הדסה עין כרם" : from.spot;
+      pick = { label: spot, kind: "hood", point: pointOf(fromCity, { kind: "hood", name: spot, display: spot }, "") };
+    }
     const street = pickSpots.find((s) => s !== pick && s.kind !== "zone" && pick?.kind === "zone" && s.seg === pick.seg);
     if (street) pick = { ...street, hood: pick.label, hoodWritten: true };
+    // "קטמון / רשב"ג 49": רחוב עם מספר בית מדויק יותר מהשכונה שלפניו
+    const exact = pick?.kind === "hood" ? pickSpots.find((s) => s !== pick && s.kind === "street" && s.number) : null;
+    if (exact) pick = { ...exact, hood: pick.label, hoodWritten: true };
     let drop = dropFromRoute;
     if (!drop && toCity) {
       // יעד: מקום עם "ל", או מקום צמוד לעיר היעד בשורת המסלול ("ים(ארנה)")
@@ -762,13 +931,14 @@ export function rideAddress(rawText, { hint = "" } = {}) {
       const first = detail.map((l) => meaningful(l, false)).find((w) => w.length && w.length <= 4 && !/^ל[א-ת]{2,}/.test(w[0]));
       const words = after.length && after.length <= 3 ? after : first;
       if (words) {
-        const label = prettyRaw(words.slice(0, 3).join(" "));
-        pick = { label, kind: "text", point: townPoint(label) };
+        const label = prettyRaw(plainName(words.join(" "), fromCity));
+        if (label) pick = { label, kind: "text", point: townPoint(label) };
       }
     }
     if (!drop) {
       const toWord = normalizeText(routeRest).split(" ").find((w) => /^ל[א-ת]{2,}/.test(w) && !NOISE.has(w.slice(1)) && !NOISE.has(w));
-      if (toWord) drop = { label: toWord.slice(1), kind: "text", point: null };
+      const label = toWord ? plainName(toWord.slice(1), toCity) : null;
+      if (label) drop = { label, kind: "text", point: null };
     }
     result.pickup = pick ? spotOut(pick) : null;
     result.drop = drop ? spotOut(drop) : null;
