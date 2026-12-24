@@ -410,6 +410,8 @@ export function createMatcher(citiesData, streetsData = {}, ilData = null) {
     tokens.forEach((tok, i) => {
       // מילים רגילות שאסור לפרק לאות + מקום: "במספר" הוא לא ב+מ+"ספר" (מודיעין עילית), "משמש" הוא לא מ+"שמש"
       if (NO_PREFIX_WORDS.has(tok)) return;
+      // "מפתח של רכב" הוא לא מ+"פתח" (תקווה)
+      if (/^[הול]?מפתח$/.test(tok) && !/^תקוו?ה$/.test(tokens[i + 1] || "")) return;
       // אם המילה השלמה היא "מנחם", אסור לחתוך "מ" כדי להתאים למושב "נחם"
       const isMenachemName = tok === "מנחם";
 
@@ -421,7 +423,11 @@ export function createMatcher(citiesData, streetsData = {}, ilData = null) {
 
         const subWord = tok.slice(cut);
         for (const e of byFirstToken.get(subWord) || []) {
-          if (cut > e.maxCut) continue;
+          // "שמש לים 100": לירושלים. רק מיד אחרי מקום אחר, וכש"ים" לא כבר נכתב ("ים ספר... וחזור לים", "קרוב לים"), ולא "לים המלח"
+          const toJerusalem = tok === "לים" && e.phrase === "ים" && !tokens.slice(0, i).includes("ים")
+            && hits.some((h) => h.end === i - 1 && h.city !== "ירושלים")
+            && !/^(?:המלח|סוף|התיכון|כנרת|הכנרת)$/.test(tokens[i + 1] || "");
+          if (cut > e.maxCut && !toJerusalem) continue;
           // מהמאגר הארצי: רק "ל", "מ", "ב", "ה" לפני השם ("כנען" הוא לא כ+"נען"), ושם קצר בלי שום תחילית
           if (e.il && prefix && (!/^(?:ו?[למבה]|[למב]ה)$/.test(prefix) || (e.tokens.length === 1 && e.phrase.length <= 3))) continue;
 

@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { rideAddress } from "./driver-app-address.js";
 import { describeRoute } from "./driver-app-route.js";
+import { detectNeighborhood } from "./geo-helper.js";
 
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
@@ -87,6 +88,9 @@ const CASES = [
   ["שמש פנימי 50\nהחידא זמן\nנוסעת אחת", "פנימי שמש · החיד\"א"],
   ["שמש מודיעין הלוש\n250ש\nחזור עד 3 שעות", "בית שמש ← מודיעין"],
   ["פ שמש 50\nכביש 10 & הגפן", "פנימי שמש · הגפן"],
+  ["שמש ים 150\nפאג\"ש זמן", "בית שמש ← ירושלים"],
+  ["פ שמש 40\nבעלז רמת אברהם", "פנימי שמש · בעלז רמת אברהם"],
+  ["שמש 30\nמטרם לבעלזא", "פנימי שמש · טר\"ם ← בעלזא"],
   ["ים חיפה פאגז 300", "ירושלים ← חיפה"],
   // ראשי תיבות וקיצורים, לפי העיר
   ["פ שמש 50\nר\"ל לרמה ב", "פנימי שמש · ריש לקיש ← רמה ב'"],
@@ -130,6 +134,15 @@ for (const [text, title, when] of CASES) {
     if (when) assert.equal(r.when?.label, when, text);
   });
 }
+
+test("מוקדים שמוישי מיקם: טר\"ם ורמי לוי בביג, הכרמים ובעלזא ברמה ב", () => {
+  const near = (text, lat, lng) => {
+    const p = rideAddress(text).pickup.point;
+    assert.ok(p.precision !== "city" && Math.hypot(p.lat - lat, p.lng - lng) < 0.006, `${text} ${JSON.stringify(p)}`);
+  };
+  for (const t of ["טר\"ם", "רמי לוי"]) near(`פ שמש 40\n${t} לרמה א`, 31.7569, 34.9872);
+  for (const t of ["הכרמים", "בעלזא", "בעלז"]) near(`פ שמש 40\n${t} לרמה א`, 31.7285, 34.9931);
+});
 
 test("תמיד יש מיקום כשהעיר ידועה", () => {
   for (const [text] of CASES) {
@@ -239,6 +252,12 @@ test("מקומות בבית שמש לפי בעל האתר: הכרמים ובעל
   assert.ok(!/טר/.test(rideAddress("שמש ים 100\nטרם יצא").title));
   assert.equal(rideAddress("ים 80\nבעלז לרמות").title, "פנימי ירושלים · קרית בעלז ← רמות");
   near(rideAddress("ים 80\nבעלז לרמות").pickup.point, 31.79715, 35.20754);
+});
+
+test("\"איפה זה\": רמי לוי, הכרמים ובעלזא של עיר אחרת הם לא בבית שמש", () => {
+  for (const t of ["ים 80\nרמי לוי תלפיות לרמות", "מודיעין רחוב הכרמים", "בעלזא לרמות ים"]) assert.equal(detectNeighborhood(t, { aliases: false }), null, t);
+  assert.equal(detectNeighborhood("פ שמש 50\nרמי לוי לתחנה", { aliases: false })?.zoneKey, "מרכז ביג");
+  assert.equal(detectNeighborhood("הכרמים", { aliases: false })?.zoneKey, "רמה ב");
 });
 
 let passed = 0;

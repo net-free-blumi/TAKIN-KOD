@@ -149,7 +149,8 @@ import { looksLikeStation, parseVehicleCommand, sameStation, VEHICLE_LABELS } fr
 import { SPEEDS as PUBLISH_SPEEDS } from "./ride-publisher.js";
 import { createRidePublisher, PublishError, splitCustomerPhone, quotedIdOf, looksLikePayment, listNoForLetter, LIMITS as PUBLISH_LIMITS } from "./ride-publisher.js";
 import { createBilling, BillingError, normalizePhone as billingPhone, localPhone as billingLocal, METHODS as PAY_METHOD_LABELS } from "./billing.js";
-import { buildWeeklySummaryText } from "./weekly-summary.js";
+import { buildWeeklySummaryText, weekDays } from "./weekly-summary.js";
+import { weeklyAdminStats, weeklyAdminText } from "./weekly-admin-summary.js";
 import { parseFeeInput } from "./ride-fee.js";
 import { createSupport, SupportError } from "./support-tickets.js";
 import { createUsageLog } from "./usage-log.js";
@@ -4135,6 +4136,40 @@ cron.schedule("0 9 * * 0", async () => {
   }
   recordEvent("system", `סיכום שבועי נשלח ל-${sent} נהגים`);
 }, { timezone: "Asia/Jerusalem" });
+
+// סיכום שבועי למנהל: כמה כל נהג חיפש, קיבל וביקש. נשלח רק לקבוצת התיקונים, מהבוט הראשי.
+// ראשון 9:15. אם הבוט לא היה מחובר מנסים שוב כל שעה, ופעם אחת בלבד לכל שבוע
+const WEEKLY_ADMIN_FILE = path.join(__dirname, "driver-app-data", "weekly-admin.json");
+async function sendWeeklyAdminSummary() {
+  const sock = getMainBotSock();
+  if (!sock || !getMainBotStatus().connected) return;
+  const days = weekDays(Date.now(), { previous: true });
+  let last = "";
+  try {
+    last = JSON.parse(fs.readFileSync(WEEKLY_ADMIN_FILE, "utf8")).week;
+  } catch {} // עוד לא נשלח אף סיכום
+  if (last === days[0]) return;
+  const before = weekDays(Date.parse(`${days[0]}T12:00:00Z`), { previous: true });
+  const sessions = usage._state.sessions;
+  const phones = new Set([...billablePhones(), ...sessions.filter((s) => s.startedAt > Date.now() - 16 * 24 * 60 * 60 * 1000).map((s) => s.phone)]);
+  const { adminPhone, botPhone } = loadUsersData();
+  // מספר הניהול והבוט לא נהגים (כמו ב-billablePhones), גם אם נדלק אצלם חיפוש
+  const notDrivers = [adminPhone, botPhone].map((p) => cleanPhone(p));
+  const drivers = [...phones].filter((p) => !notDrivers.includes(cleanPhone(p))).map((phone) => {
+    const name = driverName(phone);
+    return {
+      phone,
+      name: name !== "נהג" ? name : `נהג …${String(phone).slice(-4)}`,
+      rides: driverApp.requestedRides(phone),
+    };
+  });
+  const text = weeklyAdminText(weeklyAdminStats({ days, sessions, drivers }), weeklyAdminStats({ days: before, sessions, drivers }));
+  await sock.sendMessage(BUG_REPORT_GROUP_JID, { text });
+  fs.writeFileSync(WEEKLY_ADMIN_FILE, JSON.stringify({ week: days[0] }));
+  recordEvent("system", "סיכום שבועי של כל הנהגים נשלח לקבוצת התיקונים");
+}
+cron.schedule("15 9-21 * * 0", () => sendWeeklyAdminSummary().catch((err) => recordError("weekly_admin", err)), { timezone: "Asia/Jerusalem" });
+// סוף הסיכום למנהל
 
 // עמלות הפצה: תזכורת אוטומטית (רק למי שהפעיל, פעם אחת לכל עמלה) כל יום ב-11:00
 cron.schedule("0 11 * * *", async () => {

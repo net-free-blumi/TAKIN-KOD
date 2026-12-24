@@ -383,6 +383,12 @@ export function createDriverApp({
     }
   }
 
+  // כל הנסיעות שהנהג ביקש (מהאפליקציה, מוואטסאפ, מטלגרם או בקישור), לסיכום השבועי של המנהל
+  function requestedRides(rawPhone) {
+    const phone = normalizeMobile(rawPhone);
+    return phone ? store.driver(phone).rides.filter((r) => r.requestedAt) : [];
+  }
+
   // הנסיעות האחרונות שהגיעו לנהג מהחיפוש (לא ידניות), החדשה ראשונה. לאתר הניהול
   function recentRides(rawPhone, limit = 50) {
     const phone = normalizeMobile(rawPhone);
@@ -1273,5 +1279,5 @@ export function createDriverApp({
     for (const waiter of [...waiters.values()]) if (waiter.phone === phone) waiter.finish();
   }
 
-  return { handle, addRide, linkAlert, moveRideGroup, supportChanged, markRequested, setOutcomeByAlert, feeInfoByAlert, setFeeByAlert, setDefaultFee, defaultFeeOf, monthStats, filterRide, dedupeMinutesOf, recentRides, ingestChats, groupMessage, publishEvent, publishChanged, shutdown, weekStats, isWeeklyOff, setWeeklyOff, getStyle, setStyle, styleState, favoritesOf, setFavorite, isFavorite, setGroupBlocked, dispatcherBlocksOf, blocksDispatchers, setDispatcherBlocked, hiddenVehiclesOf, setHiddenVehicles, preferredGroupsOf, setGroupPreferred, blockedGroupsOf: (p) => { const phone = normalizeMobile(p); return phone ? readFilters(store.driver(phone).filters).blockedGroups : []; } };
+  return { handle, addRide, linkAlert, moveRideGroup, supportChanged, markRequested, requestedRides, setOutcomeByAlert, feeInfoByAlert, setFeeByAlert, setDefaultFee, defaultFeeOf, monthStats, filterRide, dedupeMinutesOf, recentRides, ingestChats, groupMessage, publishEvent, publishChanged, shutdown, weekStats, isWeeklyOff, setWeeklyOff, getStyle, setStyle, styleState, favoritesOf, setFavorite, isFavorite, setGroupBlocked, dispatcherBlocksOf, blocksDispatchers, setDispatcherBlocked, hiddenVehiclesOf, setHiddenVehicles, preferredGroupsOf, setGroupPreferred, blockedGroupsOf: (p) => { const phone = normalizeMobile(p); return phone ? readFilters(store.driver(phone).filters).blockedGroups : []; } };
 }
