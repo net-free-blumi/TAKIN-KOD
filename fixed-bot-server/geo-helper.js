@@ -267,6 +267,10 @@ export function extractDispatcherPhone(text, rawPhone = null) {
   return null;
 }
 
+// שמות שיש גם בערים אחרות ("רמי לוי תלפיות"): בבית שמש רק כשלא כתובה עיר אחרת
+const ALSO_ELSEWHERE = new Set(['רמי לוי', 'הכרמים', 'בעלזא']);
+const OTHER_CITY = /(^|\s)[למב]?(ים|ירושלים|בב|בני ברק|מודיעין|ביתר|אלעד|אשדוד|פתח תקווה|פת|תל אביב|תא|חיפה|נתניה)(?=\s|$)/;
+
 // זיהוי שכונה וקואורדינטות מתוך טקסט
 // aliases: false = בלי קיצורי אות אחת ("לא", "מה"), לטקסט חופשי של נסיעה
 export function detectNeighborhood(text, { aliases = true } = {}) {
@@ -314,6 +318,7 @@ export function detectNeighborhood(text, { aliases = true } = {}) {
   // 2. בדיקת רחובות ספציפיים (נביאים, אמוראים, נחלים, נהרות - ארוכים קודם)
   const streetKeys = Object.keys(STREET_TO_ZONE_MAP).sort((a, b) => b.length - a.length);
   for (const street of streetKeys) {
+    if (ALSO_ELSEWHERE.has(street) && OTHER_CITY.test(clean)) continue;
     const regex = new RegExp(`(^|\\s)${street.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\s|$)`, 'i');
     if (regex.test(clean)) {
       const zoneKey = STREET_TO_ZONE_MAP[street];

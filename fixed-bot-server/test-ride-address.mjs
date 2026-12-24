@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { rideAddress } from "./driver-app-address.js";
 import { describeRoute } from "./driver-app-route.js";
+import { detectNeighborhood } from "./geo-helper.js";
 
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
@@ -89,7 +90,7 @@ const CASES = [
   ["פ שמש 50\nכביש 10 & הגפן", "פנימי שמש · הגפן"],
   ["שמש ים 150\nפאג\"ש זמן", "בית שמש ← ירושלים"],
   ["פ שמש 40\nבעלז רמת אברהם", "פנימי שמש · בעלז רמת אברהם"],
-  ["שמש 30\nמטרם לבעלזא", "פנימי שמש · טרם ← בעלזא"],
+  ["שמש 30\nמטרם לבעלזא", "פנימי שמש · טר\"ם ← בעלזא"],
   ["ים חיפה פאגז 300", "ירושלים ← חיפה"],
   // ראשי תיבות וקיצורים, לפי העיר
   ["פ שמש 50\nר\"ל לרמה ב", "פנימי שמש · ריש לקיש ← רמה ב'"],
@@ -230,6 +231,33 @@ test("נקודות: אושר עד ליד נעימי, איקאה באשתאול, 
 
 test("הודעת שיחה (\"מה\", \"לא\") היא לא נסיעה", () => {
   for (const t of ["מה", "לא", "כן למה לא", "מה לא טוב"]) assert.equal(rideAddress(t).kind, "", t);
+});
+
+test("מקומות בבית שמש לפי בעל האתר: הכרמים ובעלזא ברמה ב', טר\"ם ורמי לוי בביג, פאג\"ש הוא לא כתובת", () => {
+  const near = (p, lat, lng) => assert.ok(p && Math.hypot((p.lat - lat) * 111, (p.lng - lng) * 95) < 0.3, JSON.stringify(p));
+  const say = (t) => describeRoute(t).spokenDetail;
+  assert.equal(say("פ שמש 50\nהכרמים לרמה ד"), "מהכרמים, רמה בית, לרמה דלת");
+  assert.equal(say("פ שמש 50\nרמה ד לכרמים"), "מרמה דלת לכרמים, רמה בית");
+  assert.equal(say("פ שמש 50\nבעלז לרמה ד"), "מבעלז, רמה בית, לרמה דלת");
+  near(rideAddress("פ שמש 50\nהכרמים לרמה ד").pickup.point, 31.7285, 34.9931);
+  near(rideAddress("פ שמש 50\nבעלזא לרמה ד").pickup.point, 31.73218, 34.99246);
+  near(rideAddress("פ שמש 50\nטר\"ם לרמה ד").pickup.point, 31.7569, 34.9872);
+  near(rideAddress("פ שמש 50\nרמה ד לרמי לוי").drop.point, 31.7569, 34.9872);
+  assert.equal(rideAddress("פ שמש 50\nרמה ד לטר״ם").title, "פנימי שמש · רמה ד' ← טר\"ם");
+  for (const w of ["פאג\"ש", "פאגש", "פאג״ש"]) {
+    assert.equal(rideAddress(`פ שמש 50\n${w}\nרמה א לרמה ד`).title, "פנימי שמש · רמה א' ← רמה ד'", w);
+    assert.ok(!/פאג/.test(rideAddress(`פ שמש 50\n${w} לרמה ד`).title), w);
+  }
+  // "טרם יצא" הוא לא טר"ם, ובירושלים בעלז ורמי לוי לא עוברים לבית שמש
+  assert.ok(!/טר/.test(rideAddress("שמש ים 100\nטרם יצא").title));
+  assert.equal(rideAddress("ים 80\nבעלז לרמות").title, "פנימי ירושלים · קרית בעלז ← רמות");
+  near(rideAddress("ים 80\nבעלז לרמות").pickup.point, 31.79715, 35.20754);
+});
+
+test("\"איפה זה\": רמי לוי, הכרמים ובעלזא של עיר אחרת הם לא בבית שמש", () => {
+  for (const t of ["ים 80\nרמי לוי תלפיות לרמות", "מודיעין רחוב הכרמים", "בעלזא לרמות ים"]) assert.equal(detectNeighborhood(t, { aliases: false }), null, t);
+  assert.equal(detectNeighborhood("פ שמש 50\nרמי לוי לתחנה", { aliases: false })?.zoneKey, "מרכז ביג");
+  assert.equal(detectNeighborhood("הכרמים", { aliases: false })?.zoneKey, "רמה ב");
 });
 
 let passed = 0;
