@@ -122,6 +122,12 @@ export function nonRideReason(text) {
 
 // חילוץ מחיר נסיעה לצורך סינון מחירים חריגים
 export function extractPrice(text) {
+  // "ים (ישא ברכה 22) בב 250": מספר בסוגריים הוא כתובת, אם יש מחיר מחוץ להם
+  const outside = String(text || "").replace(/\([^()\n]*\)/g, " ");
+  return (outside !== String(text || "") && priceIn(outside)) || priceIn(text);
+}
+
+function priceIn(text) {
   const cleaned = String(text || "")
     .replace(/(?:https?:\/\/|www\.|chat\.whatsapp\.com\/|wa\.me\/|waze\.com\/|maps\.app\.goo\.gl\/|goo\.gl\/)[^\s]+/gi, " ")
     .replace(/(?:\+?972|0)[-\s]?5\d[-\s]?\d{3}[-\s]?\d{4}/g, " ")
@@ -140,6 +146,10 @@ export function extractPrice(text) {
   }
   return null;
 }
+
+// "ים בב 80 משלוח": מחיר נמוך לעיר רחוקה הוא תקין כשכתוב שזה משלוח (החלטת מוישי, 24.12.2026)
+export const CHEAP_LONG_RIDE = 110;
+export const PARCEL = /(?:^|\s)[והבלמ]?(?:משלוח|משלוחון|חבילה|חבילות|חבילת|מעטפה|מעטפות|שקית|שקיות|קרטון|קרטונים)(?=\s|$)/;
 
 // זיהוי מסלול בינעירוני מרוחק (למשל ירושלים-גוש דן או חיפה-מרכז) למניעת זיהוי שגוי של נסיעות מקומיות זולות
 export function isDistantRoute(from, to) {
@@ -225,6 +235,37 @@ export function stripStationAndLinks(text) {
       return true;
     })
     .join("\n");
+}
+
+// תארים שיורדים משם רחוב: "ירמיהו הנביא" = "ירמיהו"
+const LOCAL_TITLES = new Set(["רחוב", "שדרות", "שד", "סמטת", "הנביא", "הנביאה", "הרב", "רבי", "רבנו", "רבינו", "האדמור", "המגיד"]);
+
+// ---------- קיצורים של נסיעה פנימית בלי שם העיר ----------
+// ביתר: "לוי 31 לאי 25", "קניג לבי 30", "מוצפי לסי 25". אי / בי / סי = גבעה א / ב / ג
+const BEITAR_HILL = /(?:^|\s)[לבמ](?:אי{1,2}|בי{1,2}|סי{1,2})(?=\s|$)/;
+const BEITAR_NAMES = /(?:^|\s)[למב]?(?:קדושת לוי|לוי|קניג|קעניג|מוצפי|מגיד|חוזה|החוזה|צדקה|שך|סאלי|נדבורנה|אוירבאך|אויערבאך|אוירבך|איורבאך|אויקבאך|בנין דוד|מאירים|שלום רב|דרכי איש|דרכש|יומי|עקיבא|ברסלב|אגרות|שס|פחד יצחק|חיי יצחק|חיי|בעל התניא|אור החיים|חתם סופר|חתס|יסוד העבודה|אבא שאול|כף החיים|כף|מודעי|חבד|אושר עד|אושר|רמי לוי|רמי|נטו חסכון|נטו|שפע|סושי|מעזריטש|הרן|אוהב ישראל|רפול|שבט הלוי|קארו|חידא|מהריץ)(?=\s|$)/;
+// "פ ב 50 / אניליביץ לכהנמן": פנימי בני ברק. רק עם רחוב מובהק של בני ברק, כי בשמש "ב" היא רמה ב
+const BB_SHORT = /^(פ|פנימי)\s+ב(?=\s*(?:\d|$))/m;
+const BB_NAMES = /(?:^|\s)[למב]?(?:אניליביץ|אנילביץ|אנילביץ|כהנמן|הרב שך|ז'?בוטינסקי|זבודינסקי|דנגור|השומר|מלצר|סוקולוב|אהרונוביץ|בירנבוים|גניחובסקי|דמשק אליעזר|מתיתיהו|אבוחצירא|אבוחצירה|אפשטיין|פרדו|בר כוכבא|פרדס כץ|ויזניץ|נורוק)(?=\s|$)/;
+
+/** משלים את שם העיר בנסיעה פנימית שנכתבה בקיצור. אחרת מחזיר את הטקסט כמו שהוא */
+export function expandShorthand(text) {
+  const raw = String(text || "");
+  const lines = raw.split("\n").slice(0, 6);
+  if (lines.some((l) => BB_SHORT.test(l.trim())) && lines.some((l) => BB_NAMES.test(normalizeText(l))) && !/רמה|רמת|שמש/.test(raw)) {
+    return raw.split("\n").map((l) => (BB_SHORT.test(l.trim()) ? l.trim().replace(BB_SHORT, "$1 בב") : l)).join("\n");
+  }
+  for (const line of lines) {
+    const norm = normalizeText(line);
+    if (norm.split(" ").length > 10) continue;
+    const hill = BEITAR_HILL.exec(norm);
+    if (!hill || !BEITAR_NAMES.test(norm.slice(0, hill.index))) continue;
+    if (/(^|\s)(?:ביתר|שמש|ים|ירושלים|בב|בני ברק|ספר|אלעד|אשדוד)(\s|$)/.test(normalizeText(raw))) return raw;
+    // המחיר אחרי הגבעה ("לוי 106 לאי 25": 106 הוא מספר הבית)
+    const after = extractPrice(norm.slice(hill.index + hill[0].length));
+    return after && after > 90 ? raw : `פנימי ביתר\n${raw}`;
+  }
+  return raw;
 }
 
 export function createMatcher(citiesData, streetsData = {}, ilData = null) {
@@ -322,6 +363,21 @@ export function createMatcher(citiesData, streetsData = {}, ilData = null) {
     }
   }
 
+  // שמות הרחובות והשכונות של כל עיר, גם כאלה שקיימים בכמה ערים ו-findPlaces משייך לעיר אחרת
+  const localNames = new Map();
+  const learnLocal = (city, list) => {
+    const set = localNames.get(city) || localNames.set(city, new Set()).get(city);
+    for (const raw of list || []) {
+      const words = normalizeText(raw).split(" ").filter(Boolean);
+      const bare = words.filter((w) => !LOCAL_TITLES.has(w));
+      for (const form of [words, bare]) if (form.join("").length >= 4) set.add(form.join(" "));
+    }
+  };
+  for (const c of citiesData.cities) learnLocal(c.name, [...(c.neighborhoods || []), ...(c.streets || [])]);
+  for (const [city, list] of Object.entries(streetsData)) learnLocal(city, list);
+  for (const t of ilData?.towns || []) if (IL_DETAIL_CITIES.has(t.name)) learnLocal(t.name, [...(t.neighborhoods || []), ...(t.streets || [])]);
+  const isLocalName = (city, phrase) => Boolean(localNames.get(city)?.has(phrase));
+
   const byFirstToken = new Map();
   for (const [phrase, byCity] of phrases) {
     const best = Math.max(...[...byCity.values()].map((k) => KIND_RANK[k]));
@@ -354,6 +410,8 @@ export function createMatcher(citiesData, streetsData = {}, ilData = null) {
     tokens.forEach((tok, i) => {
       // מילים רגילות שאסור לפרק לאות + מקום: "במספר" הוא לא ב+מ+"ספר" (מודיעין עילית), "משמש" הוא לא מ+"שמש"
       if (NO_PREFIX_WORDS.has(tok)) return;
+      // "מפתח של רכב" הוא לא מ+"פתח" (תקווה)
+      if (/^[הול]?מפתח$/.test(tok) && !/^תקוו?ה$/.test(tokens[i + 1] || "")) return;
       // אם המילה השלמה היא "מנחם", אסור לחתוך "מ" כדי להתאים למושב "נחם"
       const isMenachemName = tok === "מנחם";
 
@@ -365,7 +423,11 @@ export function createMatcher(citiesData, streetsData = {}, ilData = null) {
 
         const subWord = tok.slice(cut);
         for (const e of byFirstToken.get(subWord) || []) {
-          if (cut > e.maxCut) continue;
+          // "שמש לים 100": לירושלים. רק מיד אחרי מקום אחר, וכש"ים" לא כבר נכתב ("ים ספר... וחזור לים", "קרוב לים"), ולא "לים המלח"
+          const toJerusalem = tok === "לים" && e.phrase === "ים" && !tokens.slice(0, i).includes("ים")
+            && hits.some((h) => h.end === i - 1 && h.city !== "ירושלים")
+            && !/^(?:המלח|סוף|התיכון|כנרת|הכנרת)$/.test(tokens[i + 1] || "");
+          if (cut > e.maxCut && !toJerusalem) continue;
           // מהמאגר הארצי: רק "ל", "מ", "ב", "ה" לפני השם ("כנען" הוא לא כ+"נען"), ושם קצר בלי שום תחילית
           if (e.il && prefix && (!/^(?:ו?[למבה]|[למב]ה)$/.test(prefix) || (e.tokens.length === 1 && e.phrase.length <= 3))) continue;
 
@@ -418,10 +480,50 @@ export function createMatcher(citiesData, streetsData = {}, ilData = null) {
     "דחוף", "מיידי", "מידי", "זמן", "זמנים", "הלוך", "הוש", "הלוש", "הלוך ושוב",
     "ספיישל", "טנדר", "מיניק", "וואן", "משלוח", "שקית", "חבילה", "הפצה",
     "נסיעה", "מ", "יוצא", "יציאה", "פ", "פנימי", "קבוצה", "סדרן", "נהג",
-    "שמ", "בוט", "דרייבוט", "אובר", "רעדליך", "חסדיש", "חסידיש", "הקפצה", "מינק", "גגון"
+    "שמ", "בוט", "דרייבוט", "אובר", "רעדליך", "חסדיש", "חסידיש", "הקפצה", "מינק", "גגון",
+    "דק", "דקות", "דקה", "שעה", "שעתיים", "יש", "עוד", "בעוד", "בשעה", "עכשיו", "היום", "הלילה", "בוקר", "בבוקר", "ערב", "בערב",
+    "קבלה", "נחת", "בנחת", "ספישל", "סיינה", "סטיישן", "מעטפה", "קרטון", "נהגת", "אזור", "איזור", "צמצם"
+  ]);
+  // "20:00", "15 דק'" לפני העיר: שעה, לא מקום מוצא
+  const isStatusToken = (t) => ROUTE_PREFIX_MODIFIERS.has(t) || /^\d+(?:ש|שח|דק)?$|^א\d$/.test(t);
+
+  // מילים שיכולות להופיע בכותרת או מתחתיה ואינן מקום
+  const HEADER_WORDS = new Set([
+    "נק", "נקודה", "נקודות", "נקו", "ש", "שח", "שקל", "ביט", "פייבוקס", "פיבוקס", "פיי", "מזומן", "פתק", "או", "א1", "א2", "מעל", "מיני",
+    "מיידית", "קצר", "קצרה", "נקי", "בלבד", "חובה", "לבקש", "לפיש", "לפי", "ללא", "לא", "לי", "לך", "ליד", "לקוח", "לקוחה", "לנהג", "למתחייב", "למקדים",
+    "לשעה", "לילה", "לפון", "לתייג", "להיסגר", "לצרף", "לזריז", "לקחת", "למסור", "להביא",
   ]);
 
+  // שתי ערים (בשמן, לא רחובות) באותה שורה: [א, ב]. שלוש ומעלה, או בכמה שורות: null
+  function routeLineCities(places, text) {
+    if (!String(text || "").includes("\n")) return null;
+    let start = 0;
+    let found = null;
+    for (const line of String(text).split("\n")) {
+      const end = start + normalizeText(line).split(" ").filter(Boolean).length;
+      const cities = [...new Set(places.filter((p) => p.kind === "alias" && p.start >= start && p.end < end).map((p) => p.city))];
+      // "ביתר צמצם / צור הדסה ים 120": העיר שבכותרת היא של הנהגים שמחפשים, וצריך להגיע אליהם
+      if (cities.length === 1 && !found) return null;
+      if (cities.length >= 2) {
+        if (found || cities.length > 2) return null;
+        found = cities;
+      }
+      start = end;
+    }
+    return found;
+  }
+
   function resolveRoles(places, text = "") {
+    // "ים אשקלון 450 / מלכי ישראל / מהרשבי זמן": כששתי ערים כתובות באותה שורה, הן המסלול.
+    // שם של עיר בהמשך ההודעה (רחוב, ישיבה, שולח) לא משנה מוצא ויעד
+    const route = routeLineCities(places, text);
+    if (route) {
+      const rest = [...new Set(places.map((p) => p.city))].filter((c) => !route.includes(c));
+      if (rest.length) {
+        const own = resolveRoles(places.filter((p) => route.includes(p.city)));
+        return { from: own.from, to: own.to, cities: [...own.cities, ...rest] };
+      }
+    }
     const seen = new Map();
     for (const p of places) {
       if (!seen.has(p.city)) {
@@ -433,7 +535,8 @@ export function createMatcher(citiesData, streetsData = {}, ilData = null) {
           phrase: p.phrase,
           kind: p.kind
         });
-      } else if (!seen.get(p.city).role && p.role) {
+      } else if (!seen.get(p.city).role && p.role && (seen.get(p.city).kind !== "alias" || p.kind === "alias")) {
+        // "ירושלים שמש 170 / לשד' ש"י עגנון": רחוב עם "ל" לא הופך עיר שכבר כתובה בשמה ליעד
         seen.get(p.city).role = p.role;
       }
     }
@@ -465,7 +568,7 @@ export function createMatcher(citiesData, streetsData = {}, ilData = null) {
       const hasConnectorBefore = /(?:&|\-|–|->|>|⬅️|➡️|ל|אל|עד)\s*$/.test(textBefore.trim());
 
       // האם קיימים טוקנים לפני העיר שאינם מילות סטטוס מותרות?
-      const nonStatusTokens = tokensBefore.filter((t) => !ROUTE_PREFIX_MODIFIERS.has(t));
+      const nonStatusTokens = tokensBefore.filter((t) => !isStatusToken(t));
 
       if (hasConnectorBefore || nonStatusTokens.length > 0) {
         // העיר מופיעה במיקום השני, וקודם לה מוקד/מילה שאינה סטטוס!
@@ -564,6 +667,57 @@ export function createMatcher(citiesData, streetsData = {}, ilData = null) {
     return patterns.some((p) => p.test(raw) || p.test(norm));
   }
 
+  // שורת הכותרת של נסיעה פנימית: רק שם העיר, מחיר ומילות סטטוס ("שמש 50", "13:00 / שמש 80 נק'", "פנימי בב").
+  // מחזיר את השורות שמתחתיה, או null
+  function internalHeader(text, home) {
+    const lines = String(text || "").trim().split(/\n\s*\n/)[0].split("\n").filter((l) => /[א-ת\d]/.test(l));
+    for (let i = 0; i < Math.min(3, lines.length); i++) {
+      const aliases = findPlaces(lines[i]).filter((p) => p.kind === "alias");
+      const words = normalizeText(lines[i]).split(" ");
+      const loose = words.filter((w, k) => !aliases.some((p) => k >= p.start && k <= p.end) && !isStatusToken(w) && !HEADER_WORDS.has(w));
+      if (!aliases.length) {
+        if (loose.length) return null;
+        continue;
+      }
+      if (loose.length || aliases.some((p) => p.city !== home || p.role)) return null;
+      return { below: lines.slice(i + 1, i + 5) };
+    }
+    return null;
+  }
+
+  // מה שכתוב מתחת לכותרת הוא רחובות של אותה עיר, גם כשיש מקום בשם הזה בעיר אחרת ("פנימי שמש 50 / דרכי איש ל ד").
+  // מחזיר את המקומות בלי הערים שנקלטו בטעות
+  function withoutStreetNamesakes(text, home, places) {
+    if (places.every((p) => p.city === home)) return places;
+    // "דרכי איש רמה ד 50": בלי שם של שום עיר, שכונה של העיר ולידה רחוב שקיים גם בה
+    if (!places.some((p) => p.kind === "alias") && places.some((p) => p.city === home && p.kind === "neighborhood")) {
+      return places.filter((p) => p.city === home || p.kind === "village" || !isLocalName(home, p.phrase));
+    }
+    const header = internalHeader(text, home);
+    if (!header) return places;
+    const declared = internalCityOf(text) === home;
+    // נסיעה נוספת באותה הודעה ("פ שמש / ים שמש 170"): לא נוגעים
+    if (header.below.some((l) => findPlaces(l).some((p) => p.kind === "alias" && p.city !== home) && (extractPrice(l) || new Set(findPlaces(l).filter((p) => p.kind === "alias").map((p) => p.city)).size > 1))) return places;
+    if (declared) return places.filter((p) => p.city === home);
+    return places.filter((p) => p.city === home || p.kind === "alias" || p.kind === "village" || !isLocalName(home, p.phrase));
+  }
+
+  // "שמש 50 / חופציבה לד", "בב 50 / זבודינסקי 72 לכהנמן": פנימי בלי המילה פנימי, גם כשהרחובות לא מוכרים.
+  // רק במחיר של פנימי, כשבכותרת אין שום מקום נוסף, ומתחתיה כתוב מאיפה לאן
+  function impliedInternal(text, home) {
+    const header = internalHeader(text, home);
+    if (!header?.below.length) return false;
+    // "שמש / זכריה שמש 80": שורת מסלול נוספת, לא רחובות
+    if (header.below.some((l) => findPlaces(l).some((p) => p.kind === "alias"))) return false;
+    const price = extractPrice(text);
+    if (!price || price > (home === "ירושלים" ? 110 : 90)) return false;
+    const below = header.below.join("\n");
+    const words = normalizeText(below).split(" ").filter((w) => /[א-ת]/.test(w) && !isStatusToken(w) && !HEADER_WORDS.has(w));
+    if (words.length < 2) return false;
+    const zone = home === "בית שמש" && /(?:^|\s)(?:ל\s?[א-ה]|רמ[הת] [א-ה]|[למ]?רמ[א-ה])(?=\s|$)/.test(normalizeText(below));
+    return zone || /[א-ת'"]\s*(?:&|>|◀|👈|➡|⬅|←|→|\s[-–]\s|\s\/\s)/u.test(below) || words.slice(1).some((w) => /^ל[א-ת]{3,}/.test(w));
+  }
+
   function checkInternalRide(text, home, places, externalCities, groupName) {
     const norm = normalizeText(text);
     const isExplicitHomeInternal = isExplicitInternal(text, home);
@@ -614,7 +768,9 @@ export function createMatcher(citiesData, streetsData = {}, ilData = null) {
     if (externalCities.length === 0) {
       const nonVillageSpots = places.filter((p) => p.city === home && p.kind !== "village");
       const homePhrases = [...new Set(nonVillageSpots.map((p) => p.phrase))];
-      if (homePhrases.length >= 2 && (!price || price <= 110 || isMultiOrHourly)) {
+      // שני מוקדים של ממש ("ים 120 קבלה / רכס לתלפיות"), לא שם העיר ומוקד אחד: עד מחיר פנימי מלא
+      const spots = new Set(nonVillageSpots.filter((p) => p.kind !== "alias").map((p) => p.phrase)).size;
+      if (homePhrases.length >= 2 && (!price || price <= (spots >= 2 ? maxInternalPrice : 110) || isMultiOrHourly)) {
         return { ok: true, reason: `פנימי ${home}: מעבר בין מוקדים בעיר (${homePhrases.join(" ⬅️ ")})` };
       }
     }
@@ -628,6 +784,10 @@ export function createMatcher(citiesData, streetsData = {}, ilData = null) {
       if (norm.includes("בתוך") || isExplicitHomeInternal) {
         return { ok: true, reason: `פנימי ${home}: זוהה מוקד מקומי "${localSpots[0].phrase}"` };
       }
+    }
+
+    if (impliedInternal(text, home)) {
+      return { ok: true, reason: `פנימי ${home}: שם העיר לבד, מחיר של פנימי, ומתחת מאיפה לאן` };
     }
 
     // בדיקה לפי שם הקבוצה (אם הקבוצה ייעודית לפנימי שמש)
@@ -748,12 +908,20 @@ export function createMatcher(citiesData, streetsData = {}, ilData = null) {
     const no = (reason) => ({ ok: false, reason });
 
     // ניקוי חתימת תחנה וקישורים כדי ששם התחנה בתחתית ההודעה לא יזהם את זיהוי המקומות
+    text = expandShorthand(text);
     const matchText = stripStationAndLinks(text) || text;
     // "סביב חשמונאים 5": כל נסיעה שהאיסוף שלה ברדיוס, לא משנה לאן ולא משנה מאיזו עיר
     if (state.mode === "near") return nearMatcher ? nearMatcher(matchText, state, groupName) : no("חיפוש לפי מיקום לא נטען");
-    const places = findPlaces(matchText);
-    if (state.mode === "to") return destinationMatches(matchText, state.destination, places, groupName);
     const home = state.origin;
+    let places = findPlaces(matchText);
+    // עין כרם / הדסה הם בירושלים: מי שמחפש ירושלים מקבל גם אותם. חיפוש "עין כרם" עצמו נשאר נפרד
+    if ((home === "ירושלים" || state.destination === "ירושלים") && home !== "עין כרם" && state.destination !== "עין כרם") {
+      // "ים ביתר 120 / צמוד לעיכ": כשירושלים כבר כתובה בשמה, עין כרם היא שכונה ולא משנה את הכיוון
+      const named = places.some((p) => p.city === "ירושלים" && p.kind === "alias");
+      places = places.map((p) => (p.city === "עין כרם" ? { ...p, city: "ירושלים", ...(named ? { kind: "neighborhood" } : {}) } : p));
+    }
+    if (state.mode === "to") return destinationMatches(matchText, state.destination, places, groupName);
+    if (state.mode !== "route") places = withoutStreetNamesakes(matchText, home, places);
 
     // רשימת כל הערים שזוהו בהודעה
     const detectedCities = [...new Set(places.map((p) => p.city))];
@@ -806,8 +974,15 @@ export function createMatcher(citiesData, streetsData = {}, ilData = null) {
 
         // הגנה 2: בדיקת מחיר מינימלי לנסיעות בינעירוניות רחוקות (כמו ירושלים-בני ברק ב-70 ש"ח)
         const price = extractPrice(text);
-        if (roles.to && roles.to !== home && isDistantRoute(home, roles.to) && price && price <= 110) {
+        if (roles.to && roles.to !== home && isDistantRoute(home, roles.to) && price && price <= CHEAP_LONG_RIDE && !PARCEL.test(normalizeText(matchText))) {
           return no(`נפסל מיציאה מ${home}: מחיר נמוך (${price} ש"ח) לנסיעה בינעירונית ל-${roles.to}`);
+        }
+
+        // "ים 100 / גבעון החדשה למאה שערים": מיישוב אחר אל תוך העיר
+        const inward = places.findIndex((p) => p.city === home && p.kind !== "alias" && p.role === "to");
+        const village = places[inward - 1];
+        if (inward > 0 && roles.cities.length === 2 && village.kind === "village" && village.city !== home && village.role !== "to" && village.end === places[inward].start - 1) {
+          return no(`נוסעת מ${village.city} אל תוך ${home}`);
         }
 
         if (roles.from === home) {
@@ -915,6 +1090,7 @@ export function matchesAnySearch(rideText, userSearchState, groupName = "") {
     ? userSearchState.searches
     : [userSearchState];
 
+  let last = "";
   for (const s of searches) {
     const verdict = get().rideMatches(rideText, s, groupName);
     if (verdict.ok) {
@@ -924,8 +1100,10 @@ export function matchesAnySearch(rideText, userSearchState, groupName = "") {
         matchedSearch: s,
       };
     }
+    last = verdict.reason;
   }
-  return { ok: false, reason: "לא תואם לאף אחד מהחיפושים הפעילים" };
+  // הסיבה האמיתית נשמרת בלוג, כדי שאפשר יהיה לבדוק אחר כך נסיעות שנדחו
+  return { ok: false, reason: `לא תואם לאף אחד מהחיפושים הפעילים${last ? `: ${last}` : ""}` };
 }
 
 export const CITY_ALIAS_MAP = {
@@ -1064,7 +1242,9 @@ export function processDriverCommand(rawText) {
     singleCity = mainPlace(places)?.city || (raw.length > 0 ? raw : "בית שמש");
   }
 
-  return { mode: "city_all", origin: singleCity, destination: null, displayText: `${singleCity} (בתוך ומחוץ לעיר)` };
+  // לא זוהתה שום עיר ("פנוי", "פנוי תפרח"): חיפוש כזה לעולם לא היה מוצא נסיעה. מי שקורא מבקש מהנהג שם אחר
+  const unknown = singleCity === raw && raw.length > 0 && !findPlaces(raw).length;
+  return { mode: "city_all", origin: singleCity, destination: null, displayText: `${singleCity} (בתוך ומחוץ לעיר)`, ...(unknown ? { unknown: true } : {}) };
 }
 
 // מילים שמותר שיופיעו בפקודת חיפוש לצד שמות מקומות

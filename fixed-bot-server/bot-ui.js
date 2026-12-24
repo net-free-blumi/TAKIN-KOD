@@ -814,6 +814,16 @@ export function nearNeedsLocationCard() {
   };
 }
 
+// "פנוי תפרח", "פנוי": אין עיר שאפשר לחפש. near = המקום מוכר על המפה, אז מציעים חיפוש סביבו
+export function unknownPlaceCard({ place = "", near = false } = {}) {
+  return {
+    text: place
+      ? `🤔 *לא מכיר את "${place}" כעיר לחיפוש, אז לא התחלתי לחפש.*${near ? `\n\nאפשר לחפש כל נסיעה שיוצאת מהאזור:` : "\n\nכתוב שם של עיר, למשל: *פנוי שמש*"}`
+      : "🤔 *מאיפה לחפש?*\n\nכתוב גם עיר, למשל: *פנוי שמש* או *פנוי שמש פנימי*",
+    buttons: near ? [{ id: `סביב ${place} 5`, text: `📍 5 ק"מ סביב ${place}`.slice(0, 24) }, BTN.menu] : [BTN.menu],
+  };
+}
+
 export function searchStoppedCard() {
   return { text: "🛑 *עצרתי את החיפוש.*\nלחיפוש חדש, פשוט כתוב אותו.", menu: MAIN_MENU };
 }

@@ -682,6 +682,7 @@ const KIND_INFO = {
   reduce: { name: 'צמצם', color: '#f59e0b' },
   from: { name: 'מהעיר ובתוכה', color: '#a855f7' },
   to: { name: 'לפי יעד', color: '#ec4899' },
+  near: { name: 'לפי מיקום', color: '#14b8a6' },
 };
 const DAY_NAMES = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
 
@@ -1473,6 +1474,7 @@ export function startDashboard(runtime) {
     }
 
     const parsed = ctx?.processDriverCommand ? ctx.processDriverCommand(parsedCommand) : {};
+    if (parsed.unknown) return { ok: false, error: "לא מכיר את המקום הזה כעיר לחיפוש. כתוב שם של עיר, או חפש סביב מיקום" };
     let nextState = { active: true, ...parsed };
     if (add && before?.active && before.searches?.length) {
       const same = (s) => s.mode === parsed.mode && s.origin === parsed.origin && (s.destination || null) === (parsed.destination || null);

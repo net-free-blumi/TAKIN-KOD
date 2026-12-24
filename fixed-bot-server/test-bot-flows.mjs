@@ -11,8 +11,9 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "wa-flows-"));
 const DATA = new Set(["users.json", "users.backup.json", "searches.json", "lid-map.json", "group-metadata.json", "onboarding-alerts.json", "telegram-bot-links.json", "ui-settings.json"]);
 for (const f of fs.readdirSync(here)) {
-  if ((f.endsWith(".js") || f.endsWith(".json")) && !DATA.has(f)) fs.copyFileSync(path.join(here, f), path.join(tmp, f));
+  if ((f.endsWith(".js") || f === "admin-api.mjs" || f.endsWith(".json")) && !DATA.has(f)) fs.copyFileSync(path.join(here, f), path.join(tmp, f));
 }
+fs.symlinkSync(path.join(here, "street-points"), path.join(tmp, "street-points"), "junction");
 fs.symlinkSync(path.join(here, "node_modules"), path.join(tmp, "node_modules"), "junction");
 
 function patch(file, from, to) {
@@ -382,7 +383,7 @@ try {
   check(`הודעות רגילות לא מדליקות חיפוש (${chat.length})`, !lit.length, lit.join(" | "));
 
   const commands = [
-    "פנוי שמש", "פנוי ים", "פנוי מירון", "פנוי שמש פנימי", "פנוי פנימי ים", "פנוי", "פנוי ירושלים לבית שמש", "פנוי פ שמש",
+    "פנוי שמש", "פנוי ים", "פנוי מירון", "פנוי שמש פנימי", "פנוי פנימי ים", "פנוי ירושלים לבית שמש", "פנוי פ שמש",
     "פ שמש", "פ ים שמש", "פ שמש ים", "פ ים בב", "פ בב לאשדוד", "פ שמש למוע", "פ פ שמש", "פ פנימי שמש",
     "שמש", "ים", "מירון", "בב", "בית שמש", "ירושלים", "נתבג", "חיפה", "ביתר עילית", "בני ברק", "תל אביב",
     "שמש פנימי", "פנימי ים", "פנימי בית שמש", "פנימי", "פנימי רמה ד", "שמש פ", "ים פ", "שמש צמצם", "ים צמצם", "שמש צמצום",
@@ -396,6 +397,13 @@ try {
     if (!um.getUserSearch(DRIVER).active) ignored.push(t);
   }
   check(`פקודות חיפוש ממשיכות לעבוד (${commands.length})`, !ignored.length, ignored.join(" | "));
+
+  // בלי עיר מוכרת לא נדלק חיפוש ריק (origin "פנוי" לא מצא אף נסיעה), והנהג מקבל שאלה
+  for (const [t, want] of [["פנוי", /מאיפה לחפש/], ["פנוי תפרח", /סביב תפרח/], ["פנוי בלהבלה", /לא מכיר/]]) {
+    um.stopUserSearch(DRIVER);
+    const reply = await type(DRIVER, t);
+    check(`"${t}" לא מדליק חיפוש ריק ומקבל תשובה`, !um.getUserSearch(DRIVER).active && want.test(JSON.stringify(reply)), JSON.stringify(reply).slice(0, 200));
+  }
 
   // ---------- עצירה בטעות ----------
   const stopChat = [

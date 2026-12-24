@@ -242,7 +242,7 @@ function spokenDetail(core, from, to, places) {
 // אות של שכונה נקראת בשמה: "רמה ד'" = "רמה דלת"
 const LETTER = { א: "אלף", ב: "בית", ג: "גימל", ד: "דלת", ה: "הא" };
 const spokenLabel = (s) => String(s || "")
-  .replace(/(^|\s)(רמה|רמת)\s+([א-ה])['׳]?(\d?)(?=$|[\s,.)])/g, (m, pre, w, l, d) => `${pre}${w} ${LETTER[l]}${d ? ` ${d}` : ""}`)
+  .replace(/(^|\s)(רמה|רמת|גבעה)\s+([א-ה])['׳]?(\d?)(?=$|[\s,.)])/g, (m, pre, w, l, d) => `${pre}${w} ${LETTER[l]}${d ? ` ${d}` : ""}`)
   .replace(/^([א-ה])['׳]?(\d?)$/, (m, l, d) => `${LETTER[l]}${d ? ` ${d}` : ""}`)
   .replace(/["״]/g, "")
   .replace(/['׳]/g, "")
