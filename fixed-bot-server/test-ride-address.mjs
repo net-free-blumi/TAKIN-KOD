@@ -220,6 +220,27 @@ test("הודעת שיחה (\"מה\", \"לא\") היא לא נסיעה", () => {
   for (const t of ["מה", "לא", "כן למה לא", "מה לא טוב"]) assert.equal(rideAddress(t).kind, "", t);
 });
 
+test("מקומות בבית שמש לפי בעל האתר: הכרמים ובעלזא ברמה ב', טר\"ם ורמי לוי בביג, פאג\"ש הוא לא כתובת", () => {
+  const near = (p, lat, lng) => assert.ok(p && Math.hypot((p.lat - lat) * 111, (p.lng - lng) * 95) < 0.3, JSON.stringify(p));
+  const say = (t) => describeRoute(t).spokenDetail;
+  assert.equal(say("פ שמש 50\nהכרמים לרמה ד"), "מהכרמים, רמה בית, לרמה דלת");
+  assert.equal(say("פ שמש 50\nרמה ד לכרמים"), "מרמה דלת לכרמים, רמה בית");
+  assert.equal(say("פ שמש 50\nבעלז לרמה ד"), "מבעלז, רמה בית, לרמה דלת");
+  near(rideAddress("פ שמש 50\nהכרמים לרמה ד").pickup.point, 31.7285, 34.9931);
+  near(rideAddress("פ שמש 50\nבעלזא לרמה ד").pickup.point, 31.73218, 34.99246);
+  near(rideAddress("פ שמש 50\nטר\"ם לרמה ד").pickup.point, 31.7569, 34.9872);
+  near(rideAddress("פ שמש 50\nרמה ד לרמי לוי").drop.point, 31.7569, 34.9872);
+  assert.equal(rideAddress("פ שמש 50\nרמה ד לטר״ם").title, "פנימי שמש · רמה ד' ← טר\"ם");
+  for (const w of ["פאג\"ש", "פאגש", "פאג״ש"]) {
+    assert.equal(rideAddress(`פ שמש 50\n${w}\nרמה א לרמה ד`).title, "פנימי שמש · רמה א' ← רמה ד'", w);
+    assert.ok(!/פאג/.test(rideAddress(`פ שמש 50\n${w} לרמה ד`).title), w);
+  }
+  // "טרם יצא" הוא לא טר"ם, ובירושלים בעלז ורמי לוי לא עוברים לבית שמש
+  assert.ok(!/טר/.test(rideAddress("שמש ים 100\nטרם יצא").title));
+  assert.equal(rideAddress("ים 80\nבעלז לרמות").title, "פנימי ירושלים · קרית בעלז ← רמות");
+  near(rideAddress("ים 80\nבעלז לרמות").pickup.point, 31.79715, 35.20754);
+});
+
 let passed = 0;
 for (const [name, fn] of tests) {
   try {
