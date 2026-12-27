@@ -329,6 +329,20 @@ export function claimSentCard(text, alertId) {
   };
 }
 
+// אותה נסיעה הגיעה גם מהמקור השני (טלגרם / וואטסאפ): הנהג בוחר איפה לבקש
+export function secondSourceCard({ text = "", firstId, twinId, firstIsTelegram = false }) {
+  const first = { id: `claim:${firstId}`, say: "ת (בציטוט לנסיעה)" };
+  const second = { id: `claim:${twinId}`, say: "ת (בציטוט להודעה הזו)" };
+  const [whatsapp, telegram] = firstIsTelegram ? [second, first] : [first, second];
+  return {
+    text: `🟢✈️ *הנסיעה הזו הגיעה גם ב${firstIsTelegram ? "וואטסאפ" : "טלגרם"}*\n${String(text).trim().split("\n")[0]}\n\nאיפה לבקש אותה?`,
+    buttons: [
+      { ...whatsapp, text: "🟢 ת בוואטסאפ" },
+      { ...telegram, text: "✈️ ת בטלגרם" },
+    ],
+  };
+}
+
 // הסדרן כתב "ק" או שלח מספר של לקוח, אחרי שהנהג ביקש את הנסיעה
 export function dispatcherApprovedCard({ route = "", dispatcher = "", contact = "", by = "word" } = {}) {
   const local = String(contact || "").replace(/^972/, "0");
