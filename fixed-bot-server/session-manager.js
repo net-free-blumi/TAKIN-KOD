@@ -11,6 +11,7 @@ import makeWASocket, {
 } from "@whiskeysockets/baileys";
 import pino from "pino";
 import { installSignalSessionFix } from "./signal-session-fix.js";
+import { requestLinkCode, currentQr, handleRegRefresh } from "./pairing-fix.js";
 import { createKeyCache } from "./key-cache.js"; // לא NodeCache: חישוב הגודל שלו אכל את רוב המעבד
 import fs from "node:fs";
 import path from "node:path";
@@ -484,7 +485,19 @@ function buildSocket(version, state, { pairing = false } = {}) {
   });
   wrapSendStore(sock);
   fastSkipOldGroupBacklog(sock);
-  if (pairing) watchPairing(sock);
+  if (pairing) {
+    watchPairing(sock);
+    handleRegRefresh(sock, () => console.log(`🔄 [צימוד ${ilTime()}] וואטסאפ ביקש לרענן את הברקוד - מוצג ברקוד עם סוד חדש`));
+    sock.requestPairingCode = async (phone) => {
+      const requestedAt = Date.now();
+      try {
+        return await requestLinkCode(sock, phone);
+      } catch (err) {
+        if (sock.__pairingRefused?.at >= requestedAt) await assertPairingAccepted(sock, requestedAt); // הודעה ברורה בעברית
+        throw err;
+      }
+    };
+  }
   return sock;
 }
 
@@ -722,7 +735,7 @@ export async function startMainBot(callbacks = {}, options = {}) {
       if (mainBotSock !== sock) return;
 
       if (qr) {
-        setMainState(mainBotStatus.pairingCode ? "pairing_ready" : "qr_ready", { qr, qrTimestamp: Date.now() });
+        setMainState(mainBotStatus.pairingCode ? "pairing_ready" : "qr_ready", { qr: currentQr(sock, qr), qrTimestamp: Date.now() });
         onEvent?.("system", `הופק קוד QR לוואטסאפ ווב של הבוט הראשי (${botPhone})`);
       }
 
@@ -1134,7 +1147,7 @@ async function createDriverSocket(driverPhone, callbacks = {}) {
 
   sock.ev.on("connection.update", ({ connection, lastDisconnect, qr }) => {
     if (qr) {
-      sessionObj.qr = qr;
+      sessionObj.qr = currentQr(sock, qr);
       sessionObj.qrTimestamp = Date.now();
       sessionObj.status = "qr_ready";
       onStatusChange?.(driverPhone, sessionObj);
