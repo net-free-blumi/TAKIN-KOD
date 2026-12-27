@@ -70,6 +70,7 @@
             android:grantUriPermissions="true" />
 
         <receiver android:name=".SoundReceiver" android:exported="false" />
+        <receiver android:name=".StopReceiver" android:exported="false" />
         <receiver android:name=".Watchdog" android:exported="false" />
 
         <receiver android:name=".BootReceiver" android:exported="true">

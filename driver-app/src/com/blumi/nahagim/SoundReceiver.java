@@ -5,7 +5,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.widget.Toast;
 
-/** "🔇 השתק" / "🔊 החזר קול" on a ride notification. Only from our own notification (not exported). */
+/** "🔇 השתק" / "🔊 החזר קול" on a ride notification or on the constant "connected" line. Only from our own notification (not exported). */
 public final class SoundReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
@@ -15,6 +15,7 @@ public final class SoundReceiver extends BroadcastReceiver {
         new Settings(context).setSoundMuted(mute);
         if (mute) Speech.get(context).stop();
         Toast.makeText(context, mute ? "הקול של הנסיעות כבוי. החיפוש ממשיך" : "הקול של הנסיעות חזר", Toast.LENGTH_SHORT).show();
+        PushService.refreshStatus(context);
         Notifications.repostQuiet(context,
                 String.valueOf(intent.getStringExtra("id")),
                 String.valueOf(intent.getStringExtra("title")),

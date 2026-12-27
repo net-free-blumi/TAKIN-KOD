@@ -36,7 +36,7 @@ public final class PushService extends Service {
     private static volatile boolean alive;
     private volatile boolean running;
     private volatile HttpURLConnection current;
-    private volatile boolean connected;
+    private static volatile boolean connected;
     private Thread worker;
     private PowerManager.WakeLock wakeLock;
     private ConnectivityManager.NetworkCallback networkCallback;
@@ -44,6 +44,11 @@ public final class PushService extends Service {
     /** Starts or stops the service according to login state and the driver's setting. */
     static boolean isAlive() {
         return alive;
+    }
+
+    /** The constant line shows the other sound button after a change. Nothing when the service is not running. */
+    static void refreshStatus(Context context) {
+        if (alive) Notifications.updateStatus(context, connected);
     }
 
     static void sync(Context context) {
@@ -71,6 +76,7 @@ public final class PushService extends Service {
     public void onCreate() {
         super.onCreate();
         alive = true;
+        connected = false;
         Notifications.createChannels(this);
         showForeground();
 

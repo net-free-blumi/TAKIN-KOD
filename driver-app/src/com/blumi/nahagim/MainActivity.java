@@ -403,6 +403,17 @@ public final class MainActivity extends Activity {
                 .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName()));
     }
 
+    void openStatusSettings() {
+        Notifications.createChannels(this); // the channel must exist before its screen opens
+        try {
+            startActivity(new Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName())
+                    .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, Notifications.STATUS));
+        } catch (ActivityNotFoundException e) {
+            openNotificationSettings();
+        }
+    }
+
     @SuppressLint("BatteryLife")
     void requestBatteryExemption() {
         if (BuildInfo.STORE) {
