@@ -2031,14 +2031,14 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
       if (adminClaude.maybeHandle({ key: m.key, text, send: adminSend })) continue;
       if (adminAi.maybeHandle({ key: m.key, text, send: (t) => (getMainBotSock() || sock).sendMessage(jid, { text: t }) })) continue;
     }
-    // קבוצת התיקונים: Claude עונה לכל הודעה של אדם. תגובה להודעה (למשל דיווח 👎) מגיעה עם ההודעה המצוטטת
+    // קבוצת התיקונים: Claude עונה רק למנהל (המספרים המורשים). תגובה להודעה (למשל דיווח 👎) מגיעה עם ההודעה המצוטטת
     if (isGroup && jid === BUG_REPORT_GROUP_JID && sessionContext.isMainBot && !m.key.fromMe && text) {
       const quotedMsg = unwrapMessage(m.message)?.extendedTextMessage?.contextInfo?.quotedMessage;
       const quoted = quotedMsg ? extractMessageText({ message: quotedMsg }) : "";
       const groupSend = (t) => (getMainBotSock() || sock).sendMessage(jid, { text: t });
       groupSend.remove = (k) => (getMainBotSock() || sock).sendMessage(jid, { delete: k });
       groupSend.buttons = (t, labels) => sendCard(getMainBotSock() || sock, jid, { text: t, buttons: labels.map((l) => ({ id: l, text: l })) });
-      if (await handleDailySearchAnswer(text, groupSend)) continue;
+      if (adminClaude.isGroupSender(m.key) && await handleDailySearchAnswer(text, groupSend)) continue;
       if (adminClaude.maybeHandleGroup({ key: m.key, jid, text, quoted, send: groupSend })) continue;
     }
     // אישור הצ'אטים של האפליקציה מטופל בסשן של הנהג. הבוט לא עונה עליו

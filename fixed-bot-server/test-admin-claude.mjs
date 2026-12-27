@@ -35,6 +35,13 @@ a.maybeHandle({ key: admin, text: 'מצב רגיל', send }); await wait(5);
 ok(!a.maybeHandle({ key: admin, text: 'חיפוש', send }), 'back to normal');
 // קבוצת התיקונים
 const gk = { remoteJid: 'G1@g.us', participant: '972533333333@s.whatsapp.net', fromMe: false };
+const spawnedBefore = lastSpawn;
+for (const text of ['מצב חכם', 'קלוד מה המצב', 'אשר 4321']) ok(a.maybeHandleGroup({ key: gk, jid: 'G1@g.us', text, send }), 'group: stranger stopped: ' + text);
+await wait(400);
+ok(lastSpawn === spawnedBefore && !a.isGroupSender(gk) && out.filter(t => t.includes('רק המנהל')).length === 1, 'group: stranger never reaches claude, told once');
+ok(!a.maybeHandle({ key: other, text: 'הרשה קבוצה 0533333333', send }) && !a.isGroupSender(gk), 'driver cannot allow a number');
+ok(a.isGroupSender({ participant: '111@lid', participantAlt: '972515157166:3@s.whatsapp.net' }) && !a.isGroupSender({ participant: '111@lid', participantAlt: '972500000000@s.whatsapp.net' }), 'group: hidden number resolved by whatsapp only');
+ok(a.maybeHandle({ key: admin, text: 'הרשה קבוצה 053-3333333', send }) && a.isGroupSender(gk), 'admin allows own second number');
 ok(!a.maybeHandleGroup({ key: { ...gk, fromMe: true }, jid: 'G1@g.us', text: 'דיווח 👎', send }), 'group: bot own msg ignored');
 ok(!a.maybeHandleGroup({ key: gk, jid: 'OTHER@g.us', text: 'היי', send }), 'group: other group ignored');
 ok(a.maybeHandleGroup({ key: gk, jid: 'G1@g.us', text: 'למה זה נשלח?', quoted: 'נסיעה מבית שמש', send }), 'group: any message handled'); await wait(400);
@@ -65,7 +72,7 @@ if (bin) {
   const pushed = [];
   const rs = async (cmd, args) => { if (args[0] === 'push') pushed.push(1); if (args[0] === 'rev-parse') return { code: 0, out: 'h1\n', err: '' }; if (args[0] === 'diff' && args[1] === '--stat') return { code: 0, out: ' a | 1\n', err: '' }; if (args[0] === 'diff' && args[1] === '--name-only') return { code: 0, out: 'src/x.tsx\n', err: '' }; return { code: 0, out: '', err: '' }; };
   const c = createAdminClaude({ env, botDir: '/b', home: H, spawnImpl: sp, runImpl: rs, log: () => {}, groupJid: 'G1@g.us' });
-  const gk2 = { remoteJid: 'G1@g.us', participant: 'x@s.whatsapp.net', fromMe: false };
+  const gk2 = { remoteJid: 'G1@g.us', participant: '972515157166@s.whatsapp.net', fromMe: false };
   c.maybeHandleGroup({ key: gk2, jid: 'G1@g.us', text: 'תסיר את התג', send: send3 }); await wait(300);
   ok(btnSent[0] && btnSent[0][1].join() === 'להסיר,להשאיר' && !btnSent[0][0].includes('BUTTONS'), 'buttons sent');
   reply = 'הסרתי.\nREADY_TO_DEPLOY: הוסר התג';
@@ -85,10 +92,20 @@ if (bin) {
   const sp = () => { const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kill = () => {};
     setTimeout(() => { fs.writeFileSync(ACTION_PATH, JSON.stringify({ method: 'POST', path: '/api/sessions/disconnect', body: { phone: '9725' }, summary: 'ניתוק נהג' })); c.stdout.emit('data', JSON.stringify({ result: 'הכנתי ניתוק.', session_id: 's7', is_error: false })); c.emit('close', 0, null); }, 10); return c; };
   const d = createAdminClaude({ env, botDir: '/b', home: H, spawnImpl: sp, runImpl: async () => ({ code: 0, out: '', err: '' }), log: () => {}, groupJid: 'G1@g.us' });
-  const gk3 = { remoteJid: 'G1@g.us', participant: 'x@s.whatsapp.net', fromMe: false, id: 'PINMSG' };
+  const gk3 = { remoteJid: 'G1@g.us', participant: '972515157166@s.whatsapp.net', fromMe: false, id: 'PINMSG' };
   d.maybeHandleGroup({ key: { ...gk3, id: 'Q' }, jid: 'G1@g.us', text: 'תנתק את הנהג', send: send4 }); await wait(300);
   ok(out4.at(-1).includes('פעולה שמחכה לאישור') && d.state.pending?.type === 'action', 'action pending');
   ok(!fs.existsSync(ACTION_PATH), 'action file consumed');
   d.maybeHandleGroup({ key: gk3, jid: 'G1@g.us', text: 'אשר 1111', send: send4 }); await wait(50);
   ok(removed.includes('PINMSG') && d.state.pending, 'pin msg deleted, wrong pin keeps pending');
+}
+// הסרת מספר מורשה, והרשימה נשמרת אחרי הפעלה מחדש
+{
+  fs.rmSync(path.join(H, 'state.json'), { force: true });
+  const mk = () => createAdminClaude({ env, botDir: '/b', home: H, spawnImpl: spawnStub, runImpl: runStub, log: () => {}, groupJid: 'G1@g.us' });
+  mk().maybeHandle({ key: admin, text: 'הרשה קבוצה 0533333333', send });
+  const e = mk();
+  ok(e.isGroupSender(gk), 'allowed number survives restart');
+  e.maybeHandle({ key: admin, text: 'הסר קבוצה 0533333333', send });
+  ok(!e.isGroupSender(gk) && !mk().isGroupSender(gk), 'removed number is blocked');
 }
