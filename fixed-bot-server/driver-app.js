@@ -42,6 +42,8 @@ export function createDriverApp({
   isApproved,
   getProfile,
   isBotOnline,
+  // האם הבוט הראשי עצמו מחובר. כשלא: קוד הכניסה מגיע לצ'אט של הנהג עם עצמו
+  isMainBotOnline = () => true,
   sendCode,
   describeRide,
   claimRide,
@@ -60,6 +62,8 @@ export function createDriverApp({
   describeSearch = null,
   telegram = null,
   quoteForRide = () => null,
+  // חיבור הוואטסאפ של הנהג מהאפליקציה: { status(phone), start(phone, { fresh }) }. null = לא זמין בשרת
+  whatsapp = null,
   // הפצת נסיעה (ride-publisher.js)
   getPublisher = () => null,
   // מנוי (billing.js). null = אין מנויים בשרת
@@ -80,7 +84,7 @@ export function createDriverApp({
   onApproved = async () => {},
 }) {
   const store = createDriverAppStore(dir, { onError });
-  const auth = createDriverAuth({ store, canUseApp: isApproved, isBotOnline, sendCode, onError, now });
+  const auth = createDriverAuth({ store, canUseApp: isApproved, isBotOnline, sendCode, onError, now, codeInSelfChat: () => !isMainBotOnline() });
   const waiters = new Map(); // device id -> { phone, finish }
   const groupCache = new Map(); // phone -> { at, list }
   const telegramGroupCache = new Map(); // phone -> { at, list }
@@ -924,6 +928,17 @@ export function createDriverApp({
     return fn(args);
   };
 
+  function linkOf() {
+    if (!whatsapp) throw new AppError(501, "חיבור וואטסאפ מהאפליקציה לא זמין בשרת");
+    return whatsapp;
+  }
+
+  // יש לנהג טלפון שמחובר לאפליקציה
+  function usesApp(rawPhone) {
+    const phone = normalizeMobile(rawPhone);
+    return Boolean(phone) && [...store.devices.values()].some((d) => d.phone === phone);
+  }
+
   const publicRoutes = {
     "POST /auth/request": ({ body, ip }) => auth.requestCode(body.phone, ip),
     "POST /auth/verify": ({ body }) => auth.verifyCode(body.challengeId, body.code, body.device),
@@ -934,7 +949,8 @@ export function createDriverApp({
       phone: device.phone,
       ...getProfile(device.phone),
       search: getSearch().get(device.phone),
-      features: { multiSearch: true, nearSearch: true, filters: true, chats: true, report: true, telegramGroups: true, publish: Boolean(getPublisher()), week: true, style: true, billing: Boolean(billing), support: Boolean(support), prefsBackup: true },
+      botOnline: isMainBotOnline(),
+      features: { linkWhatsapp: Boolean(whatsapp), multiSearch: true, nearSearch: true, filters: true, chats: true, report: true, telegramGroups: true, publish: Boolean(getPublisher()), week: true, style: true, billing: Boolean(billing), support: Boolean(support), prefsBackup: true },
       // גרסה חדשה של האפליקציה (לא חובה לעדכן)
       appUpdate: updateFor(appVersion),
       support: support ? { unread: support.driverUnread(device.phone) } : null,
@@ -971,6 +987,8 @@ export function createDriverApp({
       store.changed(device.phone);
       return {};
     },
+    "GET /whatsapp": ({ device }) => ({ link: linkOf().status(device.phone) }),
+    "POST /whatsapp": ({ device, body }) => ({ link: linkOf().start(device.phone, { fresh: body.fresh === true }) }),
     "GET /style": ({ device }) => ({ style: styleState(device.phone) }),
     "POST /style": ({ device, body }) => {
       setStyle(device.phone, {
@@ -1279,5 +1297,5 @@ export function createDriverApp({
     for (const waiter of [...waiters.values()]) if (waiter.phone === phone) waiter.finish();
   }
 
-  return { handle, addRide, linkAlert, moveRideGroup, supportChanged, markRequested, requestedRides, setOutcomeByAlert, feeInfoByAlert, setFeeByAlert, setDefaultFee, defaultFeeOf, monthStats, filterRide, dedupeMinutesOf, recentRides, ingestChats, groupMessage, publishEvent, publishChanged, shutdown, weekStats, isWeeklyOff, setWeeklyOff, getStyle, setStyle, styleState, favoritesOf, setFavorite, isFavorite, setGroupBlocked, dispatcherBlocksOf, blocksDispatchers, setDispatcherBlocked, hiddenVehiclesOf, setHiddenVehicles, preferredGroupsOf, setGroupPreferred, blockedGroupsOf: (p) => { const phone = normalizeMobile(p); return phone ? readFilters(store.driver(phone).filters).blockedGroups : []; } };
+  return { handle, usesApp, addRide, linkAlert, moveRideGroup, supportChanged, markRequested, requestedRides, setOutcomeByAlert, feeInfoByAlert, setFeeByAlert, setDefaultFee, defaultFeeOf, monthStats, filterRide, dedupeMinutesOf, recentRides, ingestChats, groupMessage, publishEvent, publishChanged, shutdown, weekStats, isWeeklyOff, setWeeklyOff, getStyle, setStyle, styleState, favoritesOf, setFavorite, isFavorite, setGroupBlocked, dispatcherBlocksOf, blocksDispatchers, setDispatcherBlocked, hiddenVehiclesOf, setHiddenVehicles, preferredGroupsOf, setGroupPreferred, blockedGroupsOf: (p) => { const phone = normalizeMobile(p); return phone ? readFilters(store.driver(phone).filters).blockedGroups : []; } };
 }

@@ -8,7 +8,11 @@ window.createSettings = function createSettings(ctx) {
     speech: 'הקראה קולית', alerts: 'התראות', display: 'תצוגה', help: 'מדריכים', telegram: 'טלגרם', colors: 'צבעים', chatMute: 'התראות מצ\'אטים', chatHide: 'צ\'אטים מוסתרים',
     tgGroups: 'קבוצות וערוצים בטלגרם', report: 'דיווח על תקלה', replies: 'תשובות מוכנות בצ\'אט', tgKeys: 'כפתורי תשובה לבוט טלגרם',
     subscription: 'מנוי ותשלום', week: 'השבוע שלי', style: 'נוסח ההודעות', support: 'פנייה למנהל / דיווח על תקלה',
+    whatsapp: 'חיבור הוואטסאפ',
   };
+  // לא קיים בגרסת החנות, ולא מול שרת ישן
+  const waLink = window.createWaLink ? window.createWaLink(ctx) : null;
+  const canLink = () => Boolean(waLink && ctx.me()?.features?.linkWhatsapp);
   // נטען מהשרת כשנכנסים למסך
   let weekData = null;
   let styleData = null;
@@ -60,6 +64,7 @@ window.createSettings = function createSettings(ctx) {
     if (name === 'telegram') tg.loaded = false;
     page = name;
     groupFilter = '';
+    if (waLink) waLink[name === 'whatsapp' ? 'enter' : 'leave']();
     if (name === 'groups') loadGroups('wa');
     if (name === 'tgGroups') loadGroups('tg');
     if (name === 'week') loadWeek();
@@ -468,6 +473,7 @@ window.createSettings = function createSettings(ctx) {
   }
 
   const pages = {
+    whatsapp: () => (waLink ? waLink.screen() : []),
     filters() {
       const f = filters();
       if (!f) return [h('p', { className: 'muted' }, 'אין חיבור לשרת. נסה שוב.')];
@@ -1117,6 +1123,10 @@ window.createSettings = function createSettings(ctx) {
 
   // מה חדש בגרסאות האחרונות. נכתב עם כל שחרור (וגם ב-public/app-version.json)
   const WHATS_NEW = [
+    ['2.5.0', [
+      ...(window.createWaLink ? ['🔗 חיבור הוואטסאפ ישר מהאפליקציה: מקבלים קוד, מדביקים בוואטסאפ, וזהו'] : []),
+      '🚖 כשהבוט בוואטסאפ לא זמין האפליקציה ממשיכה לעבוד, ומופיעה הודעה קצרה במסך הראשי',
+    ]],
     ['2.4.0', [
       '💾 ההגדרות שלך נשמרות לפי המספר, וחוזרות לבד גם אחרי מחיקה והתקנה: חיפושים שמורים, תשובות מוכנות, הקראה, התראות ותצוגה',
       '🔒 מדיניות פרטיות ובקשה למחיקת החשבון, בתחתית ההגדרות',
@@ -1255,7 +1265,8 @@ window.createSettings = function createSettings(ctx) {
         h('h2', null, me?.name || 'נהג'),
         h('p', { className: 'muted' }, me ? local(me.phone) : ''),
         me ? h('p', { className: me.whatsappLinked ? 'ok' : 'bad' },
-          me.whatsappLinked ? 'הוואטסאפ מקושר' : 'הוואטסאפ לא מקושר') : null),
+          me.whatsappLinked ? 'הוואטסאפ מקושר' : 'הוואטסאפ לא מקושר') : null,
+        me && !me.whatsappLinked && canLink() ? button('חבר את הוואטסאפ', () => go('whatsapp'), 'primary wide') : null),
       updateRow(),
       alertsHealthRow(info),
       head('נסיעות'),
@@ -1290,6 +1301,7 @@ window.createSettings = function createSettings(ctx) {
         h('div', null, h('strong', null, 'אישורים לאפליקציה'), h('p', { className: 'muted' }, 'התראות, סוללה, מיקום, מיקרופון, אנשי קשר וצ\'אטים')),
         icon('forward'),
       ], ctx.openSetup, 'menu-row'),
+      canLink() ? link('whatsapp', me.whatsappLinked ? 'מקושר' : 'לא מקושר. חיבור עם קוד, מהטלפון הזה') : null,
       link('telegram', ctx.me()?.telegram?.connected ? 'מחובר · קבוצות, בוט וניתוק' : 'חיבור הקבוצות והבוט מכאן'),
       me?.billing?.enabled ? link('subscription', me.billing.blocked ? `⚠️ המנוי הסתיים${info.store ? '' : '. לחידוש'}`
         : me.billing.status === 'exempt' ? 'פטור' : `${me.billing.label} עד ${me.billing.endText}${info.store ? '' : ` · ${me.billing.price} ₪ לחודש`}`) : null,
@@ -1312,6 +1324,7 @@ window.createSettings = function createSettings(ctx) {
     go,
     back() {
       if (!page) return false;
+      if (waLink) waLink.leave();
       // בתוך פנייה: חזרה לרשימת הפניות
       if (page === 'support' && supportOpen) {
         supportOpen = null;
@@ -1324,7 +1337,9 @@ window.createSettings = function createSettings(ctx) {
       ctx.render();
       return true;
     },
+    canLink,
     reset() {
+      if (waLink) waLink.leave();
       page = null;
       lists = { wa: null, tg: null };
       reportDraft = '';

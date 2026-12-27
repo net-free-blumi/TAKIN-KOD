@@ -37,7 +37,7 @@ export class AppError extends Error {
   }
 }
 
-export function createDriverAuth({ store, canUseApp, isBotOnline, sendCode, onError, now = Date.now }) {
+export function createDriverAuth({ store, canUseApp, isBotOnline, sendCode, onError, now = Date.now, codeInSelfChat = () => false }) {
   const challenges = new Map();
   const windows = new Map();
   const lastRequest = new Map();
@@ -81,7 +81,7 @@ export function createDriverAuth({ store, canUseApp, isBotOnline, sendCode, onEr
         .then(() => sendCode(phone, code))
         .catch((err) => onError(err));
     }
-    return { challengeId, resendIn: LIMITS.resendAfter / 1000 };
+    return { challengeId, resendIn: LIMITS.resendAfter / 1000, ...(codeInSelfChat() ? { selfChat: true } : {}) };
   }
 
   function verifyCode(challengeId, rawCode, deviceName) {

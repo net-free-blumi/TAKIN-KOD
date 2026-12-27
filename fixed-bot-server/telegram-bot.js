@@ -351,5 +351,17 @@ export async function sendRideViaBot(driverPhone, rideData) {
   }
 }
 
+// הודעת טקסט פשוטה לנהג שחיבר את הבוט
+export async function sendTextViaBot(driverPhone, text) {
+  const link = links[deps.cleanPhone?.(driverPhone)];
+  if (!isTelegramBotEnabled() || !link?.chatId) return false;
+  try {
+    await call("sendMessage", { chat_id: link.chatId, text, disable_web_page_preview: true });
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
 // לשימוש בבדיקות בלבד
 export const __test = { handleUpdate, setToken: (t, u) => { token = t; botUsername = u; running = true; }, links: () => links, signPhone };
