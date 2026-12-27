@@ -865,7 +865,7 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
     const list = body.messages.length
       ? body.messages.map((m) => h('div', { className: m.me ? 'bubble out' : 'bubble in' },
         m.me ? null : h('div', { className: 'bubble-name' }, m.name || 'חבר בקבוצה'),
-        h('div', { className: 'bubble-text' }, m.text),
+        h('div', { className: 'bubble-text' }, links.nodes(m.text)),
         h('div', { className: 'bubble-meta' }, clock(m.at))))
       : [h('p', { className: 'bubble-system' }, 'עוד אין הודעות. הן נאספות מהרגע שהבוט עלה, ונשמרות רק בזיכרון.')];
     const thread = h('div', { className: 'thread group-thread' }, list);
@@ -991,7 +991,7 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
           () => realRoute(ride), routing.has(ride.id) ? 'real-route busy' : 'real-route')
         : null,
       real && !real.exact && ride.pickup?.precision !== 'zone' ? h('p', { className: 'distance-note' }, 'עד מרכז השכונה. הכתובת המדויקת לא נמצאה') : null,
-      ride.manual ? null : opts.full ? h('p', { className: 'ride-text' }, plainText(ride.text)) : rideText(ride.text),
+      ride.manual ? null : opts.full ? h('p', { className: 'ride-text' }, links.nodes(ride.text, plainText)) : rideText(ride.text),
       ride.note ? h('p', { className: 'note' }, ride.note) : null,
       ride.fee && (ride.status === 'got' || ride.status === 'done') ? h('p', { className: 'note fee-note' }, `✂️ ${log.feeText(ride)}`) : null,
       STATUS[ride.status] ? h('div', { className: `state ${ride.status}` }, ride.approvedAt && ride.status === 'got' ? '✅ הסדרן אישר לך' : STATUS[ride.status]) : null,
@@ -1192,11 +1192,13 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
   }
 
   // סימני הדגשה של טלגרם ווואטסאפ (**מודגש**, __נטוי__, ~~מחוק~~) לא מוצגים ככוכביות
+  // קישורים לחיצים. ההדגשה מוסרת רק מהטקסט, כדי שלא לשבור כתובת עם __
+  const links = window.createLinks({ h, native, openPhone: (phone, text) => chats.openPhone(phone, text) });
   const plainText = (text) => String(text || '').replace(/(\*\*|__|~~)(.+?)\1/g, '$2').replace(/\*\*|__/g, '');
 
   // טקסט מקוצר לפי ההגדרות. לחיצה פותחת את כולו
   function rideText(text) {
-    const el = h('p', { className: 'ride-text clamp' }, plainText(text));
+    const el = h('p', { className: 'ride-text clamp' }, links.nodes(text, plainText));
     el.onclick = () => el.classList.toggle('open');
     return el;
   }
@@ -1855,6 +1857,8 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
   const shared = {
     h, icon, button, toggle, segments, toast, sheet, closeSheet, native, api, secure, local, clock, device, savedMark,
     pref, setPref, applySize, render, load, layout, toggleSpeech, voiceHelp, speak, composeSpeech, rideCard,
+    linkText: (text) => links.nodes(text),
+    openLink: (url) => links.open(url),
     chatList: () => chats.list(),
     hiddenChats: () => chats.hiddenAlways(),
     hideChat: (id, name, on) => chats.hideAlways(id, name, on),

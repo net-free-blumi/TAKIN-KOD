@@ -787,6 +787,25 @@ test("צ'אט עם מספר מוסתר (@lid) מקבל את המספר האמי�
   }
 });
 
+test("קישור וואטסאפ: נפתח צ'אט עם המספר בלי לשלוח כלום, ומשם אפשר לכתוב", async () => {
+  const env = pairChats({});
+  try {
+    const phone = "972521112233";
+    const opened = await env.op("openPhone", { phone });
+    assert.equal(opened.status, 200);
+    assert.equal(opened.body.chat, `${phone}@s.whatsapp.net`);
+    const sync = await env.op("sync", { rev: 0, chat: opened.body.chat });
+    assert.equal(sync.body.chats.find((c) => c.id === opened.body.chat)?.phone, phone);
+    assert.deepEqual(sync.body.chat.messages, [], "שום הודעה לא נשלחה");
+    assert.equal((await env.op("openPhone", { phone })).body.chat, opened.body.chat, "אותו צ'אט");
+    for (const bad of ["", "0501234567", "123", "972521112233@g.us", null]) {
+      assert.equal((await env.op("openPhone", { phone: bad })).status, 400);
+    }
+  } finally {
+    env.done();
+  }
+});
+
 for (const [name, fn] of tests) {
   try {
     await fn();

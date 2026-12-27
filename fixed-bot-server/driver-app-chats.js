@@ -1060,6 +1060,21 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
       return { chat: id };
     },
 
+    // פתיחת צ'אט עם מספר מקישור וואטסאפ שהנהג לחץ עליו. רק נפתח: שום הודעה לא נשלחת
+    async openPhone({ device, args }) {
+      const phone = String(args.phone || "");
+      if (!/^[1-9]\d{8,14}$/.test(phone)) throw new AppError(400, "המספר בקישור לא תקין");
+      const d = data(device.phone);
+      const jid = `${phone}@s.whatsapp.net`;
+      const id = d.aliases[jid] || jid;
+      const chat = chatOf(d, id);
+      chat.at = now();
+      chat.opened = now();
+      trim(d);
+      changed(device.phone);
+      return { chat: id };
+    },
+
     // פתיחת צ'אט עם מי שביקש נסיעה שהנהג עצמו הפיץ
     async openPerson({ device, args }) {
       const contact = getPublishContact(device.phone, String(args.jobId || ""), Number(args.n));

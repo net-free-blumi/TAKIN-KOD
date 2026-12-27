@@ -417,7 +417,7 @@ window.createPublish = function createPublish(ctx) {
       h('div', { className: 'publish-head' },
         h('span', { className: `state ${label.cls}` }, label.text),
         h('span', { className: 'muted' }, `${job.listName} · ${ctx.clock(job.createdAt)}`)),
-      h('div', { className: 'ride-text clamp' }, job.text),
+      h('div', { className: 'ride-text clamp' }, ctx.linkText(job.text)),
       bar,
       h('div', { className: 'muted' }, info.join(' · ')),
       h('div', { className: 'actions' }, tools),

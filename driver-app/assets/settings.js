@@ -1086,7 +1086,7 @@ window.createSettings = function createSettings(ctx) {
       }
       const thread = h('div', { className: 'thread support-thread' }, open.messages.map((m) => h('div', { className: m.from === 'driver' ? 'bubble out' : 'bubble in' },
         m.from === 'driver' ? null : h('div', { className: 'bubble-name' }, 'המנהל'),
-        h('div', { className: 'bubble-text' }, m.text),
+        h('div', { className: 'bubble-text' }, ctx.linkText(m.text)),
         h('div', { className: 'bubble-meta' }, ctx.clock(m.at)))));
       return [
         h('p', { className: 'notice' }, `פנייה #${open.id} · ${STATUS_TEXT[open.status] || ''}`),
@@ -1123,6 +1123,10 @@ window.createSettings = function createSettings(ctx) {
 
   // מה חדש בגרסאות האחרונות. נכתב עם כל שחרור (וגם ב-public/app-version.json)
   const WHATS_NEW = [
+    ['2.5.1', [
+      '🔗 קישורים לחיצים: בנסיעות, בצ\'אטים ובהודעות של הקבוצה',
+      '💬 קישור לוואטסאפ נפתח ישר בצ\'אט שבאפליקציה',
+    ]],
     ['2.5.0', [
       ...(window.createWaLink ? ['🔗 חיבור הוואטסאפ ישר מהאפליקציה: מקבלים קוד, מדביקים בוואטסאפ, וזהו'] : []),
       '🚖 כשהבוט בוואטסאפ לא זמין האפליקציה ממשיכה לעבוד, ומופיעה הודעה קצרה במסך הראשי',
