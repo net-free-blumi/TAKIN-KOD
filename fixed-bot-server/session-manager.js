@@ -11,7 +11,6 @@ import makeWASocket, {
 } from "@whiskeysockets/baileys";
 import pino from "pino";
 import { installSignalSessionFix } from "./signal-session-fix.js";
-import { requestLinkCode, currentQr, handleRegRefresh } from "./pairing-fix.js";
 import { createKeyCache } from "./key-cache.js"; // לא NodeCache: חישוב הגודל שלו אכל את רוב המעבד
 import fs from "node:fs";
 import path from "node:path";
@@ -447,10 +446,19 @@ function retryLogger(bindings = {}) {
   };
 }
 
+// הקישור עצמו (קוד / ברקוד) רץ על Baileys 7.3, והחיבור השוטף נשאר על הגרסה הרגילה.
+// קישור בגרסה הרגילה (rc14) נכשל בטלפון ("קישור המכשיר נכשל"). אחרי pair-success וואטסאפ מבקש חיבור מחדש (515),
+// ואז נפתח סוקט רגיל עם אותם קבצים, כך שחיבורים קיימים לא מושפעים. נטען רק כשצריך קישור.
+let pairingLib = null;
+async function loadPairingLib() {
+  pairingLib ??= await import("baileys-pairing");
+}
+
 // יצירת סוקט אחידה לבוט הראשי ולנהגים עם KeepAlive עמיד למניעת ניתוקי סרק
 function buildSocket(version, state, { pairing = false } = {}) {
   const logger = pairing ? pairingLogger(retryLogger()) : retryLogger();
-  const sock = makeWASocket({
+  const connect = pairing ? pairingLib.default : makeWASocket;
+  const sock = connect({
     version,
     // צימוד: כל ברקוד חי 50 שניות (ברירת המחדל 20). כשהברקודים נגמרים וואטסאפ סוגר את החיבור והקוד מת,
     // וכך הקוד נשאר תקף כ-5 דקות במקום פחות מ-3 (נהג שמחפש את "מכשירים מקושרים" לא מספיק)
@@ -487,11 +495,11 @@ function buildSocket(version, state, { pairing = false } = {}) {
   fastSkipOldGroupBacklog(sock);
   if (pairing) {
     watchPairing(sock);
-    handleRegRefresh(sock, () => console.log(`🔄 [צימוד ${ilTime()}] וואטסאפ ביקש לרענן את הברקוד - מוצג ברקוד עם סוד חדש`));
+    const requestCode = sock.requestPairingCode;
     sock.requestPairingCode = async (phone) => {
       const requestedAt = Date.now();
       try {
-        return await requestLinkCode(sock, phone);
+        return await requestCode(phone);
       } catch (err) {
         if (sock.__pairingRefused?.at >= requestedAt) await assertPairingAccepted(sock, requestedAt); // הודעה ברורה בעברית
         throw err;
@@ -541,6 +549,13 @@ function watchPairing(sock) {
     sock.__pairingCodeEntered = Date.now();
     console.log(`📲 [צימוד ${ilTime()} ...${pairingWho(sock)}] הקוד הוזן בטלפון (${stage}) - משלים את הקישור`);
   });
+  // מה וואטסאפ שולח אחרי שהקוד הוזן (שמות בלבד, בלי תוכן): אם הקישור נכשל, כאן רואים באיזה שלב
+  ws.on("frame", (node) => {
+    if (!sock.__pairingCodeEntered || !node?.tag) return;
+    const inner = Array.isArray(node.content) ? node.content.map((x) => x?.tag).filter(Boolean).join(",") : "";
+    const { type, code } = node.attrs || {};
+    console.log(`🔎 [צימוד ${ilTime()} ...${pairingWho(sock)}] ${node.tag}${type ? ` type=${type}` : ""}${code ? ` code=${code}` : ""}${inner ? ` [${inner}]` : ""}`);
+  });
   ws.on("CB:iq,,pair-success", () => {
     console.log(`✅ [צימוד ${ilTime()} ...${pairingWho(sock)}] וואטסאפ אישר את הקישור (pair-success) - ממתין ל-515 וחיבור מחדש`);
   });
@@ -554,8 +569,7 @@ function watchPairing(sock) {
   });
 }
 
-// גרסת Baileys הנוכחית שולחת את בקשת הקוד בלי לחכות לתשובה, ולכן קוד שוואטסאפ סירב לו
-// (למשל יותר מדי בקשות) נשלח לנהג ולא יעבוד לעולם ("קישור המכשיר נכשל"). מחכים רגע לשגיאה.
+// קוד שוואטסאפ סירב לו (למשל יותר מדי בקשות) לא יעבוד לעולם. מחכים רגע לשגיאה, ומסבירים אותה בעברית.
 async function assertPairingAccepted(sock, requestedAt) {
   const open = () => !sock.ws || sock.ws.isOpen !== false;
   await waitFor(() => (sock.__pairingRefused?.at || 0) >= requestedAt || !open(), PAIRING_ACCEPT_WAIT_MS, 200);
@@ -713,6 +727,7 @@ export async function startMainBot(callbacks = {}, options = {}) {
     const version = await getWaVersion();
     console.log(`⏱️ [הבוט הראשי] טעינת מפתחות ${tAuth - tStart}ms, גרסת WhatsApp ${Date.now() - tAuth}ms - פותח חיבור`);
 
+    if (!paired) await loadPairingLib();
     const sock = buildSocket(version, state, { pairing: !paired });
     mainBotSock = sock;
     setMainState("connecting", { connected: false });
@@ -735,7 +750,7 @@ export async function startMainBot(callbacks = {}, options = {}) {
       if (mainBotSock !== sock) return;
 
       if (qr) {
-        setMainState(mainBotStatus.pairingCode ? "pairing_ready" : "qr_ready", { qr: currentQr(sock, qr), qrTimestamp: Date.now() });
+        setMainState(mainBotStatus.pairingCode ? "pairing_ready" : "qr_ready", { qr, qrTimestamp: Date.now() });
         onEvent?.("system", `הופק קוד QR לוואטסאפ ווב של הבוט הראשי (${botPhone})`);
       }
 
@@ -1124,7 +1139,9 @@ async function createDriverSocket(driverPhone, callbacks = {}) {
   if (!isPairedCreds(state.creds)) freshPairings.add(driverPhone);
   const version = await getWaVersion();
 
-  const sock = buildSocket(version, state, { pairing: !isPairedCreds(state.creds) });
+  const pairing = !isPairedCreds(state.creds);
+  if (pairing) await loadPairingLib();
+  const sock = buildSocket(version, state, { pairing });
 
   const sessionObj = {
     phone: driverPhone,
@@ -1147,7 +1164,7 @@ async function createDriverSocket(driverPhone, callbacks = {}) {
 
   sock.ev.on("connection.update", ({ connection, lastDisconnect, qr }) => {
     if (qr) {
-      sessionObj.qr = currentQr(sock, qr);
+      sessionObj.qr = qr;
       sessionObj.qrTimestamp = Date.now();
       sessionObj.status = "qr_ready";
       onStatusChange?.(driverPhone, sessionObj);
