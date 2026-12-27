@@ -19,7 +19,7 @@ final class Notifications {
     static final String ACTION_SOUND = "com.blumi.nahagim.SOUND";
     private static final android.os.Handler MAIN = new android.os.Handler(android.os.Looper.getMainLooper());
     private static final String OLD_STATUS = "status";
-    private static final String STATUS = "status_quiet";
+    static final String STATUS = "status_quiet";
     private static final String CHATS = "chats";
     private static final int CHAT_ID = 20;
     static final String EXTRA_RIDE = "ride";
@@ -97,15 +97,39 @@ final class Notifications {
     }
 
     static Notification status(Context context, boolean online) {
+        boolean muted = new Settings(context).soundMuted();
         Notification.Builder builder = base(context, STATUS,
                 online ? "מחובר, ממתין לנסיעות" : "מתחבר לשרת...",
-                "כך ההתראות מגיעות גם כשהאפליקציה סגורה")
+                muted ? "🔇 הקול מושתק. הנסיעות ממשיכות להגיע" : "כך ההתראות מגיעות גם כשהאפליקציה סגורה")
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setShowWhen(false)
                 .setCategory(Notification.CATEGORY_SERVICE);
+        PendingIntent stop = PendingIntent.getBroadcast(context, 0, new Intent(context, StopReceiver.class),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        builder.addAction(new Notification.Action.Builder(
+                Icon.createWithResource(context, R.drawable.ic_notify), "⏹️ עצירת חיפוש", stop).build());
+        builder.addAction(soundAction(context, muted, new Intent(context, SoundReceiver.class)
+                .setAction(ACTION_SOUND + ".status")));
         // No pop-up, sound or vibration: the new MIN channel ("status_quiet") has none
         return builder.build();
+    }
+
+    /** Mutes or brings back the ride sound without opening the app or stopping the search. */
+    private static Notification.Action soundAction(Context context, boolean muted, Intent intent) {
+        PendingIntent toggle = PendingIntent.getBroadcast(context, 1, intent.putExtra("mute", !muted),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        return new Notification.Action.Builder(
+                Icon.createWithResource(context, R.drawable.ic_notify), muted ? "🔊 החזר קול" : "🔇 השתק", toggle).build();
+    }
+
+    /**
+     * Whether the driver sees the constant "connected" line. Android does not let an app hide it by itself, only the
+     * driver can, in the phone's own screen for this channel. The search keeps running when it is hidden.
+     */
+    static boolean statusShown(Context context) {
+        NotificationChannel channel = context.getSystemService(NotificationManager.class).getNotificationChannel(STATUS);
+        return channel == null || channel.getImportance() != NotificationManager.IMPORTANCE_NONE;
     }
 
     static void updateStatus(Context context, boolean online) {
@@ -148,18 +172,13 @@ final class Notifications {
             // Opens the ride for a deliberate tap on "ת". Never sends by itself
             builder.setContentIntent(open).addAction(new Notification.Action.Builder(
                     Icon.createWithResource(context, R.drawable.ic_notify), "✋ לבקשת הנסיעה", open).build());
-            // Mute or bring back the ride sound without opening the app or stopping the search
             boolean muted = new Settings(context).soundMuted();
             Intent sound = new Intent(context, SoundReceiver.class)
                     .setAction(ACTION_SOUND + "." + id)
-                    .putExtra("mute", !muted)
                     .putExtra("id", id)
                     .putExtra("title", title)
                     .putExtra("text", text);
-            PendingIntent toggle = PendingIntent.getBroadcast(context, 1, sound,
-                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-            builder.addAction(new Notification.Action.Builder(
-                    Icon.createWithResource(context, R.drawable.ic_notify), muted ? "🔊 החזר קול" : "🔇 השתק", toggle).build());
+            builder.addAction(soundAction(context, muted, sound));
         }
         Notification notification = builder
                 .setStyle(new Notification.BigTextStyle().bigText(text))
