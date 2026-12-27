@@ -1069,6 +1069,76 @@ try {
     check("אתר: כיבוי החיוב", b.ok && b.settings.enabled === false);
   }
 
+  // ---------- הבוט הראשי מנותק: האפליקציה ממשיכה לעבוד ----------
+  {
+    const G = "120363000000000001@g.us";
+    const FIXES = bot.BUG_REPORT_GROUP_JID;
+    const toFixes = (from) => driverOut.slice(from).filter((m) => m.jid === FIXES);
+    const realMain = globalThis.__main;
+    await api("/billing/settings", { enabled: true });
+    globalThis.__mainUp = false;
+    globalThis.__main = { user: realMain.user, async sendMessage() { throw new Error("Connection Closed"); }, async relayMessage() { throw new Error("Connection Closed"); } };
+    mark = out.length;
+
+    let appToken = "";
+    const app = async (method, route, body) => {
+      const res = await fetch(`http://127.0.0.1:${port}/api/app${route}`, {
+        method,
+        headers: { "Content-Type": "application/json", ...(appToken ? { Authorization: `Bearer ${appToken}` } : {}) },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      return { status: res.status, ...(await res.json()) };
+    };
+
+    let from = driverOut.length;
+    const asked = await app("POST", "/auth/request", { phone: "0500000002" });
+    await sleep(250);
+    const mine = driverOut.slice(from);
+    const code = mine.at(-1)?.content.text;
+    check("בלי הבוט: קוד הכניסה מגיע מהוואטסאפ של הנהג לעצמו בלבד", asked.challengeId && /^\d{6}$/.test(code || "") && mine.every((m) => m.jid === `${DRIVER}@s.whatsapp.net`), JSON.stringify({ asked, mine }));
+    appToken = (await app("POST", "/auth/verify", { challengeId: asked.challengeId, code, device: "test" })).token || "";
+    check("בלי הבוט: כניסה לאפליקציה", Boolean(appToken));
+    const me = await app("GET", "/me");
+    check("בלי הבוט: מסך הבית, והוואטסאפ של הנהג מקושר", me.status === 200 && me.whatsappLinked === true, JSON.stringify(me).slice(0, 200));
+
+    const found = await app("POST", "/search", { command: "פנוי בב" });
+    check("בלי הבוט: הפעלת חיפוש", found.status === 200 && found.search?.active, JSON.stringify(found).slice(0, 200));
+    await bot.__handle(last(), { messages: [{
+      key: { remoteJid: G, id: "OFF1", fromMe: false, participant: "972544440009@s.whatsapp.net" },
+      pushName: "סדרן", messageTimestamp: Math.floor(Date.now() / 1000), message: { conversation: "בב חיפה 390\nרבי עקיבא להדר" },
+    }] }, { isMainBot: false, driverPhone: DRIVER });
+    await sleep(300);
+    const ride = (await app("GET", "/rides")).rides?.find((x) => /390/.test(x.text));
+    check("בלי הבוט: הנסיעה מגיעה לאפליקציה", Boolean(ride));
+    from = driverOut.length;
+    const claimed = await app("POST", "/rides/claim", { id: ride?.id });
+    await sleep(200);
+    check("בלי הבוט: ת מהאפליקציה נשלח בקבוצה", claimed.status === 200 && driverOut.slice(from).some((m) => m.jid === G), JSON.stringify(claimed).slice(0, 300));
+    const stopped = await app("POST", "/search/stop", {});
+    check("בלי הבוט: עצירת חיפוש", stopped.status === 200 && !stopped.search?.active);
+
+    from = driverOut.length;
+    const reported = await app("POST", "/report", { text: "בדיקה בלי הבוט" });
+    check("בלי הבוט: דיווח מגיע לקבוצת התיקונים", reported.status === 200 && toFixes(from).length === 1, JSON.stringify(reported));
+    from = driverOut.length;
+    const asked2 = await app("POST", "/support", { text: "שאלה בלי הבוט" });
+    check("בלי הבוט: פנייה למנהל מגיעה לקבוצת התיקונים", asked2.status === 200 && asked2.delivered && toFixes(from).some((m) => /שאלה בלי הבוט/.test(m.content.text)), JSON.stringify(asked2).slice(0, 200));
+    from = driverOut.length;
+    const paid = await app("POST", "/billing/paid", {});
+    check("בלי הבוט: שילמתי מגיע לקבוצת התיקונים", paid.status === 200 && toFixes(from).some((m) => /תשלום לאישור/.test(m.content.text)), JSON.stringify(paid).slice(0, 200));
+
+    // נהג שלא חבר בקבוצה נדחה, ועוברים לבא בתור
+    let refusedSends = 0;
+    const stranger = { async sendMessage() { refusedSends++; throw new Error("forbidden"); } };
+    from = driverOut.length;
+    check("התראה: מי שלא חבר בקבוצה נדחה, והבא בתור שולח", (await bot.sendBugReportToGroup(stranger, "בדיקה")) && refusedSends === 1 && toFixes(from).length === 1);
+    check("בלי הבוט: שום דבר לא נשלח דרכו", out.length === mark);
+
+    globalThis.__main = realMain;
+    globalThis.__mainUp = true;
+    await api("/billing/settings", { enabled: false });
+  }
+
   // ---------- ניתוק מהטלפון ----------
   mark = out.length;
   last().ev.emit("connection.update", { connection: "close", lastDisconnect: { error: { output: { statusCode: 401 } } } });

@@ -827,17 +827,36 @@ export async function sendBugReportToGroup(sock, reportText) {
     }
   }
 
-  // 2. גיבוי: ניסיון דרך הסוקט הנוכחי
-  if (sock && sock !== mainSock) {
+  // 2. גיבוי: הסוקט הנוכחי, ואז כל נהג מחובר עד שאחד מצליח.
+  // מי שלא חבר בקבוצה נדחה ("forbidden"), ולכן קודם מי שרשום כחבר בה
+  const members = groupMetadataCache.get(BUG_REPORT_GROUP_JID)?.participants || [];
+  const isMember = (phone) => members.some((p) => [p.id, p.jid, p.phoneNumber].some((j) => cleanPhone(String(j || "").split("@")[0].split(":")[0]) === phone));
+  const drivers = getHealthConnections().drivers
+    .filter((d) => d.connected)
+    .sort((x, y) => Number(isMember(cleanPhone(y.phone))) - Number(isMember(cleanPhone(x.phone))));
+  const backups = new Set([sock, ...drivers.map((d) => getDriverSession(d.phone)?.sock)].filter((s) => s && s !== mainSock));
+  for (const backup of backups) {
+    let timer;
     try {
-      await sock.sendMessage(BUG_REPORT_GROUP_JID, { text: reportText });
+      await Promise.race([
+        backup.sendMessage(BUG_REPORT_GROUP_JID, { text: reportText }),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("timeout")), 20000); }),
+      ]);
       return true;
     } catch (e) {
       console.log("סוקט מקומי לא הצליח לשלוח לקבוצת הבאגים:", e.message);
+    } finally {
+      clearTimeout(timer);
     }
   }
 
   return false;
+}
+
+// הוואטסאפ של הנהג עצמו, כשהוא מחובר. כשהבוט הראשי מנותק, מה שהאפליקציה צריכה נשלח דרכו לצ'אט של הנהג עם עצמו
+function ownDriverSock(phone) {
+  const session = getDriverSession(phone);
+  return session?.status === "connected" ? session.sock || null : null;
 }
 
 // עריכות הודעה בוואטסאפ מגיעות כהודעה חדשה. זוכרים אילו הודעות כבר נשלחו לכל נהג (שעתיים)
@@ -3481,7 +3500,10 @@ const support = createSupport({
   notifyAdmin: async (t, message) => {
     const sock = getMainBotSock();
     recordEvent("support", `פנייה #${t.id} מ-${t.phone}: ${message.text.slice(0, 60)}`);
-    if (!sock || !getMainBotStatus().connected) return null;
+    if (!sock || !getMainBotStatus().connected) {
+      const text = supportAdminText(t, message).split("\n\n↩️")[0];
+      return (await sendBugReportToGroup(null, `${text}\n\n_הבוט מנותק, אפשר לענות מהאתר._`)) ? "sent" : null;
+    }
     const sent = await sock.sendMessage(adminJid(), { text: supportAdminText(t, message) });
     return sent?.key?.id || "sent";
   },
@@ -3830,7 +3852,10 @@ function claimAdminCard(claim) {
 // "שילמתי" מהאפליקציה: הודעה למנהל
 async function notifyAdminOfClaim(claim, forwardMsg = null) {
   const sock = getMainBotSock();
-  if (!sock || !getMainBotStatus().connected) return false;
+  if (!sock || !getMainBotStatus().connected) {
+    // הבוט מנותק: הבקשה מגיעה לקבוצת התיקונים דרך נהג מחובר, והאישור נעשה באתר
+    return await sendBugReportToGroup(null, `${claimAdminCard(claim).text}\n\n_הבוט מנותק, אפשר לאשר מהאתר._`);
+  }
   const jid = adminJid();
   if (forwardMsg) {
     try {
@@ -4470,7 +4495,9 @@ const driverApp = createDriverApp({
     const user = (data.approvedUsers || []).find((u) => cleanPhone(u.phone) === phone);
     return { name: user?.name || "נהג", whatsappLinked: isDriverSessionConnected(phone) };
   },
-  isBotOnline: () => Boolean(getMainBotSock() && getMainBotStatus().connected),
+  // גם בלי הבוט הראשי אפשר להיכנס: הקוד נשלח מהוואטסאפ של הנהג עצמו.
+  // לא בודקים כאן את המספר המבוקש, כדי שהתשובה לא תגלה מי רשום
+  isBotOnline: () => Boolean(getMainBotSock() && getMainBotStatus().connected) || getHealthConnections().drivers.some((d) => d.connected),
   // הסדרן אישר ("ק" או מספר של לקוח): גם הודעה בבוט, לא רק באפליקציה
   onApproved: async (phone, ride) => {
     const route = ride.spoken || (ride.from ? `${ride.from} ← ${ride.to}` : "");
@@ -4480,10 +4507,12 @@ const driverApp = createDriverApp({
   },
   // ישירות למספר שהוקלד, בלי מיפוי LID שעלול להפנות למישהו אחר
   sendCode: async (phone, code) => {
-    const sock = getMainBotSock();
+    const viaMain = Boolean(getMainBotSock() && getMainBotStatus().connected);
+    const sock = viaMain ? getMainBotSock() : ownDriverSock(phone);
+    if (!sock) throw new Error("קוד הכניסה לא נשלח: הבוט הראשי מנותק, והוואטסאפ של הנהג לא מקושר");
     const jid = `${phone}@s.whatsapp.net`;
     try {
-      await sendCard(sock, jid, ui.appLoginCodeCard(code));
+      await sendCard(sock, jid, ui.appLoginCodeCard(code), viaMain ? {} : { variant: "off" });
     } catch (e) {
       console.log(`⚠️ [אפליקציה] הודעת ההסבר לקוד הכניסה נכשלה: ${e?.message}`);
     }
@@ -4506,8 +4535,14 @@ const driverApp = createDriverApp({
   // מדריך הטלגרם עם הקישור האישי לבוט, ישירות למספר של הנהג
   sendTelegramGuide: async (phone) => {
     const sock = getMainBotSock();
-    if (!sock || !getMainBotStatus().connected) return false;
-    await sendDriverScreen(sock, `${phone}@s.whatsapp.net`, phone, "telegram");
+    const jid = `${phone}@s.whatsapp.net`;
+    if (sock && getMainBotStatus().connected) {
+      await sendDriverScreen(sock, jid, phone, "telegram");
+      return true;
+    }
+    const own = ownDriverSock(phone);
+    if (!own) return false;
+    await sendCard(own, jid, DRIVER_SCREENS.telegram(getScreenContext(phone)), { variant: "off" });
     return true;
   },
   // דיווח מהאפליקציה: לקבוצת התיקונים, ואם לא הצליח, למנהל
@@ -4823,13 +4858,13 @@ const dashboardRuntime = {
 // ניטור עומס השרת וחיבורים: הודעה לקבוצת התיקונים רק כשמשהו חריג באמת (לא יותר מפעם ב-6 שעות לכל סוג)
 const health = createHealthMonitor({
   // דרך הבוט הראשי, ואם הוא מנותק - דרך חשבון של נהג מחובר (אחרת התראה על ניתוק הבוט הראשי לא הייתה מגיעה)
-  send: (text) => {
-    const backup = getHealthConnections().drivers.find((d) => d.connected);
-    return sendBugReportToGroup(backup ? getDriverSession(backup.phone)?.sock : null, text);
-  },
+  send: (text) => sendBugReportToGroup(null, text),
+  stateFile: path.join(__dirname, "driver-app-data", "health-state.json"),
   getConnections: () => getHealthConnections(),
   onAbnormal: (kind, text) => {
     if (kind === "load") recordError("server_overload", new Error("השרת עמוס בצורה חריגה 10 דקות ברציפות"), { report: text.replace(/\*/g, "") });
+    // הניתוק של הבוט הראשי מופיע גם ביומן הבאגים באתר
+    if (kind === "down:main") recordError("main_bot_down", new Error("הבוט הראשי מנותק מוואטסאפ חצי שעה או יותר"), { report: text.replace(/\*/g, "") });
   },
 });
 dashboardRuntime.health = health;
@@ -4875,9 +4910,8 @@ setTimeout(async () => {
     const err = new Error(`עדכון ${String(info.bad).slice(0, 7)} גרם לקריסה - השרת חזר אוטומטית לגרסה ${String(info.good).slice(0, 7)}`);
     err.stack = String(info.log || "");
     recordError("auto_rollback", err, { badCommit: info.bad, goodCommit: info.good, statusAfterUpdate: info.status });
-    const backup = getHealthConnections().drivers.find((d) => d.connected);
     await sendBugReportToGroup(
-      backup ? getDriverSession(backup.phone)?.sock : null,
+      null,
       `↩️ *עדכון גרם לקריסה - השרת חזר לבד לגרסה הקודמת*
 
 עדכון פגום: ${String(info.bad).slice(0, 7)}
