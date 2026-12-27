@@ -277,7 +277,8 @@ const claimKey = (info, phone) => `${info.twinOf || info.msgId}|${cleanPhone(pho
 
 // מחזיר הודעה אם אסור לשלוח שוב, או null אם הנעילה נתפסה
 function beginClaim(info, phone) {
-  if (info.claimed && cleanPhone(info.claimedBy) === cleanPhone(phone)) {
+  const first = (info.twinOf && sentAlertsCache.get(info.twinOf)) || info;
+  if ([info, first].some((i) => i.claimed && cleanPhone(i.claimedBy) === cleanPhone(phone))) {
     return "✋ בקשת התפיסה על הנסיעה הזו כבר נשלחה, לא שלחתי שוב.";
   }
   const key = claimKey(info, phone);
@@ -296,7 +297,8 @@ function markClaimed(info, phone) {
   persistAlertsCacheNow();
 }
 
-const twinAlertId = (alertId) => `twin-${alertId}`;
+// קצר: וואטסאפ חותך מזהה של כפתור ל-50 תווים, והמזהה של ההתראה עצמה הוא 40
+const twinAlertId = (alertId) => `2-${alertId}`;
 
 // הנסיעה האחרונה שהנהג ביקש, לתשובה "קיבלתי" שהוקלדה בלי כפתור
 function latestClaimedAlertId(phone) {
@@ -1235,7 +1237,25 @@ function mergeSource(driverPhone, ref, twin) {
     group: twin.rideData.groupName,
     driver: driverPhone,
   });
+  announceSecondSource(driverPhone, first, id).catch((err) => recordError("second_source", err, { driverPhone }));
   return true;
+}
+
+// בוואטסאפ אי אפשר להוסיף כפתור להתראה שכבר נשלחה. לכן הודעה קצרה שמצטטת אותה, עם שתי דרכי התפיסה.
+// "ת" בציטוט להודעה הזו מבקש דרך המקור השני
+async function announceSecondSource(driverPhone, first, twinId) {
+  const sock = getMainBotStatus().connected ? getMainBotSock() : null;
+  const jid = getDestinationJid(driverPhone);
+  // ההתראה הראשונה לא הגיעה לוואטסאפ (רק לטלגרם או לאפליקציה): אין על מה להוסיף
+  if (!sock || !jid || /^(?:tg|app)-/.test(first.msgId)) return;
+  const text = first.rideData?.cleanedText || first.rawText || "נסיעה";
+  const quoted = { key: { remoteJid: jid, id: first.msgId, fromMe: true }, message: { conversation: text } };
+  const sent = await sendCard(sock, jid, ui.secondSourceCard({ text, firstId: first.msgId, twinId, firstIsTelegram: Boolean(first.isTelegram) }), { quoted });
+  const twin = sentAlertsCache.get(twinId);
+  if (sent?.key?.id && twin) {
+    sentAlertsCache.set(sent.key.id, twin);
+    persistAlertsCacheSoon();
+  }
 }
 
 // ref של נסיעה שכבר הגיעה מהמקור האחר, ועוד לא אוחדה

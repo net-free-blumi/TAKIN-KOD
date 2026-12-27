@@ -79,7 +79,7 @@ globalThis.__fakeBuild = (state) => {
       await sleep(40); // שליחה אמיתית לוקחת זמן - כאן נוצר המרוץ של לחיצה כפולה
       if (globalThis.__driverSendFails) throw new Error("send failed");
       driverOut.push({ jid, content, quoted: opts?.quoted });
-      return { key: { id: "D" }, message: {} };
+      return { key: { id: globalThis.__uniqueIds ? `D${driverOut.length}` : "D" }, message: {} };
     },
     async relayMessage() {},
     async requestPairingCode(phone) {
@@ -1247,7 +1247,8 @@ try {
         ...(ticket ? { replyMarkup: { rows: [{ buttons: [{ text: "בקשת הנסיעה", url: `https://t.me/prod_drivebot?start=t-${ticket}-tgtg11` }] }] } } : {}),
       });
       const waText = (text, ticket) => `${text}\n*ווצאפ* ☚ wa.me/972552732722?text=ת+${ticket}+gd66wp\n*טלגרם* ☚ t.me/prod_drivebot?start=t-${ticket}-gd66wp`;
-      const alertsSince = (n) => out.slice(n).filter((m) => m.jid.startsWith(DRIVER) && /שמש/.test(m.text)).length;
+      const alertsSince = (n) => out.slice(n).filter((m) => m.jid.startsWith(DRIVER) && /שמש/.test(m.text) && !/הגיעה גם/.test(m.text)).length;
+      const secondSince = (n) => out.slice(n).filter((m) => m.jid.startsWith(DRIVER) && /הגיעה גם/.test(m.text));
       const newest = async () => (await app("GET", "/rides")).rides[0];
 
       let n = out.length;
@@ -1258,12 +1259,14 @@ try {
       check("גם וגם: טלגרם ואז וואטסאפ, התראה אחת", alertsSince(n) === 1, textOf(out.slice(n)));
       check("גם וגם: לנסיעה שני מקורות ושני קישורים", both.source === "telegram" && both.also?.source === "whatsapp" && /908172129-tgtg11/.test(both.claimLink) && /908172129\+gd66wp/.test(both.also.claimLink), JSON.stringify(both));
       check("גם וגם: בלי מזהים פנימיים באפליקציה", !("alertId" in both.also) && !("chatJid" in both.also));
+      let second = secondSince(n);
+      check("גם וגם בוואטסאפ: הודעה אחת עם שני כפתורים", second.length === 1 && /גם בוואטסאפ/.test(second[0].text) && second[0].buttons.map((b) => b.p.display_text).join("|") === "🟢 ת בוואטסאפ|✈️ ת בטלגרם", JSON.stringify(second));
       const tgBefore = tgCalls;
       let sentFrom = driverOut.length;
       let claimed = await app("POST", "/rides/claim", { id: both.id, source: "whatsapp" });
       check("גם וגם: תפיסה בוואטסאפ יוצאת רק לבוט של דרייבוט", claimed.ok && driverOut.length === sentFrom + 1 && driverOut.at(-1).jid === "972552732722@s.whatsapp.net" && /908172129/.test(driverOut.at(-1).content.text) && tgCalls === tgBefore, JSON.stringify([claimed, driverOut.slice(sentFrom)]));
       check("גם וגם: אחרי הבקשה המקור שנבחר הוא הראשי", claimed.ride?.source === "whatsapp" && claimed.ride.also.source === "telegram" && claimed.ride.status === "requested", JSON.stringify(claimed));
-      const twins = [...bot.__alerts.values()].filter((v) => /שמש בב 210/.test(v.rawText));
+      const twins = [...new Set(bot.__alerts.values())].filter((v) => /שמש בב 210/.test(v.rawText));
       check("גם וגם: שתי הדרכים נעולות אחרי בקשה", twins.length === 2 && twins.every((v) => v.claimed), String(twins.length));
 
       n = out.length;
@@ -1282,6 +1285,37 @@ try {
       both = await newest();
       check("גם וגם: הגיעו באותו רגע", alertsSince(n) === 1 && new Set([both.source, both.also?.source]).size === 2 && Boolean(both.also), JSON.stringify(both));
 
+      // תפיסה מתוך ההודעה בוואטסאפ, בכל אחד מהכפתורים, ובהקלדה עם ציטוט
+      const both4 = async (price, ticket) => {
+        n = out.length;
+        await fromTelegram(`שמש בב ${price}\nנחל ערוגות`, ticket);
+        await ride(`WABOTH${price}`, waText(`שמש בב ${price}\nנחל ערוגות`, ticket));
+        await sleep(150);
+        return secondSince(n)[0];
+      };
+      second = await both4(310, "908173101");
+      sentFrom = driverOut.length;
+      let calls = tgCalls;
+      await tap(DRIVER, second.buttons[0].p.id);
+      check("גם וגם בוואטסאפ: הכפתור הירוק מבקש רק בוואטסאפ", driverOut.length === sentFrom + 1 && /908173101/.test(driverOut.at(-1).content.text) && tgCalls === calls && (await newest()).source === "whatsapp" && (await newest()).status === "requested");
+      const again = textOf(await tap(DRIVER, second.buttons[1].p.id));
+      check("גם וגם בוואטסאפ: לחיצה על השני אחר כך לא שולחת שוב", /כבר נשלחה/.test(again) && tgCalls === calls && driverOut.length === sentFrom + 1, again);
+      second = await both4(320, "908173202");
+      sentFrom = driverOut.length;
+      calls = tgCalls;
+      await tap(DRIVER, second.buttons[1].p.id);
+      check("גם וגם בוואטסאפ: הכפתור הכחול מבקש רק בטלגרם", tgCalls === calls + 1 && driverOut.length === sentFrom && (await newest()).source === "telegram");
+      second = await both4(330, "908173303");
+      sentFrom = driverOut.length;
+      calls = tgCalls;
+      await receive(DRIVER, { extendedTextMessage: { text: "ת", contextInfo: { stanzaId: second.id, participant: "972500000099@s.whatsapp.net" } } });
+      check("גם וגם בוואטסאפ: ת בציטוט להודעה = המקור השני", driverOut.length === sentFrom + 1 && tgCalls === calls);
+      globalThis.__mainUp = false;
+      globalThis.__uniqueIds = true;
+      check("גם וגם בוואטסאפ: כשהבוט הראשי מנותק אין הודעה, ובאפליקציה יש", !(await both4(340, "908173404")) && Boolean((await newest()).also));
+      globalThis.__mainUp = true;
+      globalThis.__uniqueIds = false;
+
       n = out.length;
       await fromTelegram("שמש בב 240\nנחל שורק", "908172666");
       await ride("BOTH4", waText("שמש בב 250\nנחל שורק", "908172666"));
@@ -1293,7 +1327,7 @@ try {
       await fromTelegram("שמש בב 260\nנחל רביבים", "908172777");
       await ride("BOTH5", waText("שמש בב 260\nנחל רביבים", "908172777"));
       await sleep(150);
-      check("גם וגם: כבוי = כל אחת בנפרד", alertsSince(n) === 2 && !(await newest()).also, textOf(out.slice(n)));
+      check("גם וגם: כבוי = כל אחת בנפרד", alertsSince(n) === 2 && !secondSince(n).length && !(await newest()).also, textOf(out.slice(n)));
       await app("POST", "/filters", { mergeSources: true });
       um.stopUserSearch(DRIVER);
       globalThis.__mainUp = false;
