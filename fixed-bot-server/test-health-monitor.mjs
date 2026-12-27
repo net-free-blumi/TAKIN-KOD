@@ -1,8 +1,11 @@
 // התראת עומס חריג / ניתוק ארוך לקבוצת התיקונים: רק כשבאמת חריג, ולא יותר מפעם ב-6 שעות
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { createHealthMonitor, classifySample } from "./health-monitor.js";
 
 let bad = 0;
-const check = (cond, label) => { if (!cond) { bad++; console.log("❌", label); } else console.log("✅", label); };
+const check = (cond, label, extra = "") => { if (!cond) { bad++; console.log("❌", label, extra); } else console.log("✅", label); };
 
 let t = 1_000_000;
 const sent = [];
@@ -40,25 +43,86 @@ next = { ...next, cpuPct: 10, lagMs: 5 };
 await run(25);
 check(sent.length === 2 && sent[1].includes("חזר לתקין"), "כשחוזר לתקין - הודעת 'חזר לתקין' אחת");
 
-// ניתוק נהג: 10 דקות - כלום, 16 דקות - התראה, חזרה - הודעה
-conns = { ...conns, drivers: [{ phone: "972500000001", connected: false, paired: true, status: "disconnected" }] };
-await run(20);
-check(sent.length === 2, "נהג מנותק 10 דקות - עדיין אין הודעה (שומר החיבורים מטפל)");
-await run(14);
-check(sent.length === 3 && sent[2].includes("972500000001"), "נהג מנותק 15+ דקות - הודעה לקבוצת התיקונים");
-conns = { ...conns, drivers: [{ phone: "972500000001", connected: true, paired: true }] };
-await run(1);
-check(sent.length === 4 && sent[3].includes("התחבר מחדש"), "הנהג חזר - הודעת חזרה");
+// ניתוק נהג: 20 דקות - כלום, חצי שעה - התראה אחת, חזרה יציבה - הודעה
+const D1 = { phone: "972500000001", connected: false, paired: true, status: "disconnected" };
+conns = { ...conns, drivers: [D1] };
+await run(40);
+check(sent.length === 2, "נהג מנותק 20 דקות - עדיין אין הודעה (שומר החיבורים מטפל)");
+await run(24);
+check(sent.length === 3 && sent[2].includes("972500000001"), "נהג מנותק חצי שעה - הודעה לקבוצת התיקונים");
+await run(120 * 10);
+check(sent.length === 3, "עוד 10 שעות של ניתוק - בלי הודעה נוספת");
+conns = { ...conns, drivers: [{ ...D1, connected: true }] };
+await run(2);
+check(sent.length === 3, "חזר לדקה - עוד לא מודיעים");
+await run(8);
+check(sent.length === 4 && sent[3].includes("חזר להיות מחובר"), "הנהג חזר ויציב - הודעת חזרה אחת");
 
 // נהג שלא מקושר (הסיר את עצמו) לא מתריע
 conns = { ...conns, drivers: [{ phone: "972500000002", connected: false, paired: false }] };
-await run(40);
+await run(80);
 check(sent.length === 4, "נהג שאינו מקושר - אין התראות");
+
+// ניתוקים קצרים שחוזרים לבד - שקט
+for (let i = 0; i < 10; i++) {
+  conns = { main: { connected: false, paired: true, status: "connecting" }, drivers: [] };
+  await run(10);
+  conns = { main: { connected: true, paired: true }, drivers: [] };
+  await run(10);
+}
+check(sent.length === 4, "ניתוקים של 5 דקות שחוזרים לבד - אין הודעות");
 
 // הבוט הראשי נותק מהטלפון: ההתראה אומרת לחבר מחדש, ולא שהוא מנסה לבד
 conns = { main: { connected: false, paired: true, status: "logged_out" }, drivers: [] };
-await run(34);
-check(sent.length === 5 && sent[4].includes("לחבר אותו מחדש מהאתר") && !sent[4].includes("ממשיך לנסות"), "בוט ראשי שנותק מהטלפון - התראה ברורה");
+await run(64);
+check(sent.length === 5 && sent[4].includes("לחבר אותו מחדש מהאתר") && !sent[4].includes("ממשיך לנסות") && sent[4].includes("האפליקציה ממשיכה לעבוד"), "בוט ראשי שנותק מהטלפון - התראה ברורה");
+await run(120 * 24);
+check(sent.length === 6 && /יום/.test(sent[5]), "יום שלם של ניתוק - תזכורת אחת");
+
+// שליחה שנכשלת, הבהובים, הפעלה מחדש, כמה חיבורים יחד
+{
+  const stateFile = path.join(os.tmpdir(), `health-${process.pid}.json`);
+  let tt = 9_000_000;
+  let ok = false;
+  let tries = 0;
+  let got = [];
+  let c = { main: { connected: false, paired: false, status: "qr_expired" }, drivers: [] };
+  const make = () => createHealthMonitor({
+    send: async (x) => { tries++; if (ok) got.push(x); return ok; },
+    getConnections: () => c, now: () => tt, stateFile, disk: () => null,
+    sampler: () => ({ at: tt, cpuPct: 5, lagMs: 1, rssMB: 300, freeMemMB: 4000, load1: 0.1 }),
+  });
+  let m = make();
+  const go = async (n) => { for (let i = 0; i < n; i++) { tt += 30000; await m.tick(); } };
+  await go(82);
+  check(tries >= 2 && tries <= 3 && got.length === 0, "שליחה נכשלה - מנסים שוב כל 5 דקות", String(tries));
+  ok = true;
+  await go(12);
+  check(got.length === 1 && got[0].includes("הבוט הראשי"), "השליחה הצליחה בניסיון הבא, גם כשהקישור של הבוט נמחק - הודעה אחת");
+  m = make();
+  await go(100);
+  check(got.length === 1, "הפעלה מחדש באמצע ניתוק - לא מודיעים שוב");
+  c = { main: { connected: true, paired: true }, drivers: [] };
+  await go(10);
+  check(got.length === 2 && got[1].includes("חזר"), "חזרה אחרי הפעלה מחדש - הודעה אחת");
+
+  // מהבהב: דקה מחובר, 9 דקות מנותק
+  got = [];
+  for (let i = 0; i < 5; i++) {
+    c = { ...c, main: { connected: false, paired: true, status: "connecting" } };
+    await go(18);
+    c = { ...c, main: { connected: true, paired: true } };
+    await go(2);
+  }
+  check(got.length === 1, "חיבור שמהבהב ולא מתייצב - הודעה אחת", String(got.length));
+  await go(10);
+
+  got = [];
+  c = { main: { connected: true, paired: true }, drivers: [1, 2, 3].map((n) => ({ phone: `97250000000${n}`, connected: false, paired: true })) };
+  await go(70);
+  check(got.length === 1 && got[0].split("⚠️").length === 4, "שלושה נהגים שנפלו יחד - הודעה אחת");
+  fs.rmSync(stateFile, { force: true });
+}
 
 check(mon.snapshot().last && typeof mon.snapshot().last.cpuPct === "number", "תמונת מצב זמינה לאתר");
 

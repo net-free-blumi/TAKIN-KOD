@@ -3,10 +3,11 @@
 // כל 30 שניות נלקחת דגימה: מעבד (של הבוט), עיכוב בלולאת האירועים (= הבוט "תקוע"), זיכרון.
 // התראה נשלחת רק אם רוב הדגימות ב-10 הדקות האחרונות חריגות (קפיצה רגעית לא מתריעה),
 // ולא יותר מפעם ב-6 שעות לכל סוג. כשהמצב חוזר לתקין נשלחת הודעה קצרה אחת.
-// בנוסף: בוט ראשי או נהג מקושר שלא מחוברים 15 דקות ברציפות (למרות שומר החיבורים) - התראה.
+// בנוסף: בוט ראשי או נהג מקושר שמנותקים חצי שעה (למרות שומר החיבורים) - התראה אחת לכל ניתוק,
+// תזכורת פעם ביום אם זה נמשך, והודעה אחת כשחזר. נשמר בקובץ, כדי שהפעלה מחדש לא תאפס את הזמן ולא תשלח שוב.
 
 import os from "node:os";
-import { statfsSync, readFileSync } from "node:fs";
+import { statfsSync, readFileSync, writeFileSync } from "node:fs";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 
 export const LIMITS = {
@@ -18,7 +19,10 @@ export const LIMITS = {
 export const WINDOW_MS = 10 * 60 * 1000;
 export const BAD_RATIO = 0.8;
 export const COOLDOWN_MS = 6 * 60 * 60 * 1000;
-export const DISCONNECT_ALERT_MS = 15 * 60 * 1000;
+export const DISCONNECT_ALERT_MS = 30 * 60 * 1000;
+export const DISCONNECT_REMIND_MS = 24 * 60 * 60 * 1000;
+export const STABLE_MS = 3 * 60 * 1000;      // חיבור נחשב חזרה רק אחרי 3 דקות יציבות (שלא יתאפס בכל הבהוב)
+export const SEND_RETRY_MS = 5 * 60 * 1000;  // התראה שלא הצליחה להישלח: ניסיון נוסף
 // דיסק: כל נהג צובר עשרות אלפי קבצי מפתחות קטנים של וואטסאפ (אחד לכל איש קשר/חבר קבוצה).
 // מה שייגמר קודם הוא "מקומות הקבצים" (inodes) ולא הגיגה - לכן בודקים את שניהם
 export const DISK_LIMITS = { freeGB: 3, freeInodesPct: 15 };
@@ -56,16 +60,40 @@ export function classifySample(s, limits = LIMITS) {
   return why;
 }
 
+export function durationText(ms) {
+  const mins = Math.round(ms / 60000);
+  if (mins < 60) return `${mins} דקות`;
+  const hours = Math.round(mins / 60);
+  if (hours < 24) return hours === 1 ? "שעה" : hours === 2 ? "שעתיים" : `${hours} שעות`;
+  const days = Math.round(hours / 24);
+  return days === 1 ? "יום" : days === 2 ? "יומיים" : `${days} ימים`;
+}
+
 function avg(list, key) {
   return list.length ? list.reduce((n, x) => n + (x[key] || 0), 0) / list.length : 0;
 }
 
 // send(text) -> Promise<boolean>; getConnections() -> { main: {connected, paired}, drivers: [{phone, connected, paired, status}] }
-export function createHealthMonitor({ send, getConnections = () => null, onAbnormal = () => {}, now = () => Date.now(), sampler = null, disk = () => diskUsage() } = {}) {
+export function createHealthMonitor({ send, getConnections = () => null, onAbnormal = () => {}, now = () => Date.now(), sampler = null, disk = () => diskUsage(), stateFile = null } = {}) {
   const samples = [];
   const lastAlertAt = new Map(); // סוג -> זמן
   const alerting = new Set();    // סוגים שכרגע במצב התראה (לשליחת "חזר לתקין")
-  const downSince = new Map();   // main / phone -> מתי התחיל הניתוק
+  const down = new Map();        // main / phone -> { since, alertedAt, triedAt, noted, upAt }
+
+  if (stateFile) {
+    try {
+      for (const [key, d] of Object.entries(JSON.parse(readFileSync(stateFile, "utf8")))) {
+        if (Number.isFinite(d?.since)) down.set(key, { since: d.since, alertedAt: Number(d.alertedAt) || 0, noted: Boolean(d.noted) });
+      }
+    } catch (e) {} // אין קובץ עדיין
+  }
+  let savedState = "";
+  function saveState() {
+    if (!stateFile) return;
+    const text = JSON.stringify(Object.fromEntries([...down].map(([k, d]) => [k, { since: d.since, alertedAt: d.alertedAt || 0, noted: Boolean(d.noted) }])));
+    if (text === savedState) return;
+    try { writeFileSync(stateFile, text, "utf8"); savedState = text; } catch (e) {}
+  }
 
   let lag = null;
   try { lag = monitorEventLoopDelay({ resolution: 20 }); lag.enable(); } catch (e) {}
@@ -144,29 +172,52 @@ export function createHealthMonitor({ send, getConnections = () => null, onAbnor
     if (!c) return;
     const t = now();
     const entries = [];
-    if (c.main?.paired) entries.push({ key: "main", name: "הבוט הראשי", connected: c.main.connected, status: c.main.status });
-    for (const d of c.drivers || []) if (d.paired) entries.push({ key: d.phone, name: `נהג ${d.phone}`, connected: d.connected, status: d.status });
+    // הבוט הראשי אמור להיות מחובר תמיד, גם אם הקישור שלו נמחק באמצע חיבור מחדש
+    if (c.main) entries.push({ key: "main", name: "הבוט הראשי", connected: c.main.connected, needsLink: c.main.status === "logged_out" || !c.main.paired });
+    for (const d of c.drivers || []) if (d.paired) entries.push({ key: d.phone, name: `נהג ${d.phone}`, connected: d.connected, needsLink: d.status === "logged_out" });
+
+    const due = [];
+    const back = [];
     for (const e of entries) {
+      const d = down.get(e.key);
       if (e.connected) {
-        downSince.delete(e.key);
-        await recovered(`down:${e.key}`, `✅ ${e.name} התחבר מחדש לוואטסאפ`);
+        if (!d) continue;
+        d.upAt ??= t;
+        if (t - d.upAt < STABLE_MS) continue;
+        down.delete(e.key);
+        if (d.alertedAt) back.push(e);
         continue;
       }
-      if (!downSince.has(e.key)) downSince.set(e.key, t);
-      const mins = Math.round((t - downSince.get(e.key)) / 60000);
-      // נותק מהטלפון: מתריעים פעם אחת בלבד עד שיחובר מחדש (אין טעם לחזור כל 6 שעות)
-      if (e.status === "logged_out" && lastAlertAt.has(`down:${e.key}`)) continue;
-      if (t - downSince.get(e.key) >= DISCONNECT_ALERT_MS) {
-        await alertOnce(
-          `down:${e.key}`,
-          `⚠️ *${e.name} מנותק מוואטסאפ כבר ${mins} דקות*\n` +
-            (e.status === "logged_out"
-              ? "🔑 המכשיר נותק מהטלפון ולא יחזור לבד - צריך לחבר אותו מחדש מהאתר."
-              : `מצב: ${e.status || "מנותק"}\nשומר החיבורים ממשיך לנסות לחבר אוטומטית.`) +
-            connectionsLine()
-        );
-      }
+      if (!d) { down.set(e.key, { since: t, alertedAt: 0 }); continue; }
+      delete d.upAt;
+      if (t - d.since < DISCONNECT_ALERT_MS) continue;
+      if (d.alertedAt && t - d.alertedAt < DISCONNECT_REMIND_MS) continue;
+      if (d.triedAt && t - d.triedAt < SEND_RETRY_MS) continue;
+      due.push({ ...e, d });
     }
+
+    // כמה חיבורים שנפלו יחד = הודעה אחת
+    if (due.length) {
+      const lines = due.map((e) =>
+        `⚠️ *${e.name} מנותק מוואטסאפ כבר ${durationText(t - e.d.since)}*\n` +
+        (e.needsLink ? "🔑 לא יחזור לבד - צריך לחבר אותו מחדש מהאתר." : "השרת ממשיך לנסות לחבר אותו לבד.") +
+        (e.key === "main" ? "\n🚖 האפליקציה ממשיכה לעבוד. לא עובדים רק התפריטים והתשובות של הבוט בוואטסאפ." : ""));
+      const text = lines.join("\n\n") + connectionsLine();
+      for (const e of due) {
+        e.d.triedAt = t;
+        if (e.d.noted) continue;
+        e.d.noted = true;
+        try { onAbnormal(`down:${e.key}`, text); } catch (err) {}
+      }
+      let ok = false;
+      try { ok = Boolean(await send(text)); } catch (err) {}
+      // רק התראה שבאמת נשלחה נחשבת. אחרת מנסים שוב
+      if (ok) for (const e of due) e.d.alertedAt = t;
+    }
+    if (back.length) {
+      try { await send(back.map((e) => `✅ ${e.name} חזר להיות מחובר לוואטסאפ`).join("\n")); } catch (err) {}
+    }
+    saveState();
   }
 
   let lastDiskCheck = 0;
@@ -221,7 +272,7 @@ export function createHealthMonitor({ send, getConnections = () => null, onAbnor
         last: last && { cpuPct: Math.round(last.cpuPct), lagMs: Math.round(last.lagMs), rssMB: Math.round(last.rssMB), freeMemMB: Math.round(last.freeMemMB), load1: +last.load1.toFixed(2) },
         avg10m: recent.length ? { cpuPct: Math.round(avg(recent, "cpuPct")), lagMs: Math.round(avg(recent, "lagMs")), rssMB: Math.round(avg(recent, "rssMB")) } : null,
         peak1h: samples.length ? { cpuPct: Math.round(Math.max(...samples.map((s) => s.cpuPct))), lagMs: Math.round(Math.max(...samples.map((s) => s.lagMs))) } : null,
-        alerting: [...alerting],
+        alerting: [...alerting, ...[...down].filter(([, d]) => d.alertedAt).map(([key]) => `down:${key}`)],
         disk: disk(),
       };
     },
