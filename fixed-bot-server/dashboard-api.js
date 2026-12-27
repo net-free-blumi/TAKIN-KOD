@@ -8,7 +8,7 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync } from "
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createBroadcastMedia, MAX_FILES as MAX_BROADCAST_FILES } from "./broadcast-media.js";
-import { parseNearCommand, lastLocation, rememberLocation, sameNear } from "./near-search.js";
+import { parseNearCommand, lastLocation, liveOf, moveLive, rememberLocation, sameNear } from "./near-search.js";
 import { 
   loadUsersData, 
   getAdminSearchPhone,
@@ -1490,6 +1490,17 @@ export function startDashboard(runtime) {
     return { ok: true, success: true, message: `חיפוש הופעל: ${nextState.displayText} · ${NOTICE_TEXT[driverNotice]}`, driverNotice, search: nextState };
   }
 
+  // מיקום חדש מהאפליקציה, לחיפוש שזז עם הנהג. שקט: בלי הודעה לנהג ובלי רישום המיקום ביומן
+  function locateSearch(cleanP, point) {
+    const state = ctx?.getUserSearch?.(cleanP);
+    const live = liveOf(state);
+    if (!live) return { live: false };
+    const moved = moveLive(live, point);
+    if (!moved.search) return { live: true, used: false, reason: moved.reason, search: live };
+    ctx.setUserSearch(cleanP, { ...state, searches: state.searches.map((s) => (s === live ? moved.search : s)) });
+    return { live: true, used: true, search: moved.search };
+  }
+
   async function removeSearch(cleanP, id) {
     const before = ctx?.getUserSearch?.(cleanP);
     const searches = (before?.searches || []).filter((s) => s.id !== id);
@@ -1524,6 +1535,7 @@ export function startDashboard(runtime) {
   runtime.driverSearch = {
     get: (phone) => ctx?.getUserSearch?.(phone) || {},
     apply: applySearch,
+    locate: locateSearch,
     remove: removeSearch,
     stop: stopSearch,
   };

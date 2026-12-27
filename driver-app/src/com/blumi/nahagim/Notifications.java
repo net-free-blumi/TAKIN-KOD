@@ -11,6 +11,7 @@ import android.graphics.drawable.Icon;
 final class Notifications {
     static final int SERVICE_ID = 1;
     private static final int LOGIN_ID = 2;
+    private static final int LOCATION_ID = 3;
     private static final String RIDES = "rides";
     private static final String RIDES_SPOKEN = "rides_spoken";
     private static final String RIDES_QUIET = "rides_quiet";
@@ -230,6 +231,20 @@ final class Notifications {
         for (android.service.notification.StatusBarNotification shown : manager.getActiveNotifications()) {
             if (shown.getId() == CHAT_ID) manager.cancel(shown.getTag(), CHAT_ID);
         }
+    }
+
+    /** The search moves with the driver, but the phone has no location. Opening the app brings it back. */
+    static void locationLost(Context context) {
+        String text = "החיפוש שזז איתך צריך מיקום. פתח את האפליקציה, ובדוק שהמיקום בטלפון דלוק.";
+        context.getSystemService(NotificationManager.class).notify(LOCATION_ID,
+                base(context, RIDES, "📍 אין מיקום", text)
+                        .setStyle(new Notification.BigTextStyle().bigText(text))
+                        .setAutoCancel(true)
+                        .build());
+    }
+
+    static void locationFound(Context context) {
+        context.getSystemService(NotificationManager.class).cancel(LOCATION_ID);
     }
 
     static void dismiss(Context context, String id) {

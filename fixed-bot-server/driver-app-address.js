@@ -358,6 +358,35 @@ export function townPoints() {
   return { ...towns(), ...CITY_POINTS };
 }
 
+// נקודות הרחובות של כל עיר, לבדיקה אם הנהג בתוך העיר
+const outlineCache = new Map();
+function outline(city) {
+  if (!outlineCache.has(city)) {
+    const points = [];
+    for (const rec of Object.values(cityPoints(city).streets || {})) if (pt(rec.c)) points.push(rec.c);
+    outlineCache.set(city, points);
+  }
+  return outlineCache.get(city);
+}
+
+/**
+ * הערים שהנקודה בתוכן, הקרובה קודם: עד 700 מ' מרחוב של העיר. מרכז העיר לא מספיק, כי ירושלים למשל רחבה מ-10 ק"מ.
+ * עיר בלי רשימת רחובות: עד 2.5 ק"מ מהמרכז
+ */
+export function citiesAt({ lat, lng }) {
+  const kmLng = 111.32 * Math.cos((lat * Math.PI) / 180);
+  const km = (p) => Math.hypot((p[0] - lat) * 110.9, (p[1] - lng) * kmLng);
+  const found = [];
+  for (const [city, center] of Object.entries(CITY_POINTS)) {
+    const toCenter = km(center);
+    if (toCenter > 15) continue;
+    const points = outline(city);
+    const near = points.length ? points.reduce((min, p) => Math.min(min, km(p)), Infinity) : toCenter;
+    if (near <= (points.length ? 0.7 : 2.5)) found.push({ city, near, toCenter });
+  }
+  return found.sort((a, b) => a.near - b.near || a.toCenter - b.toCenter).map((c) => c.city);
+}
+
 export function cityPoint(city) {
   const p = CITY_POINTS[city] || towns()[city];
   return p ? { lat: p[0], lng: p[1], precision: "city", approx: true } : null;

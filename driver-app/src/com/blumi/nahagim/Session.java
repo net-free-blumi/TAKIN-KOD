@@ -62,6 +62,15 @@ final class Session {
         prefs.edit().putBoolean("searching", on).commit();
     }
 
+    /** A search that moves with the driver is active, so the location goes to the server. */
+    boolean live() {
+        return prefs.getBoolean("live", false);
+    }
+
+    void setLive(boolean on) {
+        prefs.edit().putBoolean("live", on).commit();
+    }
+
     /** The server's count of dispatcher approvals. */
     long apprSeq() {
         return prefs.getLong("apprSeq", 0);

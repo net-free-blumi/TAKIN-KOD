@@ -404,7 +404,7 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
       },
       {
         key: 'location', glyph: '📍', title: 'מיקום, למרחק עד הנסיעה',
-        why: 'מציג כמה רחוקה כל נסיעה, גם כשהאפליקציה סגורה ויש חיפוש פעיל. המיקום נשלח לשרת רק כשמחפשים סביבך, ולשירות מפות רק כשלוחצים "מרחק אמיתי".',
+        why: 'מציג כמה רחוקה כל נסיעה, גם כשהאפליקציה סגורה ויש חיפוש פעיל. המיקום נשלח לשרת רק כשמחפשים סביבך (ובחיפוש שזז איתך, כל עוד הוא פעיל), ולשירות מפות רק כשלוחצים "מרחק אמיתי".',
         done: info.location && info.locationAllowed, action: () => native.setLocation(true),
       },
       has('micAllowed') ? {
@@ -461,6 +461,7 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
   const searchKey = (s) => `${s.mode}|${s.origin}|${s.destination || ''}`;
 
   function searchLabel(s) {
+    if (s.live) return `📍 זז איתי · ${s.radiusKm || 5} ק"מ${s.place ? ` · עכשיו ב${s.place}` : ''}`;
     if (s.mode === 'near') return `📍 ${s.place || 'סביבי'} · ${s.radiusKm || 5} ק"מ`;
     if (s.mode === 'route' && s.destination) return `${s.origin} ← ${s.destination}`;
     if (s.mode === 'internal') return `${s.origin}, פנימי`;
@@ -543,7 +544,15 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
     return known ? searchLabel(known) : command.replace(/^פנוי /, '').replace(/ פנימי$/, ', פנימי');
   }
 
+  // "סביבי בזמן אמת 5": החיפוש זז עם הנהג, והטלפון שולח מיקום כל עוד הוא פעיל
+  const LIVE_COMMAND = /זמן אמת/;
+  const liveSearch = () => currentSearches().find((s) => s.live) || null;
+
   async function applySearch(command, add = false) {
+    if (LIVE_COMMAND.test(command)) {
+      if (!pref('liveOk', false)) return askLive(() => applySearch(command, add));
+      command = `סביבי בזמן אמת ${await locate()} ${/(\d+)\s*(?:ק|$)/.exec(command)?.[1] || 5}`;
+    }
     const result = await api('POST', add ? '/search/add' : '/search', { command });
     state.searchDraft = '';
     state.me.search = result.search;
@@ -599,7 +608,7 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
     render();
   }
 
-  // המיקום מהטלפון, נשלח לשרת רק עכשיו (לחיצה על "חפש סביבי"), מעוגל ל-1 מטר בערך
+  // המיקום מהטלפון, נשלח לשרת רק עכשיו (הפעלת חיפוש סביב הנהג), מעוגל ל-1 מטר בערך
   function currentPoint() {
     try {
       const raw = typeof native.here === 'function' ? native.here() : '';
@@ -610,7 +619,28 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
     }
   }
 
+  // לפני הפעם הראשונה: מה נשלח ומתי, כי המיקום נשלח גם כשהאפליקציה סגורה
+  function askLive(start) {
+    sheet(
+      h('h2', null, 'חיפוש שזז איתך'),
+      h('p', null, 'כל עוד החיפוש הזה פעיל, האפליקציה שולחת את המיקום שלך לשרת, גם כשהיא סגורה או שהמסך כבוי. כך הנסיעות מגיעות מהמקום שבו אתה נמצא.'),
+      h('p', null, 'השרת שומר רק את המיקום האחרון, בלי היסטוריה. כשהחיפוש נעצר, השליחה נעצרת.'),
+      h('p', { className: 'muted' }, 'זה צורך יותר סוללה, אז כדאי לחבר למטען ברכב.'),
+      button('מסכים, תתחיל', () => {
+        setPref('liveOk', true);
+        closeSheet();
+        return start();
+      }, 'primary wide'),
+      button('ביטול', closeSheet, 'link wide'));
+  }
+
   async function searchAroundMe(radius) {
+    const command = `סביב ${await locate()} ${radius}`;
+    return chooseSearch(command, `📍 ${radius} ק"מ סביבך`);
+  }
+
+  // המיקום מהטלפון: "lat,lng"
+  async function locate() {
     if (typeof native.here !== 'function') throw new Error('צריך לעדכן את האפליקציה. בינתיים כתוב: סביב חשמונאים 5');
     const info = device();
     if (!info.location || !info.locationAllowed) {
@@ -625,8 +655,7 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
       point = currentPoint();
     }
     if (!point) throw new Error('לא הצלחתי לאתר מיקום. בדוק שהמיקום בטלפון דלוק ונסה שוב.');
-    const command = `סביב ${point.lat.toFixed(5)},${point.lng.toFixed(5)} ${radius}`;
-    return chooseSearch(command, `📍 ${radius} ק"מ סביבך`);
+    return `${point.lat.toFixed(5)},${point.lng.toFixed(5)}`;
   }
 
   function cityPicker(title, choose) {
@@ -1347,6 +1376,9 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
     if (state.offline) add('אין חיבור לשרת. ייתכן שהמידע לא מעודכן.', 'נסה שוב', load);
     if (!info.alerts) add('ההתראות כבויות, ולכן אין גם הקראה.', 'הפעל התראות', () => { native.setAlerts(true); render(); });
     else if (!info.notifications) add('ההתראות חסומות בטלפון.', 'אפשר התראות', () => native.fixNotifications());
+    const lost = liveLost();
+    if (lost) add(`המיקום שלך לא התעדכן ${lost} דקות${lost >= 15 ? ', ולכן לא מגיעות נסיעות מהחיפוש שזז איתך' : ''}. בדוק שהמיקום בטלפון דלוק ושיש קליטה.`, 'אתר שוב', () => { native.setLocation(true); return load(); });
+    if (liveSearch() && info.locationPrecise === false) add('אישרת רק מיקום משוער, ולכן החיפוש שזז איתך יכול לטעות בכמה ק"מ.', 'אשר מיקום מדויק', () => native.setLocation(true));
     if (info.speech && info.muted) add('עוצמת המדיה על אפס, ולכן לא תשמע הקראה.');
     if (info.alerts && !info.battery) add('כדי שההתראות יגיעו כשהמסך כבוי, צריך לבטל את הגבלת הסוללה.', 'תקן עכשיו', () => native.fixBattery());
     if (state.me && !state.me.whatsappLinked && state.me.whatsappState !== 'reconnecting') {
@@ -1356,6 +1388,14 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
     // הבוט הראשי מנותק: האפליקציה עובדת, רק מול הבוט עצמו בוואטסאפ אין תשובות
     if (state.me?.botOnline === false) list.push(h('div', { className: 'banner info' }, h('p', null, 'הבוט בוואטסאפ לא זמין כרגע. כאן הכול ממשיך לעבוד: חיפושים, נסיעות ו"ת".')));
     return list;
+  }
+
+  // דקות מאז המיקום האחרון, אם עברו יותר מ-7. לפי שעון השרת, כי השעון בטלפון יכול לסטות
+  function liveLost() {
+    const live = liveSearch();
+    if (!live || !state.me.serverTime) return 0;
+    const minutes = Math.floor((state.me.serverTime - live.locatedAt) / 60000);
+    return minutes >= 7 ? minutes : 0;
   }
 
   function empty(title, text) {
@@ -1451,6 +1491,7 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
       const b = state.builder;
       const saved = savedSearches();
       const nearOk = Boolean(state.me?.features?.nearSearch);
+      const liveOk = Boolean(state.me?.features?.liveSearch && native.setLive);
       if (b.mode === 'near' && !nearOk) b.mode = 'city_all';
       const toMode = b.mode === 'to';
       const ready = toMode ? Boolean(b.destination) : b.origin && (b.mode !== 'route' || (b.destination && b.destination !== b.origin));
@@ -1471,7 +1512,9 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
         h('p', { className: 'muted' }, 'רדיוס'),
         segments(NEAR_RADII.map((r) => [r, `${r} ק"מ`]), radius, (r) => { b.radius = r; render(); }),
         h('p', { className: 'preview' }, `כל נסיעה שיוצאת עד ${radius} ק"מ ממך, לא משנה לאן.`),
-        button([icon('pin'), 'חפש סביבי'], () => searchAroundMe(radius), 'primary wide'),
+        liveOk ? button([icon('pin'), 'עקוב אחרי המיקום שלי'], () => chooseSearch(`סביבי בזמן אמת ${radius} ק"מ`, `📍 ${radius} ק"מ סביבך, זז איתך`), 'primary wide') : null,
+        liveOk ? h('p', { className: 'muted' }, 'החיפוש עובר איתך מעיר לעיר, בלי להפעיל אותו מחדש.') : null,
+        button([icon('pin'), liveOk ? 'רק סביב המקום שאני בו עכשיו' : 'חפש סביבי'], () => searchAroundMe(radius), liveOk ? 'wide' : 'primary wide'),
         button(`או סביב עיר${b.origin ? `: ${b.origin}` : ''}`, () => cityPicker('סביב איזו עיר?', (city) => {
           b.origin = city;
           const command = `סביב ${COMMAND_NAME[city] || city} ${radius}`;
@@ -1651,6 +1694,8 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
       reportedSearching = active;
       native.setSearching(active);
     }
+    // רק בחיפוש שזז עם הנהג הטלפון שולח מיקום
+    native.setLive?.(Boolean(liveSearch()));
   }
 
   function render() {

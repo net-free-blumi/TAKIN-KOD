@@ -17,18 +17,25 @@ import java.util.Set;
 
 import org.json.JSONObject;
 
-/** The driver's location. It stays on the phone; only "search around me" sends one point, when the driver taps it. */
+/**
+ * The driver's location. It stays on the phone, except for a search around the driver: one point when they tap
+ * "search around me", or a steady report (LiveLocation) while a search that moves with them is on.
+ */
 final class Locator {
     private static final long MAX_AGE_MS = 10 * 60 * 1000;
     // Updates come only after 100 m of movement. While we listen and none came, the driver is standing still,
     // so the last fix is still right. Without this the distance disappeared after 10 minutes parked
     private static final long STILL_MAX_AGE_MS = 60 * 60 * 1000;
+    // A search that moves with the driver: fixes keep coming also when parked, so an old fix really means "no location"
+    private static final long LIVE_EVERY_MS = 20000;
+    private static final float COARSE_M = 1000;
     private static final double ROAD_FACTOR = 1.3;
 
     private static Locator instance;
 
     private final Context context;
     private final Settings settings;
+    private final Session session;
     private final LocationManager manager;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Set<String> users = new HashSet<>(); // main thread only
@@ -62,12 +69,18 @@ final class Locator {
     private Locator(Context context) {
         this.context = context;
         settings = new Settings(context);
+        session = new Session(context);
         manager = context.getSystemService(LocationManager.class);
     }
 
     static boolean allowed(Context context) {
         return context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
                 || context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    /** Android lets the driver allow only an approximate location, a few km wide. */
+    static boolean precise(Context context) {
+        return context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
     }
 
     boolean active() {
@@ -92,11 +105,12 @@ final class Locator {
                 return;
             }
             if (users.isEmpty()) return;
+            boolean live = session.live();
             for (String provider : new String[] {LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER}) {
                 try {
                     if (!manager.getAllProviders().contains(provider)) continue;
                     accept(manager.getLastKnownLocation(provider));
-                    manager.requestLocationUpdates(provider, 30000, 100, listener, Looper.getMainLooper());
+                    manager.requestLocationUpdates(provider, live ? LIVE_EVERY_MS : 30000, live ? 0 : 100, listener, Looper.getMainLooper());
                     listening = true;
                 } catch (SecurityException | IllegalArgumentException e) {
                     Log.w("Locator", "provider unavailable: " + provider); // approximate permission has no GPS
@@ -109,6 +123,9 @@ final class Locator {
         if (location == null || ageMs(location) > MAX_AGE_MS) return;
         Location previous = last;
         boolean hadNone = previous == null || ageMs(previous) > maxAge();
+        // A far cell tower must not replace a good recent fix
+        if (session.live() && previous != null && ageMs(previous) < 5 * 60 * 1000
+                && location.hasAccuracy() && location.getAccuracy() > COARSE_M) return;
         boolean better = previous == null
                 || ageMs(previous) > 60000
                 || !previous.hasAccuracy()
@@ -122,7 +139,7 @@ final class Locator {
         return listening ? STILL_MAX_AGE_MS : MAX_AGE_MS;
     }
 
-    private static long ageMs(Location location) {
+    static long ageMs(Location location) {
         return SystemClock.elapsedRealtime() - location.getElapsedRealtimeNanos() / 1000000;
     }
 
@@ -141,6 +158,12 @@ final class Locator {
     /** The current location, or null when unknown or too old. */
     Location here() {
         return current();
+    }
+
+    /** The last fix if it was measured within maxAgeMs, otherwise null. */
+    Location fresh(long maxAgeMs) {
+        Location location = last;
+        return location == null || !active() || ageMs(location) > maxAgeMs ? null : location;
     }
 
     /** Estimated road distance, or -1 when the location or pickup is unknown. */

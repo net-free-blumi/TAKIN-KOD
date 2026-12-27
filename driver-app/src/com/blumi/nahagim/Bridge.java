@@ -26,7 +26,7 @@ final class Bridge {
     private final ChatLink chats;
     // every key the page saves must be here, or it is silently not saved (the "קיבלת" window came back on every refresh)
     private static final String PREFS = "saved|last|size|compact|theme|showKm|showEta|askBusy|logRange|colors|density|lines"
-            + "|approvalSeen|updateSkipped|hiddenChats|contactsDismissed|replies|usage|setupDone|tgKeys|prefsOwner|prefsFresh";
+            + "|approvalSeen|updateSkipped|hiddenChats|contactsDismissed|replies|usage|setupDone|tgKeys|prefsOwner|prefsFresh|liveOk";
 
     Bridge(MainActivity activity) {
         this.activity = activity;
@@ -304,6 +304,14 @@ final class Bridge {
         if (km >= 0 && km <= 300) settings.setMaxKm(km);
     }
 
+    /** A search that moves with the driver is on: the service sends the location to the server until it stops. */
+    @JavascriptInterface
+    public void setLive(boolean on) {
+        if (on == session.live()) return;
+        session.setLive(on);
+        Locator.get(activity).update();
+    }
+
     /** "lat,lng" of the current location, or "" when unknown. Read only when the driver taps "search around me". */
     @JavascriptInterface
     public String here() {
@@ -343,6 +351,7 @@ final class Bridge {
                 .put("chatKey", !session.chatKey().isEmpty())
                 .put("location", settings.location())
                 .put("locationAllowed", Locator.allowed(activity))
+                .put("locationPrecise", Locator.precise(activity))
                 .put("maxKm", settings.maxKm())
                 .put("speechVolume", settings.speechVolume())
                 .put("alertMinutes", settings.alertMinutes())

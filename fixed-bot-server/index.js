@@ -140,7 +140,7 @@ import {
 import { startTelegramBot, getBotLinkStatus, getTelegramBotInfo, sendTextViaBot } from "./telegram-bot.js";
 import { runBroadcast, runStatus } from "./broadcast-media.js";
 import { claimLinkOf, claimPageOf, describeRoute, oldAppOpens } from "./driver-app-route.js";
-import { parseNearCommand, lastLocation, rememberLocation } from "./near-search.js";
+import { createLiveWatch, parseNearCommand, lastLocation, rememberLocation } from "./near-search.js";
 import { CONFIRM_RE } from "./driver-app-secure.js";
 import { waButtons } from "./driver-app-chats.js";
 import { createDriverApp } from "./driver-app.js";
@@ -1622,6 +1622,7 @@ function describeMode(state) {
   if (state.mode === "city_all" || state.mode === "reduce") return `נסיעות בתוך ומחוץ ל-${state.origin}`;
   if (state.mode === "route") return `רק נסיעות מ-${state.origin} ל-${state.destination}`;
   if (state.mode === "to") return `כל נסיעה ל-${state.destination}, לא משנה מאיפה`;
+  if (state.mode === "near" && state.live) return `כל נסיעה שהאיסוף שלה עד ${state.radiusKm} ק"מ מהמקום שבו אתה נמצא, לכל יעד`;
   if (state.mode === "near") return `כל נסיעה שהאיסוף שלה עד ${state.radiusKm} ק"מ מ${state.place}, לכל יעד`;
   return `נסיעות מ-${state.origin}`;
 }
@@ -3785,6 +3786,15 @@ setInterval(() => {
     recordError("usage_sample", err);
   }
 }, 60 * 1000).unref?.();
+// חיפוש שזז עם הנהג, והטלפון הפסיק לשלוח מיקום: בלי הודעה הנהג היה מחכה לנסיעות שלא יגיעו
+const lostLocations = createLiveWatch();
+export async function checkLiveLocations(now = Date.now()) {
+  for (const { phone } of lostLocations(getAllUserSearches(), now)) {
+    recordEvent("command", `חיפוש בזמן אמת בלי מיקום עדכני: ${phone}`);
+    await sendToDriver(phone, ui.liveLocationLostCard()).catch(() => null);
+  }
+}
+setInterval(() => checkLiveLocations().catch((err) => recordError("live_location", err)), 60 * 1000).unref?.();
 const driverName = (phone) => {
   const p = cleanPhone(phone);
   return (loadUsersData().approvedUsers || []).find((u) => cleanPhone(u.phone) === p)?.name || "נהג";

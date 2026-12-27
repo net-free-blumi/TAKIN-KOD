@@ -14,6 +14,8 @@ import android.util.Log;
 import java.net.HttpURLConnection;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -30,6 +32,7 @@ public final class PushService extends Service {
 
     private final Object retrySignal = new Object();
     private final ExecutorService chatWorker = Executors.newSingleThreadExecutor();
+    private final ScheduledExecutorService locationWorker = Executors.newSingleThreadScheduledExecutor();
     private static volatile boolean alive;
     private volatile boolean running;
     private volatile HttpURLConnection current;
@@ -90,6 +93,14 @@ public final class PushService extends Service {
 
         running = true;
         startWorker();
+        LiveLocation live = new LiveLocation(this);
+        locationWorker.scheduleWithFixedDelay(() -> {
+            try {
+                live.tick();
+            } catch (RuntimeException e) {
+                Log.w(TAG, "location report failed", e); // an exception here would stop every later report
+            }
+        }, 2000, LiveLocation.TICK_MS, TimeUnit.MILLISECONDS);
         Speech.get(this).check(); // so the first ride is not waiting for the voice engine
     }
 
@@ -172,6 +183,11 @@ public final class PushService extends Service {
                 newChatMessages(session, response.body.optJSONObject("chat"));
                 approvals(session, response.body);
                 publishing(session, response.body);
+                boolean live = response.body.optBoolean("live", false);
+                if (live != session.live()) { // started or stopped elsewhere (WhatsApp, the site, the nightly stop)
+                    session.setLive(live);
+                    Locator.get(this).update();
+                }
                 if (!response.body.optBoolean("searching", true)) {
                     // Busy, or the nightly stop: sleep until the driver searches again in the app
                     session.setSearching(false);
@@ -335,6 +351,7 @@ public final class PushService extends Service {
         alive = false;
         running = false;
         chatWorker.shutdownNow();
+        locationWorker.shutdownNow();
         Locator.get(this).use("service", false);
         abortRequest();
         worker.interrupt();
