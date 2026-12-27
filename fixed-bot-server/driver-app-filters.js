@@ -21,6 +21,8 @@ export const DEFAULT_FILTERS = Object.freeze({
   claimText: "תן",
   // חסימת הודעה חוזרת: אותה נסיעה שוב בתוך כמה דקות לא נשלחת שוב
   dedupeMinutes: 5,
+  // אותה נסיעה בטלגרם ובוואטסאפ: נסיעה אחת עם שתי דרכי תפיסה. false = כל מקור מגיע בנפרד
+  mergeSources: true,
 });
 
 export const DEDUPE_CHOICES = [2, 5, 10, 15, 30];
@@ -108,7 +110,7 @@ export function parseFilters(body, current) {
   }
   if (has("minPrice")) number("minPrice", 5000);
   if (has("maxAheadMin")) number("maxAheadMin", 720);
-  for (const key of ["requirePrice", "hideChildSeat", "hideReceipt"]) {
+  for (const key of ["requirePrice", "hideChildSeat", "hideReceipt", "mergeSources"]) {
     if (!has(key)) continue;
     if (typeof body[key] !== "boolean") throw new FilterError("ההגדרה לא תקינה");
     next[key] = body[key];

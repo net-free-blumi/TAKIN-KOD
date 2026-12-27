@@ -295,7 +295,7 @@ html.density-roomy .actions > button { min-height: 56px; }
 .guide li { margin-bottom: 6px; }
 /* colours the driver can change */
 :root { --btn-main: var(--taxi); --btn-main-text: #18222f; --btn-second: var(--bg); --btn-second-text: var(--ink);
-  --btn-tools: var(--muted); --btn-tools-text: var(--muted); --tg: #229ed9; --tg-text: #ffffff; }
+  --btn-tools: var(--muted); --btn-tools-text: var(--muted); --tg: #229ed9; --tg-text: #ffffff; --wa: #1f7a5c; }
 button.primary { background: var(--btn-main); border-color: var(--btn-main); color: var(--btn-main-text); }
 .actions > button:not(.primary):not(.more) { background: var(--btn-second); color: var(--btn-second-text); }
 .tools button { color: var(--btn-tools); }
@@ -304,6 +304,23 @@ button.primary { background: var(--btn-main); border-color: var(--btn-main); col
   display: inline-block; margin-bottom: 6px; padding: 2px 10px; border-radius: 10px;
   background: var(--tg); color: var(--tg-text); font-size: .82rem; font-weight: bold;
 }
+/* the same ride from WhatsApp and Telegram: two colours, two claim buttons */
+.ride.both {
+  border: 3px solid transparent;
+  background: linear-gradient(var(--bg), var(--bg)) padding-box, linear-gradient(to left, var(--wa) 50%, var(--tg) 50%) border-box;
+}
+.ride.both.full { border: 0; background: none; }
+.source-both { display: flex; margin-bottom: 6px; }
+.source-both .source-tag { margin: 0; border-radius: 0 10px 10px 0; }
+.source-both .source-tag + .source-tag { border-radius: 10px 0 0 10px; }
+.source-tag.wa { background: var(--wa); color: #fff; }
+.actions.both + .actions { margin-top: 8px; }
+.actions.both > button.claim-side { display: flex; align-items: center; justify-content: center; gap: 6px; border: 0; }
+.actions.both > button.claim-side.wa { background: var(--wa); color: #fff; }
+.actions.both > button.claim-side.tg { background: var(--tg); color: var(--tg-text); }
+.claim-side b { font-size: 1.2rem; }
+.claim-side small { font-size: .9rem; }
+.also-text { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--dash); }
 .color-preview { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
 .color-preview button { min-height: 44px; }
 .color-preview .second { background: var(--btn-second); color: var(--btn-second-text); }

@@ -936,9 +936,38 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
       pick || drop ? h('div', { className: 'route-sub' }, [pick, drop].filter(Boolean).join('   ')) : null);
   }
 
+  // נסיעה שהגיעה גם מטלגרם וגם מוואטסאפ: ride.also הוא המקור השני. כאן היא נראית כמו נסיעה רגילה מהמקור הזה,
+  // ו-claimSource אומר לשרת דרך איפה לבקש
+  const sourceOf = (ride, source) => ({ ...ride, ...(ride.source === source ? {} : ride.also), id: ride.id, claimSource: source });
+  const claimOf = (ride) => {
+    if (!ride.claimLink && !ride.claimPage) return claim(ride);
+    return ride.claimVia === 'server' ? claimViaServer(ride) : claimByLink(ride);
+  };
+
+  // שני כפתורי "ת", אחד לכל מקור, בצבע שלו. "לפרטי" ושעון רק כשיש מקור שאפשר לכתוב בו חופשי
+  function bothActions(ride, more) {
+    const text = state.me?.filters?.claimText;
+    const word = text && text !== 'תן' ? text : 'ת';
+    const sides = [sourceOf(ride, 'whatsapp'), sourceOf(ride, 'telegram')];
+    const big = sides.map((side) => {
+      const wa = side.claimSource === 'whatsapp';
+      return button([h('b', null, word), h('small', null, wa ? 'בוואטסאפ' : 'בטלגרם')], () => claimOf(side), `claim-side ${wa ? 'wa' : 'tg'}`,
+        `${word} ${wa ? 'בוואטסאפ' : 'בטלגרם'}`);
+    });
+    const plain = sides.find((side) => !side.claimLink && !side.claimPage);
+    const direct = plain && !plain.groupOnly && !plain.requestOnly;
+    return [h('div', { className: 'actions both' }, big, plain ? null : more),
+      plain ? h('div', { className: 'actions' },
+        direct ? button('לפרטי', () => claim(plain, { privateOnly: true })) : null,
+        button(direct ? icon('timer') : [icon('timer'), ' זמן הגעה'], () => claimSheet(plain), direct ? 'timer' : '', 'זמן הגעה או טקסט חופשי'), more) : null];
+  }
+
   function rideCard(ride, opts = {}) {
     const actions = [];
-    if (ride.status === 'new' && ride.canClaim && (ride.claimLink || ride.claimPage)) {
+    const both = Boolean(ride.also) && ride.status === 'new' && ride.canClaim;
+    if (both) {
+      // הכפתורים בשורות משלהם (bothActions)
+    } else if (ride.status === 'new' && ride.canClaim && (ride.claimLink || ride.claimPage)) {
       // תופסים רק דרך הקישור או הכפתור של התחנה: כפתור אחד, בלי "לפרטי" ובלי זמן הגעה.
       // השרת לוחץ בעצמו כשהוא יכול (כפתור בטלגרם, דרייבוט בוואטסאפ). אחרת הקישור נפתח בטלפון
       actions.push(button('ת', () => (ride.claimVia === 'server' ? claimViaServer(ride) : claimByLink(ride)), 'primary main', 'תפיסה דרך הקישור'));
@@ -989,15 +1018,19 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
     const customer = chats.customerFor(ride);
     const at = ride.status === 'new' ? age(ride.at) : clock(ride.doneAt || ride.requestedAt || ride.at);
     // במצב צפוף שורת הכלים נפתחת בכפתור, כדי שייכנסו יותר נסיעות
-    const folded = !opts.full && pref('density', 'compact') === 'compact' && actions.length > 0;
+    const folded = !opts.full && pref('density', 'compact') === 'compact' && (both || actions.length > 0);
     const tools = rideTools(ride, tool, live, checked, folded, opts.full);
+    const moreButton = folded ? button(icon('more'), () => tools.classList.toggle('show'), 'more', 'עוד פעולות') : null;
 
     const telegram = ride.source === 'telegram';
-    const card = h('article', { className: `ride${opts.full ? ' full' : ''}${telegram ? ' tg' : ''}` },
-      telegram ? h('div', { className: 'source-tag' }, '✈️ טלגרם') : null,
+    const card = h('article', { className: `ride${opts.full ? ' full' : ''}${ride.also ? ' both' : telegram ? ' tg' : ''}` },
+      ride.also
+        ? h('div', { className: 'source-both' }, h('span', { className: 'source-tag wa' }, '🟢 וואטסאפ'), h('span', { className: 'source-tag' }, '✈️ טלגרם'))
+        : telegram ? h('div', { className: 'source-tag' }, '✈️ טלגרם') : null,
       h('div', { className: 'top' },
         button([`${ride.favorite ? '⭐ ' : ''}${dispatcherName(ride) ? `${ride.group} · ${dispatcherName(ride)}` : ride.group}`, savedName(ride) ? savedMark() : null], () => groupSheet(ride), 'group group-link', `הקבוצה ${ride.group}`),
         h('span', { className: ride.status === 'new' && Date.now() - ride.at < 120000 ? 'age fresh' : 'age' }, at)),
+      ride.also ? h('div', { className: 'top' }, button(`גם ב: ${ride.also.group || (ride.also.source === 'telegram' ? 'טלגרם' : 'וואטסאפ')}`, () => groupSheet(sourceOf(ride, ride.also.source)), 'group group-link')) : null,
       head || route || price
         ? h('div', { className: 'headline' },
           head || h('div', { className: 'route' }, route),
@@ -1021,14 +1054,16 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
         : null,
       real && !real.exact && ride.pickup?.precision !== 'zone' ? h('p', { className: 'distance-note' }, 'עד מרכז השכונה. הכתובת המדויקת לא נמצאה') : null,
       ride.manual ? null : opts.full ? h('p', { className: 'ride-text' }, links.nodes(ride.text, plainText)) : rideText(ride.text),
+      opts.full && ride.also?.text && sameText(ride.also.text) !== sameText(ride.text)
+        ? h('div', { className: 'also-text' }, h('p', { className: 'muted' }, `הנוסח ב${ride.also.source === 'telegram' ? 'טלגרם' : 'וואטסאפ'}:`), h('p', { className: 'ride-text' }, links.nodes(ride.also.text, plainText)))
+        : null,
       ride.note ? h('p', { className: 'note' }, ride.note) : null,
       ride.fee && (ride.status === 'got' || ride.status === 'done') ? h('p', { className: 'note fee-note' }, `✂️ ${log.feeText(ride)}`) : null,
       STATUS[ride.status] ? h('div', { className: `state ${ride.status}` }, ride.approvedAt && ride.status === 'got' ? '✅ הסדרן אישר לך' : STATUS[ride.status]) : null,
       customer ? button([icon('phone'), h('span', null, `חייג ללקוח ${customer}`)], () => native.dial(customer), 'call') : null,
       opts.full ? rideDetails(ride) : null,
       ride.status === 'new' && !ride.canClaim ? h('p', { className: 'muted' }, 'עבר הזמן לבקש את הנסיעה') : null,
-      actions.length ? h('div', { className: 'actions' }, actions, folded
-        ? button(icon('more'), (event) => tools.classList.toggle('show'), 'more', 'עוד פעולות') : null) : null,
+      both ? bothActions(ride, moreButton) : actions.length ? h('div', { className: 'actions' }, actions, moreButton) : null,
       tools);
     if (!opts.full) {
       card.onclick = (event) => {
@@ -1050,6 +1085,7 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
       rows.push(row('סדרן', name || 'לא ידוע', savedName(ride) ? savedMark() : null));
       rows.push(row('טלפון', ride.contact ? h('strong', { className: 'detail-phone' }, local(String(ride.contact))) : 'אין מספר בנסיעה'));
       rows.push(row('קבוצה', `${ride.group || '—'}${ride.source === 'telegram' ? ' (טלגרם)' : ''}`));
+      if (ride.also) rows.push(row(`גם ב${ride.also.source === 'telegram' ? 'טלגרם' : 'וואטסאפ'}`, ride.also.group || '—'));
       rows.push(row('פורסמה', fullClock(ride.at)));
       if (ride.requestedAt) rows.push(row('ביקשתי', fullClock(ride.requestedAt)));
       if (ride.approvedAt) rows.push(row('הסדרן אישר', fullClock(ride.approvedAt)));
@@ -1223,6 +1259,8 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
   // סימני הדגשה של טלגרם ווואטסאפ (**מודגש**, __נטוי__, ~~מחוק~~) לא מוצגים ככוכביות
   // קישורים לחיצים. ההדגשה מוסרת רק מהטקסט, כדי שלא לשבור כתובת עם __
   const links = window.createLinks({ h, native, openPhone: (phone, text) => chats.openPhone(phone, text) });
+  // להשוואת הנוסח של שני המקורות: בלי שורות הקישור ("טלגרם ☚ ...") שתמיד שונות
+  const sameText = (text) => plainText(text).split('\n').filter((l) => !/☚|https?:|t\.me\/|wa\.me\//.test(l)).join(' ').replace(/\s+/g, ' ').trim();
   const plainText = (text) => String(text || '').replace(/(\*\*|__|~~)(.+?)\1/g, '$2').replace(/\*\*|__/g, '');
 
   // טקסט מקוצר לפי ההגדרות. לחיצה פותחת את כולו
@@ -1237,7 +1275,7 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
     busyRides.add(ride.id);
     try {
       native.stopSpeaking();
-      await api('POST', '/rides/claim', { id: ride.id, privateOnly: Boolean(options.privateOnly), ...options });
+      await api('POST', '/rides/claim', { id: ride.id, privateOnly: Boolean(options.privateOnly), ...options, source: ride.claimSource });
       closeSheet();
       native.dismiss(ride.id);
       toast('הבקשה נשלחה. היא ב"הנסיעות שלי".');
@@ -1265,7 +1303,7 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
     try {
       native.stopSpeaking();
       native.openClaimLink(ride.claimLink || ride.claimPage);
-      await api('POST', '/rides/claim', { id: ride.id, viaLink: true });
+      await api('POST', '/rides/claim', { id: ride.id, viaLink: true, source: ride.claimSource });
       closeSheet();
       native.dismiss(ride.id);
       toast('נפתח הקישור לתפיסה. הנסיעה ב"הנסיעות שלי".');

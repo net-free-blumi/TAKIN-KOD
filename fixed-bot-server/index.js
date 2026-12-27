@@ -272,7 +272,8 @@ function persistAlertsCacheSoon() {
 // ==========================================
 const claimsInFlight = new Set();
 const PRIVATE_CLAIM_WORDS = new Set(["ת לפרטי", "ת בפרטי", "תן לפרטי", "תן בפרטי"]);
-const claimKey = (info, phone) => `${info.msgId}|${cleanPhone(phone)}`;
+// נסיעה מאוחדת (טלגרם + וואטסאפ): שתי הדרכים חולקות נעילה אחת, כדי שלא תצא בקשה כפולה
+const claimKey = (info, phone) => `${info.twinOf || info.msgId}|${cleanPhone(phone)}`;
 
 // מחזיר הודעה אם אסור לשלוח שוב, או null אם הנעילה נתפסה
 function beginClaim(info, phone) {
@@ -289,9 +290,13 @@ function markClaimed(info, phone) {
   info.claimed = true;
   info.claimedBy = cleanPhone(phone);
   info.claimedAt = Date.now();
+  const twin = sentAlertsCache.get(info.twinOf || twinAlertId(info.msgId));
+  if (twin) Object.assign(twin, { claimed: true, claimedBy: info.claimedBy });
   driverApp.markRequested(info.claimedBy, info.msgId);
   persistAlertsCacheNow();
 }
+
+const twinAlertId = (alertId) => `twin-${alertId}`;
 
 // הנסיעה האחרונה שהנהג ביקש, לתשובה "קיבלתי" שהוקלדה בלי כפתור
 function latestClaimedAlertId(phone) {
@@ -336,6 +341,7 @@ export function getLiveRides(driverPhone = null) {
   const MAX_RADAR_AGE_MS = 25 * 60 * 1000; // 25 דקות מקסימום לרדאר חי
 
   for (const [id, info] of entries) {
+    if (info.twinOf) continue; // המקור השני של נסיעה שכבר ברשימה
     if (clean && info.driverPhone && cleanPhone(info.driverPhone) !== clean) {
       continue;
     }
@@ -688,6 +694,8 @@ export function simulateLiveRide(simulated = {}) {
 
 const deduper = createDeduper(findPlaces, {
   windowMs: DEDUPE_MINUTES * 60 * 1000,
+  // הנהג כיבה את האיחוד: טלגרם ווואטסאפ לא נבדקים זה מול זה
+  mergeFor: (scope) => driverApp.mergesSources(scope),
   windowFor: (scope) => {
     const minutes = driverApp.dedupeMinutesOf(String(scope || "").replace(/^tg_/, ""));
     return minutes ? minutes * 60 * 1000 : null;
@@ -1067,7 +1075,7 @@ export function getLatestAlertForDriver(driverPhone, maxAgeMs = 5 * 60 * 1000) {
   let latest = null;
   const now = Date.now();
   for (const info of sentAlertsCache.values()) {
-    if (cleanPhone(info.driverPhone) === clean) {
+    if (!info.twinOf && cleanPhone(info.driverPhone) === clean) {
       if (now - (info.sentAt || 0) <= maxAgeMs) {
         if (!latest || info.sentAt > latest.sentAt) {
           latest = info;
@@ -1167,7 +1175,11 @@ async function deliverRideAlert(driverSock, driverPhone, rideData, originalMsg) 
     result = await deliverToMessengers(driverSock, driverPhone, rideData, originalMsg);
     return result;
   } finally {
-    if (appRide) driverApp.linkAlert(appRide, result?.alertId || cacheAppOnlyAlert(appRide, rideData, originalMsg));
+    if (appRide) {
+      const alertId = result?.alertId || cacheAppOnlyAlert(appRide, rideData, originalMsg);
+      driverApp.linkAlert(appRide, alertId);
+      if (result) result.alertId = alertId;
+    }
   }
 }
 
@@ -1203,20 +1215,59 @@ async function preferGroupForDuplicate(sock, driverPhone, ref, dupMsg) {
   return true;
 }
 
+// אותה נסיעה הגיעה גם מהמקור השני (טלגרם / וואטסאפ): בלי התראה שנייה. הנסיעה באפליקציה מסומנת "גם וגם",
+// ואפשר לתפוס אותה בכל אחת משתי הדרכים. אם ההתראה הראשונה עוד בשליחה, האיחוד נעשה מיד אחריה
+function mergeSource(driverPhone, ref, twin) {
+  if (!canMergeSource(ref, twin.source)) return false;
+  if (!ref.alertId) {
+    ref.pendingTwin ||= twin;
+    return false;
+  }
+  const first = sentAlertsCache.get(ref.alertId);
+  if (!first || first.claimed) return false;
+  const id = twinAlertId(ref.alertId);
+  if (!driverApp.addSource(driverPhone, ref.alertId, twin.rideData, id)) return false;
+  // sentAt של הראשונה: המקור השני לא הופך ל"נסיעה האחרונה" ולא מאריך את הזמן לבקש
+  cacheAlert(id, driverPhone, twin.rideData, twin.originalMsg, { twinOf: ref.alertId, sentAt: first.sentAt });
+  ref.merged = true;
+  recordEvent("filter_dup", `🔗 נהג ${driverPhone}: אותה נסיעה גם ב${twin.source === "telegram" ? "טלגרם" : "וואטסאפ"}, אוחדה`, {
+    text: String(twin.rideData.cleanedText || "").slice(0, 2000),
+    group: twin.rideData.groupName,
+    driver: driverPhone,
+  });
+  return true;
+}
+
+// ref של נסיעה שכבר הגיעה מהמקור האחר, ועוד לא אוחדה
+function canMergeSource(ref, source) {
+  return Boolean(ref?.source) && ref.source !== source && !ref.merged;
+}
+
+// ההתראה הראשונה נשלחה: מעכשיו אפשר לאחד אליה, כולל מה שהגיע בזמן השליחה
+function alertDelivered(driverPhone, ref, alertId) {
+  ref.alertId = alertId || null;
+  if (ref.alertId && ref.pendingTwin) mergeSource(driverPhone, ref, ref.pendingTwin);
+  ref.pendingTwin = null;
+}
+
 // וואטסאפ וטלגרם לא מסרו: הנהג עדיין יכול לבקש את הנסיעה מהאפליקציה
 function cacheAppOnlyAlert(appRide, rideData, originalMsg) {
-  const id = `app-${appRide.id}`;
+  return cacheAlert(`app-${appRide.id}`, appRide.phone, rideData, originalMsg);
+}
+
+function cacheAlert(id, driverPhone, rideData, originalMsg, extra = {}) {
   sentAlertsCache.set(id, {
     ...rideData,
     msgId: id,
     rideData,
     rawText: rideData.rawText || rideData.cleanedText,
-    driverPhone: appRide.phone,
+    driverPhone,
     groupJid: rideData.groupJid || originalMsg?.key?.remoteJid || null,
     senderJid: rideData.senderJid || originalMsg?.key?.participant || null,
     originalMsgKey: rideData.originalMsgKey || originalMsg?.key || null,
     originalMessage: originalMsg?.message || null,
     sentAt: Date.now(),
+    ...extra,
   });
   persistAlertsCacheSoon();
   return id;
@@ -2924,23 +2975,9 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
           }
   
           // בדיקת כפילות מבודדת לפי נהג. ref זוכר מאיזו קבוצה ואיזו התראה הגיעה הפעם הראשונה
-          const dupRef = { groupJid: jid, alertId: null };
+          const dupRef = { source: "whatsapp", groupJid: jid, alertId: null };
           const dup = deduper.check(cleanedText, driverPhone, Date.now(), dupRef);
-          if (dup.duplicate) {
-            if (DEBUG_FILTER) console.log(`[כפילות ${driverPhone}] ${dup.reason} | "${text.replace(/\n/g, " / ").slice(0, 80)}"`);
-            recordEvent("filter_dup", `🔁 כפילות עבור ${driverPhone} (${driverName(driverPhone)}) - לא נשלחה שוב`, {
-              text: cleanedText.slice(0, 2000),
-              group: groupName,
-              reason: dup.reason,
-              driver: driverPhone,
-            });
-            // אותה נסיעה בקבוצה מועדפת: ההתראה שכבר נשלחה עוברת לקבוצה הזו (ת יישלח כאן)
-            await preferGroupForDuplicate(sock, driverPhone, dup.ref, { jid, groupName, text, cleanedText, m }).catch((err) => recordError("prefer_group", err, { driverPhone }));
-            continue;
-          }
-
-          if (rideSenderPhone === null) rideSenderPhone = await getRealSenderPhone(sock, jid, m, text);
-          const rideData = {
+          const buildRideData = () => ({
             cleanedText,
             rawText: text,
             driverPhone,
@@ -2959,12 +2996,33 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
               origin: s.origin,
               destination: s.destination,
             })),
-          };
+          });
+          if (dup.duplicate) {
+            // הגיעה קודם מטלגרם: נוספת לאותה נסיעה, עם התפיסה בוואטסאפ
+            if (canMergeSource(dup.ref, "whatsapp")) {
+              if (rideSenderPhone === null) rideSenderPhone = await getRealSenderPhone(sock, jid, m, text);
+              mergeSource(driverPhone, dup.ref, { source: "whatsapp", rideData: buildRideData(), originalMsg: m });
+              continue;
+            }
+            if (DEBUG_FILTER) console.log(`[כפילות ${driverPhone}] ${dup.reason} | "${text.replace(/\n/g, " / ").slice(0, 80)}"`);
+            recordEvent("filter_dup", `🔁 כפילות עבור ${driverPhone} (${driverName(driverPhone)}) - לא נשלחה שוב`, {
+              text: cleanedText.slice(0, 2000),
+              group: groupName,
+              reason: dup.reason,
+              driver: driverPhone,
+            });
+            // אותה נסיעה בקבוצה מועדפת: ההתראה שכבר נשלחה עוברת לקבוצה הזו (ת יישלח כאן)
+            await preferGroupForDuplicate(sock, driverPhone, dup.ref, { jid, groupName, text, cleanedText, m }).catch((err) => recordError("prefer_group", err, { driverPhone }));
+            continue;
+          }
+
+          if (rideSenderPhone === null) rideSenderPhone = await getRealSenderPhone(sock, jid, m, text);
+          const rideData = buildRideData();
   
           // שליחה לנהג: קודם דרך הבוט הראשי (עם התראה בטלפון), ובגיבוי דרך חשבון הנהג
           const result = await deliverRideAlert(sock, driverPhone, rideData, m);
+          alertDelivered(driverPhone, dupRef, result.alertId);
           if (result.ok) {
-            dupRef.alertId = result.alertId || null;
             markAlerted(driverPhone, jid, m.key?.id);
             // בזמן השליחה הגיעה אותה נסיעה מקבוצה מועדפת
             if (dupRef.pendingSwitch) await preferGroupForDuplicate(sock, driverPhone, dupRef, dupRef.pendingSwitch).catch(() => false);
@@ -5021,16 +5079,7 @@ setTimeout(async () => {
   }
 }, 90 * 1000).unref?.();
 
-// הפעלת הבוט הראשי ושחזור סשנים שמורים של נהגים
-async function boot() {
-  let botVersion = "?";
-  try { botVersion = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "package.json"), "utf8")).version; } catch (e) {}
-  console.log(`🚀 גרסה ${botVersion} - מאתחל מערכת ריבוי וואטסאפ (Multi-Session Baileys) וטלגרם (MTProto)...`);
-
-  // (הוסר: סריקה סינכרונית של כל קובצי המפתחות בעלייה - עם מאות אלפי קבצים היא תקעה את הדיסק
-  //  ואת העלייה לדקות, והבוט נראה "מנותק" אחרי כל הפעלה מחדש)
-
-  // 0. הגדרת חיבורי מערכת עבור מנהל הטלגרם
+function connectTelegramManager() {
   setTelegramSystemCallbacks({
     getUserSearch,
     matchesAnySearch,
@@ -5041,6 +5090,9 @@ async function boot() {
     cleanSpamFromRide,
     detectNonRide,
     deduper,
+    canMergeSource,
+    mergeSource,
+    alertDelivered,
     recordEvent,
     recordError,
     loadUsersData,
@@ -5048,6 +5100,19 @@ async function boot() {
     extractPhoneFromText,
     formatIsraeliPhone,
   });
+}
+
+// הפעלת הבוט הראשי ושחזור סשנים שמורים של נהגים
+async function boot() {
+  let botVersion = "?";
+  try { botVersion = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "package.json"), "utf8")).version; } catch (e) {}
+  console.log(`🚀 גרסה ${botVersion} - מאתחל מערכת ריבוי וואטסאפ (Multi-Session Baileys) וטלגרם (MTProto)...`);
+
+  // (הוסר: סריקה סינכרונית של כל קובצי המפתחות בעלייה - עם מאות אלפי קבצים היא תקעה את הדיסק
+  //  ואת העלייה לדקות, והבוט נראה "מנותק" אחרי כל הפעלה מחדש)
+
+  // 0. הגדרת חיבורי מערכת עבור מנהל הטלגרם
+  connectTelegramManager();
 
   // שומר חיבורים מופעל ראשון: גם אם שלב כלשהו בעלייה נתקע, תוך דקה-שתיים הוא מחבר כל חשבון מקושר
   startConnectionWatchdog();

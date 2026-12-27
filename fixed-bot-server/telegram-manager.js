@@ -68,6 +68,10 @@ let systemCallbacks = {
   recordEvent: () => {},
   recordError: () => {},
   deduper: { check: () => ({ duplicate: false }) },
+  // אותה נסיעה גם בוואטסאפ (index.js)
+  canMergeSource: () => false,
+  mergeSource: () => false,
+  alertDelivered: () => {},
   loadUsersData: () => ({ approvedUsers: [] }),
   saveUsersData: () => {},
   // צ'אט באפליקציה עם בוט של תחנה: (phone, event) -> נשמר? / (phone, bot) -> לקלוט ממנו עכשיו?
@@ -624,25 +628,6 @@ async function handleIncomingTelegramMessage(client, driverPhone, message, sourc
       return bumpTgStat(driverPhone, "filtered");
     }
 
-    // בדיקת כפילות: מספר נסיעה, טקסט זהה וטביעת אצבע משותפים עם וואטסאפ של אותו נהג. רחוב+מחיר נפרד
-    const dup = systemCallbacks.deduper.check(cleanedText, `tg_${driverPhone}`);
-    if (dup.duplicate) {
-      console.log(`ℹ️ [טלגרם נהג ${driverPhone}] נסיעה כפולה (נשלחה כבר לאחרונה) מקבוצה "${groupName}"`);
-      return bumpTgStat(driverPhone, "duplicate");
-    }
-
-    // יצירת קישור ישיר מדויק להודעה בטלגרם (פותח את ההודעה ישירות ומדגיש אותה!)
-    let telegramUrl = "";
-    const cleanChannelId = String(peer?.channelId || chat?.id || message.chatId || "")
-      .replace("-100", "")
-      .replace("-", "");
-
-    if (chat?.username) {
-      telegramUrl = `https://t.me/${chat.username}/${msgId}`;
-    } else if (cleanChannelId) {
-      telegramUrl = `https://t.me/c/${cleanChannelId}/${msgId}`;
-    }
-
     // בדיקת כפתורי Inline בטלגרם (כמו [ 🙋‍♂️ | בקשת הנסיעה ↗️ ] של דרייבוט)
     const hasInlineButtons = Boolean(message.replyMarkup?.rows?.length);
     const buttonsList = [];
@@ -663,6 +648,29 @@ async function handleIncomingTelegramMessage(client, driverPhone, message, sourc
       if (!ent?.url || !/^https?:\/\//i.test(ent.url)) continue;
       const label = String(message.message || "").slice(ent.offset || 0, (ent.offset || 0) + (ent.length || 0));
       buttonsList.push({ text: label, url: ent.url, hasCallback: false, inText: true });
+    }
+
+    // בדיקת כפילות: מספר נסיעה, טקסט זהה וטביעת אצבע משותפים עם וואטסאפ של אותו נהג. רחוב+מחיר נפרד.
+    // מספר הנסיעה נמצא בטלגרם לרוב רק בקישור של הכפתור, ולכן גם הקישורים נבדקים
+    const dupRef = { source: "telegram", groupJid: telegramGroupKey(rawChatId), alertId: null };
+    const dup = systemCallbacks.deduper.check(cleanedText, `tg_${driverPhone}`, Date.now(), dupRef, buttonsList.map((b) => b.url).filter(Boolean));
+    // הגיעה קודם מוואטסאפ: נוספת לאותה נסיעה, עם התפיסה בטלגרם
+    const merge = dup.duplicate && systemCallbacks.canMergeSource(dup.ref, "telegram");
+    if (dup.duplicate && !merge) {
+      console.log(`ℹ️ [טלגרם נהג ${driverPhone}] נסיעה כפולה (נשלחה כבר לאחרונה) מקבוצה "${groupName}"`);
+      return bumpTgStat(driverPhone, "duplicate");
+    }
+
+    // יצירת קישור ישיר מדויק להודעה בטלגרם (פותח את ההודעה ישירות ומדגיש אותה!)
+    let telegramUrl = "";
+    const cleanChannelId = String(peer?.channelId || chat?.id || message.chatId || "")
+      .replace("-100", "")
+      .replace("-", "");
+
+    if (chat?.username) {
+      telegramUrl = `https://t.me/${chat.username}/${msgId}`;
+    } else if (cleanChannelId) {
+      telegramUrl = `https://t.me/c/${cleanChannelId}/${msgId}`;
     }
 
     let tgSenderPhone = "זמין בטלגרם";
@@ -690,6 +698,11 @@ async function handleIncomingTelegramMessage(client, driverPhone, message, sourc
       buttonsList,
     };
 
+    if (merge) {
+      systemCallbacks.mergeSource(driverPhone, dup.ref, { source: "telegram", rideData, originalMsg: null });
+      return bumpTgStat(driverPhone, "duplicate");
+    }
+
     bumpTgStat(driverPhone, "matched");
     console.log(`✈️ [טלגרם -> נהג ${driverPhone}] נסיעה מתאימה מ-${groupName}! "${cleanedText.slice(0, 50)}..."`);
     systemCallbacks.recordEvent?.("sent", `טלגרם (${groupName}) ⬅️ ${driverPhone}`, {
@@ -700,7 +713,8 @@ async function handleIncomingTelegramMessage(client, driverPhone, message, sourc
     });
 
     // שליחת ההתראה לנהג (בוואטסאפ ובטלגרם עם כפתור קפיצה ישיר!)
-    await deliverTelegramRideAlert(driverPhone, rideData, message);
+    const result = await deliverTelegramRideAlert(driverPhone, rideData, message);
+    systemCallbacks.alertDelivered(driverPhone, dupRef, result?.alertId);
   } catch (err) {
     console.error(`שגיאה בטיפול בהודעת טלגרם עבור ${driverPhone}:`, err.message);
   }

@@ -28,7 +28,7 @@ patch("session-manager.js", "export function getMainBotSock() {", "export functi
 patch("session-manager.js", "export function getMainBotStatus() {", "export function getMainBotStatus() {\n  return { ...mainBotStatus, connected: globalThis.__mainUp };");
 patch("telegram-manager.js", "export async function claimTelegramRide(", "export async function claimTelegramRide() { return globalThis.__tgClaim(); }\nasync function claimTelegramRideReal(");
 patch("telegram-manager.js", "export async function requestTelegramCode(", "export async function requestTelegramCode() { return { ok: true }; }\nasync function requestTelegramCodeReal(");
-fs.appendFileSync(path.join(tmp, "index.js"), "\nexport { handleIncomingMessage as __handle, sentAlertsCache as __alerts, billing as __billing, support as __support };\n");
+fs.appendFileSync(path.join(tmp, "index.js"), "\nexport { handleIncomingMessage as __handle, sentAlertsCache as __alerts, billing as __billing, support as __support, connectTelegramManager as __connectTelegram };\n");
 
 const ADMIN = "972500000001";
 const DRIVER = "972500000002";
@@ -1233,6 +1233,68 @@ try {
       await bot.checkLiveLocations(Date.now() + 16 * 60 * 1000);
       await bot.checkLiveLocations(Date.now() + 17 * 60 * 1000);
       check("זז איתי: המיקום נעצר, הודעה אחת לנהג", (textOf(out.slice(lostFrom)).match(/הפסיק להתעדכן/g) || []).length === 1, textOf(out.slice(lostFrom)));
+      um.stopUserSearch(DRIVER);
+
+      // ---------- אותה נסיעה בטלגרם ובוואטסאפ: התראה אחת, שתי דרכי תפיסה ----------
+      const tm = await import(pathToFileURL(path.join(tmp, "telegram-manager.js")).href);
+      bot.__connectTelegram();
+      await app("POST", "/search", { command: "פנוי שמש" });
+      let tgNo = 900;
+      const fromTelegram = (text, ticket) => tm.__tgTest.handleIncomingTelegramMessage({}, DRIVER, {
+        id: ++tgNo, text, message: text, date: Math.floor(Date.now() / 1000), peerId: { channelId: 777000 }, chatId: -100777000,
+        getChat: async () => ({ id: 777000, title: "ערוץ נסיעות" }),
+        getSender: async () => ({ firstName: "דרייבוט", bot: true }),
+        ...(ticket ? { replyMarkup: { rows: [{ buttons: [{ text: "בקשת הנסיעה", url: `https://t.me/prod_drivebot?start=t-${ticket}-tgtg11` }] }] } } : {}),
+      });
+      const waText = (text, ticket) => `${text}\n*ווצאפ* ☚ wa.me/972552732722?text=ת+${ticket}+gd66wp\n*טלגרם* ☚ t.me/prod_drivebot?start=t-${ticket}-gd66wp`;
+      const alertsSince = (n) => out.slice(n).filter((m) => m.jid.startsWith(DRIVER) && /שמש/.test(m.text)).length;
+      const newest = async () => (await app("GET", "/rides")).rides[0];
+
+      let n = out.length;
+      await fromTelegram("שמש בב 210\nריש לקיש ◂ סדרן", "908172129");
+      await ride("BOTH1", waText("שמש בב 210\nלר עקיבא, יציאה מריש לקיש", "908172129"));
+      await sleep(150);
+      let both = await newest();
+      check("גם וגם: טלגרם ואז וואטסאפ, התראה אחת", alertsSince(n) === 1, textOf(out.slice(n)));
+      check("גם וגם: לנסיעה שני מקורות ושני קישורים", both.source === "telegram" && both.also?.source === "whatsapp" && /908172129-tgtg11/.test(both.claimLink) && /908172129\+gd66wp/.test(both.also.claimLink), JSON.stringify(both));
+      check("גם וגם: בלי מזהים פנימיים באפליקציה", !("alertId" in both.also) && !("chatJid" in both.also));
+      const tgBefore = tgCalls;
+      let sentFrom = driverOut.length;
+      let claimed = await app("POST", "/rides/claim", { id: both.id, source: "whatsapp" });
+      check("גם וגם: תפיסה בוואטסאפ יוצאת רק לבוט של דרייבוט", claimed.ok && driverOut.length === sentFrom + 1 && driverOut.at(-1).jid === "972552732722@s.whatsapp.net" && /908172129/.test(driverOut.at(-1).content.text) && tgCalls === tgBefore, JSON.stringify([claimed, driverOut.slice(sentFrom)]));
+      check("גם וגם: אחרי הבקשה המקור שנבחר הוא הראשי", claimed.ride?.source === "whatsapp" && claimed.ride.also.source === "telegram" && claimed.ride.status === "requested", JSON.stringify(claimed));
+      const twins = [...bot.__alerts.values()].filter((v) => /שמש בב 210/.test(v.rawText));
+      check("גם וגם: שתי הדרכים נעולות אחרי בקשה", twins.length === 2 && twins.every((v) => v.claimed), String(twins.length));
+
+      n = out.length;
+      await ride("BOTH2", "שמש בב 220\nנחל לכיש לבקש פה 0544440001");
+      await fromTelegram("שמש בב 220\nנחל לכיש\nהמובילים שירות מעולה ◂ סדרן");
+      both = await newest();
+      check("גם וגם: וואטסאפ ואז טלגרם עם פרסום בסוף", alertsSince(n) === 1 && both.source === "whatsapp" && both.also?.source === "telegram", JSON.stringify(both));
+      tgOk = true;
+      sentFrom = driverOut.length;
+      claimed = await app("POST", "/rides/claim", { id: both.id, source: "telegram" });
+      check("גם וגם: תפיסה בטלגרם לא שולחת כלום בוואטסאפ", claimed.ok && tgCalls === tgBefore + 1 && driverOut.length === sentFrom, JSON.stringify(claimed));
+
+      n = out.length;
+      await Promise.all([fromTelegram("שמש בב 230\nנחל שורק", "908172555"), ride("BOTH3", waText("שמש בב 230\nנחל שורק", "908172555"))]);
+      await sleep(200);
+      both = await newest();
+      check("גם וגם: הגיעו באותו רגע", alertsSince(n) === 1 && new Set([both.source, both.also?.source]).size === 2 && Boolean(both.also), JSON.stringify(both));
+
+      n = out.length;
+      await fromTelegram("שמש בב 240\nנחל שורק", "908172666");
+      await ride("BOTH4", waText("שמש בב 250\nנחל שורק", "908172666"));
+      await sleep(150);
+      check("גם וגם: מחיר חדש עדיין מגיע", alertsSince(n) === 2, textOf(out.slice(n)));
+
+      check("גם וגם: כיבוי בהגדרות", (await app("POST", "/filters", { mergeSources: false })).filters.mergeSources === false);
+      n = out.length;
+      await fromTelegram("שמש בב 260\nנחל רביבים", "908172777");
+      await ride("BOTH5", waText("שמש בב 260\nנחל רביבים", "908172777"));
+      await sleep(150);
+      check("גם וגם: כבוי = כל אחת בנפרד", alertsSince(n) === 2 && !(await newest()).also, textOf(out.slice(n)));
+      await app("POST", "/filters", { mergeSources: true });
       um.stopUserSearch(DRIVER);
       globalThis.__mainUp = false;
     }
