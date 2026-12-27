@@ -11,6 +11,15 @@ export function isYomTov(date) {
   return (YOM_TOV[month] || []).includes(day);
 }
 
+// שבת או חג, כולל הכניסה (מ-15:00 בערב) והיציאה (עד 20:00). גס בכוונה: עדיף לשתוק קצת יותר
+export function isShabbatOrYomTov(now = new Date()) {
+  const [y, m, d] = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jerusalem" }).format(now).split("-").map(Number);
+  const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Jerusalem", hour: "2-digit", hourCycle: "h23" }).format(now));
+  const today = new Date(Date.UTC(y, m - 1, d, 12));
+  const holy = (date) => date.getUTCDay() === 6 || isYomTov(date);
+  return (holy(today) && hour < 20) || (hour >= 15 && holy(new Date(today.getTime() + 86400000)));
+}
+
 // ב-20:50 ערב חג כבר נכנס החג, ובמוצאי חג הוא כבר יצא. לכן בודקים אם מחר חג.
 export function shouldAskDailySearch(now = new Date()) {
   const [y, m, d] = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jerusalem" }).format(now).split("-").map(Number);

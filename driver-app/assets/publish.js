@@ -780,7 +780,7 @@ window.createPublish = function createPublish(ctx) {
     if (error && !data) return [h('p', { className: 'banner' }, error), button('נסה שוב', load, 'wide')];
     if (!data) return [h('p', { className: 'muted' }, 'טוען...')];
     return [
-      data.connected ? null : h('p', { className: 'banner' }, 'הוואטסאפ שלך לא מחובר, ולכן אי אפשר להפיץ. חבר אותו דרך הבוט ("חבר אותי").'),
+      data.connected ? null : h('p', { className: 'banner' }, window.createWaLink ? 'הוואטסאפ שלך לא מחובר, ולכן אי אפשר להפיץ. חבר אותו ב"הגדרות" > "חיבור הוואטסאפ".' : 'הוואטסאפ שלך לא מחובר, ולכן אי אפשר להפיץ. חבר אותו דרך הבוט ("חבר אותי").'),
       data.jobs.length ? h('section', { className: 'section' }, h('h2', null, 'ההפצות שלי'), data.jobs.slice(0, 8).map(jobCard)) : null,
       composer(),
       listsSection(),

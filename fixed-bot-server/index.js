@@ -1,4 +1,4 @@
-import { shouldAskDailySearch, shouldAskNoonSearch } from "./work-day.js";
+import { shouldAskDailySearch, shouldAskNoonSearch, isShabbatOrYomTov } from "./work-day.js";
 import cron from "node-cron";
 import fs from "node:fs";
 import path from "node:path";
@@ -137,7 +137,7 @@ import {
   telegramGroupKey,
   isBotAlertGroupTitle,
 } from "./telegram-manager.js";
-import { startTelegramBot, getBotLinkStatus, getTelegramBotInfo } from "./telegram-bot.js";
+import { startTelegramBot, getBotLinkStatus, getTelegramBotInfo, sendTextViaBot } from "./telegram-bot.js";
 import { runBroadcast, runStatus } from "./broadcast-media.js";
 import { claimLinkOf, claimPageOf, describeRoute, oldAppOpens } from "./driver-app-route.js";
 import { parseNearCommand, lastLocation, rememberLocation } from "./near-search.js";
@@ -4475,6 +4475,89 @@ async function handleListTools(sock, jid, rawPhone, norm, m) {
 }
 const LIST_LETTERS_UI = ["", "ב", "ג", "ד", "ה", "ו", "ז", "ח", "ט", "י"];
 
+// ==========================================
+// חיבור הוואטסאפ מתוך האפליקציה: הקוד מוצג על המסך, ולכן לא תלוי בבוט הראשי.
+// הפקת הקוד לוקחת עד חצי דקה, ולכן היא רצה ברקע והאפליקציה שואלת מה המצב
+// ==========================================
+const appLinks = new Map(); // phone -> { starting, error, times }
+const APP_LINKS_PER_HOUR = 6;
+const appLinkOf = (phone) => {
+  if (!appLinks.has(phone)) appLinks.set(phone, { starting: false, error: "", times: [] });
+  return appLinks.get(phone);
+};
+
+function appLinkStatus(phone) {
+  const link = appLinkOf(phone);
+  const state = getDriverLinkState(phone);
+  if (state === "connected" || state === "reconnecting") return { state };
+  if (link.starting) return { state: "starting" };
+  const code = getActivePairingCode(phone);
+  if (code) return { state, code };
+  const session = getDriverSession(phone);
+  const expired = link.times.length && session?.status === "qr_expired";
+  return {
+    state,
+    error: link.error || (expired
+      ? session.pairingEntered
+        ? "הקוד הוזן, אבל וואטסאפ לא השלים את החיבור. קח קוד חדש והזן אותו מיד."
+        : "הקוד פג לפני שהוזן. קח קוד חדש."
+      : ""),
+  };
+}
+
+function startAppLink(phone, { fresh = false } = {}) {
+  const link = appLinkOf(phone);
+  const now = appLinkStatus(phone);
+  // חיבור קיים לא נוגעים בו, וקוד חי לא מוחלף אלא אם הנהג ביקש
+  if (["connected", "reconnecting", "starting"].includes(now.state) || (now.code && !fresh)) return now;
+  link.times = link.times.filter((t) => Date.now() - t < 60 * 60 * 1000);
+  if (link.times.length >= APP_LINKS_PER_HOUR) {
+    link.error = "ביקשת הרבה קודים. וואטסאפ עלול לחסום, ולכן צריך לחכות שעה.";
+    return appLinkStatus(phone);
+  }
+  link.times.push(Date.now());
+  link.error = "";
+  link.starting = true;
+  requestDriverPairingCode(phone, {
+    onRideMessage: handleIncomingMessage,
+    onReaction: handleReaction,
+    onStatusChange: handleDriverStatusChange,
+    onEvent: recordEvent,
+  })
+    .then(() => recordEvent("system", `נהג ${phone} ביקש קוד חיבור מהאפליקציה`))
+    .catch((err) => {
+      // קוד שהופק לפני פחות מדקה עדיין תקף ומוצג, ולכן זו לא שגיאה
+      if (err?.code === "PAIRING_COOLDOWN") {
+        const min = Math.ceil((err.waitSec || 60) / 60);
+        link.error = err.activeCode ? "" : `צריך לחכות ${min === 1 ? "דקה" : `${min} דקות`} לפני קוד נוסף, כדי שוואטסאפ לא יחסום.`;
+      } else link.error = err?.message || "לא הצלחתי להפיק קוד. נסה שוב.";
+    })
+    .finally(() => { link.starting = false; });
+  return { state: "starting" };
+}
+
+// הבוט הראשי מנותק חצי שעה: נהג מקושר שעוד אין לו אפליקציה מקבל קישור אליה, פעם אחת לכל ניתוק.
+// דרך בוט הטלגרם אם הוא מחובר אליו, וגם לצ'אט שלו עם עצמו. לא בשבת ובחג ולא בלילה
+export async function offerAppWhileBotDown(now = new Date()) {
+  if (getMainBotStatus().connected) return 0;
+  const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Jerusalem", hour: "2-digit", hourCycle: "h23" }).format(now));
+  if (isShabbatOrYomTov(now) || hour < 6) {
+    setTimeout(() => offerAppWhileBotDown().catch(() => {}), 30 * 60 * 1000).unref?.();
+    return 0;
+  }
+  const text = "🚖 הבוט בוואטסאפ לא זמין כרגע, אבל אפשר להמשיך לעבוד מהאפליקציה: להפעיל חיפוש, לקבל נסיעות ולשלוח ת.\n\n" +
+    `להורדה (אנדרואיד):\n${APP_DOWNLOAD_URL}\n\nנכנסים עם מספר הטלפון שלך. קוד הכניסה יגיע בוואטסאפ, לצ'אט שלך עם עצמך.`;
+  let count = 0;
+  for (const { phone } of getHealthConnections().drivers.filter((d) => d.connected)) {
+    if (!isUserApproved(phone) || isUserAdmin(phone) || driverApp.usesApp(phone)) continue;
+    const viaTelegram = await sendTextViaBot(phone, text);
+    const viaSelf = await ownDriverSock(phone)?.sendMessage(`${phone}@s.whatsapp.net`, { text }).then(() => true, () => false);
+    if (viaTelegram || viaSelf) count++;
+  }
+  if (count) recordEvent("system", `הבוט מנותק: ${count} נהגים בלי אפליקציה קיבלו קישור להורדה`);
+  return count;
+}
+
 // אפליקציית הנהגים: הבוט הראשי שולח את קוד הכניסה
 const driverApp = createDriverApp({
   billing,
@@ -4493,8 +4576,10 @@ const driverApp = createDriverApp({
   getProfile: (phone) => {
     const data = loadUsersData();
     const user = (data.approvedUsers || []).find((u) => cleanPhone(u.phone) === phone);
-    return { name: user?.name || "נהג", whatsappLinked: isDriverSessionConnected(phone) };
+    return { name: user?.name || "נהג", whatsappLinked: isDriverSessionConnected(phone), whatsappState: getDriverLinkState(phone) };
   },
+  isMainBotOnline: () => Boolean(getMainBotSock() && getMainBotStatus().connected),
+  whatsapp: { status: appLinkStatus, start: startAppLink },
   // גם בלי הבוט הראשי אפשר להיכנס: הקוד נשלח מהוואטסאפ של הנהג עצמו.
   // לא בודקים כאן את המספר המבוקש, כדי שהתשובה לא תגלה מי רשום
   isBotOnline: () => Boolean(getMainBotSock() && getMainBotStatus().connected) || getHealthConnections().drivers.some((d) => d.connected),
@@ -4863,6 +4948,7 @@ const health = createHealthMonitor({
   getConnections: () => getHealthConnections(),
   onAbnormal: (kind, text) => {
     if (kind === "load") recordError("server_overload", new Error("השרת עמוס בצורה חריגה 10 דקות ברציפות"), { report: text.replace(/\*/g, "") });
+    if (kind === "down:main") offerAppWhileBotDown().catch((err) => recordError("offer_app", err));
     // הניתוק של הבוט הראשי מופיע גם ביומן הבאגים באתר
     if (kind === "down:main") recordError("main_bot_down", new Error("הבוט הראשי מנותק מוואטסאפ חצי שעה או יותר"), { report: text.replace(/\*/g, "") });
   },

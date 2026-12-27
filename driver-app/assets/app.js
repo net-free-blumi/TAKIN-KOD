@@ -339,6 +339,7 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
     async function requestCode() {
       const result = await api('POST', '/auth/request', { phone: state.phone });
       state.challenge = result.challengeId;
+      state.codeInSelfChat = result.selfChat === true;
       state.resendAt = Date.now() + result.resendIn * 1000;
       renderLogin();
     }
@@ -364,6 +365,7 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
       code.setAttribute('aria-label', 'קוד כניסה');
       content = [
         h('p', null, `אם המספר ${state.phone} רשום במערכת, נשלח אליו קוד בוואטסאפ. לא רשום? פנה למנהל.`),
+        state.codeInSelfChat ? h('p', null, 'הבוט לא זמין כרגע, ולכן הקוד מחכה בוואטסאפ בצ\'אט שלך עם עצמך (בלי התראה). אם הוואטסאפ שלך לא מקושר, צריך לחכות שהבוט יחזור.') : null,
         code,
         button('כניסה', guarded(async () => {
           const digits = code.value.replace(/\D/g, '');
@@ -1345,7 +1347,12 @@ window.nameMatches = (name, q) => window.searchKey(name).includes(window.searchK
     else if (!info.notifications) add('ההתראות חסומות בטלפון.', 'אפשר התראות', () => native.fixNotifications());
     if (info.speech && info.muted) add('עוצמת המדיה על אפס, ולכן לא תשמע הקראה.');
     if (info.alerts && !info.battery) add('כדי שההתראות יגיעו כשהמסך כבוי, צריך לבטל את הגבלת הסוללה.', 'תקן עכשיו', () => native.fixBattery());
-    if (state.me && !state.me.whatsappLinked) add('הוואטסאפ שלך לא מקושר לבוט, ולכן אי אפשר לשלוח "ת". שלח לבוט הודעה כדי לקשר.');
+    if (state.me && !state.me.whatsappLinked && state.me.whatsappState !== 'reconnecting') {
+      if (settings.canLink()) add('הוואטסאפ שלך לא מקושר, ולכן לא מגיעות נסיעות מהקבוצות ואי אפשר לשלוח "ת".', 'חבר עכשיו', () => shared.openSettings('whatsapp'));
+      else add('הוואטסאפ שלך לא מקושר לבוט, ולכן אי אפשר לשלוח "ת". שלח לבוט הודעה כדי לקשר.');
+    }
+    // הבוט הראשי מנותק: האפליקציה עובדת, רק מול הבוט עצמו בוואטסאפ אין תשובות
+    if (state.me?.botOnline === false) list.push(h('div', { className: 'banner info' }, h('p', null, 'הבוט בוואטסאפ לא זמין כרגע. כאן הכול ממשיך לעבוד: חיפושים, נסיעות ו"ת".')));
     return list;
   }
 

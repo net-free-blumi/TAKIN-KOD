@@ -50,6 +50,7 @@ const out = []; // כל מה שהבוט הראשי שלח
 const driverOut = []; // מה שנשלח מהחשבון של הנהג
 const sockets = [];
 let codeNo = 0;
+let appToken = "";
 
 globalThis.__mainUp = true;
 globalThis.__main = {
@@ -1080,7 +1081,6 @@ try {
     globalThis.__main = { user: realMain.user, async sendMessage() { throw new Error("Connection Closed"); }, async relayMessage() { throw new Error("Connection Closed"); } };
     mark = out.length;
 
-    let appToken = "";
     const app = async (method, route, body) => {
       const res = await fetch(`http://127.0.0.1:${port}/api/app${route}`, {
         method,
@@ -1132,6 +1132,12 @@ try {
     const stranger = { async sendMessage() { refusedSends++; throw new Error("forbidden"); } };
     from = driverOut.length;
     check("התראה: מי שלא חבר בקבוצה נדחה, והבא בתור שולח", (await bot.sendBugReportToGroup(stranger, "בדיקה")) && refusedSends === 1 && toFixes(from).length === 1);
+    check("בלי הבוט: האפליקציה יודעת שהוא מנותק", me.botOnline === false && asked.selfChat === true);
+    from = driverOut.length;
+    await bot.offerAppWhileBotDown(new Date("2026-12-27T12:00:00+02:00"));
+    check("בלי הבוט: מי שיש לו אפליקציה לא מקבל הפניה להורדה", driverOut.length === from);
+    const linkedNow = await app("POST", "/whatsapp", { fresh: true });
+    check("חיבור מהאפליקציה: נהג מחובר לא מנותק ולא מקבל קוד", linkedNow.link?.state === "connected" && !linkedNow.link.code, JSON.stringify(linkedNow));
     check("בלי הבוט: שום דבר לא נשלח דרכו", out.length === mark);
 
     globalThis.__main = realMain;
@@ -1148,6 +1154,51 @@ try {
   mark = out.length;
   await bot.handleDriverStatusChange(DRIVER, { status: "logged_out" });
   check("401: אין הודעה חוזרת אחרי הפעלה מחדש", out.length === mark);
+
+  // ---------- חיבור הוואטסאפ מתוך האפליקציה ----------
+  {
+    const link = async (method, body) => {
+      const res = await fetch(`http://127.0.0.1:${port}/api/app/whatsapp`, {
+        method, headers: { "Content-Type": "application/json", Authorization: `Bearer ${appToken}` }, body: body ? JSON.stringify(body) : undefined,
+      });
+      return (await res.json()).link;
+    };
+    const until = async (test) => { let l; for (let i = 0; i < 60; i++) { l = await link("GET"); if (test(l)) break; await sleep(100); } return l; };
+    globalThis.__mainUp = false; // גם כשהבוט הראשי מנותק
+    mark = out.length;
+    check("חיבור מהאפליקציה: רואים שהוואטסאפ נותק", (await link("GET")).state === "logged_out");
+    globalThis.__pairingRefuse = { code: 429 };
+    await link("POST", {});
+    let l = await until((x) => x.state !== "starting");
+    check("חיבור מהאפליקציה: סירוב של וואטסאפ מוצג לנהג", !l.code && Boolean(l.error), JSON.stringify(l));
+    globalThis.__pairingRefuse = null;
+    await link("POST", {});
+    l = await until((x) => x.state !== "starting");
+    check("חיבור מהאפליקציה: אחרי סירוב מחכים כמה דקות", !l.code && /לחכות \d+ דקות/.test(l.error), JSON.stringify(l));
+    const realNow = Date.now;
+    Date.now = () => realNow() + 6 * 60 * 1000;
+    l = await link("POST", {});
+    check("חיבור מהאפליקציה: התשובה מיידית, הקוד ברקע", l.state === "starting", JSON.stringify(l));
+    l = await until((x) => x.code);
+    check("חיבור מהאפליקציה: הקוד מוצג", /^ABCD\d{4}$/.test(l.code || ""), JSON.stringify(l));
+    const shown = l.code;
+    check("חיבור מהאפליקציה: לחיצה נוספת לא מבטלת קוד חי", (await link("POST", {})).code === shown);
+    await pairSuccess(DRIVER);
+    l = await until((x) => x.state === "connected");
+    check("חיבור מהאפליקציה: מחובר", l.state === "connected", JSON.stringify(l));
+    check("חיבור מהאפליקציה: הקוד לא נשלח בוואטסאפ", out.length === mark);
+    Date.now = realNow;
+
+    // הבוט מנותק ולנהג אין אפליקציה: קישור להורדה, רק אליו, ולא בשבת
+    await fetch(`http://127.0.0.1:${port}/api/app/logout`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${appToken}` }, body: "{}" });
+    const from = driverOut.length;
+    await bot.offerAppWhileBotDown(new Date("2026-12-26T12:00:00+02:00"));
+    check("הבוט מנותק בשבת: לא שולחים לנהגים", driverOut.length === from);
+    await bot.offerAppWhileBotDown(new Date("2026-12-27T12:00:00+02:00"));
+    const offers = driverOut.slice(from);
+    check("הבוט מנותק: נהג בלי אפליקציה מקבל קישור, לעצמו בלבד", offers.length === 1 && offers[0].jid === `${DRIVER}@s.whatsapp.net` && /nahagim\.apk/.test(offers[0].content.text), JSON.stringify(offers));
+    globalThis.__mainUp = true;
+  }
 
   // ---------- ניתוק יזום וארכיון ----------
   um.approveUser(SECOND, "שני");

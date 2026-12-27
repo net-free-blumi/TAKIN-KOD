@@ -98,6 +98,15 @@ final class BuildInfo {
 }
 `);
 
+  // חיבור וואטסאפ מתוך האפליקציה: רק בגרסת האתר. בגרסת החנות הקוד עצמו לא נכלל
+  if (values.store) {
+    const page = readFileSync(at("assets", "index.html"), "utf8");
+    const tag = '  <script src="wa-link.js"></script>\n';
+    if (!page.includes(tag)) fail("wa-link.js לא נמצא ב-index.html, ולכן אי אפשר להוציא אותו מגרסת החנות");
+    writeFileSync(at("assets", "index.html"), page.replace(tag, ""));
+    rmSync(at("assets", "wa-link.js"));
+  }
+
   if (values.store) writeFileSync(at("AndroidManifest.xml"), storeManifest(readFileSync(at("AndroidManifest.xml"), "utf8")));
 
   const aapt2 = path.join(tools, `aapt2${exe}`);
