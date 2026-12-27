@@ -55,6 +55,11 @@ conns = { ...conns, drivers: [{ phone: "972500000002", connected: false, paired:
 await run(40);
 check(sent.length === 4, "נהג שאינו מקושר - אין התראות");
 
+// הבוט הראשי נותק מהטלפון: ההתראה אומרת לחבר מחדש, ולא שהוא מנסה לבד
+conns = { main: { connected: false, paired: true, status: "logged_out" }, drivers: [] };
+await run(34);
+check(sent.length === 5 && sent[4].includes("לחבר אותו מחדש מהאתר") && !sent[4].includes("ממשיך לנסות"), "בוט ראשי שנותק מהטלפון - התראה ברורה");
+
 check(mon.snapshot().last && typeof mon.snapshot().last.cpuPct === "number", "תמונת מצב זמינה לאתר");
 
 // דיסק: תקין - שקט; מקומות קבצים נגמרים - התראה אחת

@@ -144,7 +144,7 @@ export function createHealthMonitor({ send, getConnections = () => null, onAbnor
     if (!c) return;
     const t = now();
     const entries = [];
-    if (c.main?.paired) entries.push({ key: "main", name: "הבוט הראשי", connected: c.main.connected });
+    if (c.main?.paired) entries.push({ key: "main", name: "הבוט הראשי", connected: c.main.connected, status: c.main.status });
     for (const d of c.drivers || []) if (d.paired) entries.push({ key: d.phone, name: `נהג ${d.phone}`, connected: d.connected, status: d.status });
     for (const e of entries) {
       if (e.connected) {
@@ -160,8 +160,9 @@ export function createHealthMonitor({ send, getConnections = () => null, onAbnor
         await alertOnce(
           `down:${e.key}`,
           `⚠️ *${e.name} מנותק מוואטסאפ כבר ${mins} דקות*\n` +
-            `מצב: ${e.status || "מנותק"}\nשומר החיבורים ממשיך לנסות לחבר אוטומטית.` +
-            (e.status === "logged_out" ? "\n🔑 המכשיר נותק מהטלפון - צריך לחבר מחדש מהאתר." : "") +
+            (e.status === "logged_out"
+              ? "🔑 המכשיר נותק מהטלפון ולא יחזור לבד - צריך לחבר אותו מחדש מהאתר."
+              : `מצב: ${e.status || "מנותק"}\nשומר החיבורים ממשיך לנסות לחבר אוטומטית.`) +
             connectionsLine()
         );
       }
