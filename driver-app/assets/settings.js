@@ -207,6 +207,16 @@ window.createSettings = function createSettings(ctx) {
       button('ביטול', closeSheet, 'link wide'));
   }
 
+  // אנדרואיד לא נותן לאפליקציה להסתיר את השורה לבד. רק הנהג יכול, במסך של הטלפון
+  function askStatusLine(shown) {
+    sheet(
+      h('h2', null, shown ? 'להסתיר את השורה הקבועה?' : 'להחזיר את השורה הקבועה?'),
+      h('p', null, `עכשיו ייפתח מסך של הטלפון בשם "חיבור להתראות (שקט)". ${shown ? 'מכבים' : 'מדליקים'} שם את המתג, וחוזרים לכאן.`),
+      shown ? h('p', { className: 'muted' }, 'חשוב לכבות רק את "חיבור להתראות (שקט)", ולא את כל ההתראות של האפליקציה. הנסיעות ימשיכו להגיע. בלי השורה לא יהיו למעלה הכפתורים "עצירת חיפוש" ו"השתק".') : null,
+      button('פתח את המסך', () => { closeSheet(); native.openStatusSettings(); }, 'primary wide'),
+      button('ביטול', closeSheet, 'link wide'));
+  }
+
   function valueRow(title, note, shown, action) {
     return item(title, note, button(shown, action, 'value'));
   }
@@ -664,6 +674,12 @@ window.createSettings = function createSettings(ctx) {
         info.alerts ? h('p', { className: 'sub' }, 'כמה זמן היא נשארת למעלה ברשימת ההתראות') : null,
         info.alerts ? segments(choices([[3, '3 דק\''], [10, '10 דק\''], [25, '25 דק\''], [60, 'שעה']], info.alertMinutes),
           info.alertMinutes, (value) => { native.setAlertMinutes(value); ctx.render(); }) : null),
+      section(
+        h('h2', null, 'השורה הקבועה למעלה'),
+        item('"מחובר, ממתין לנסיעות"', info.statusShown
+          ? 'מופיעה כל עוד יש חיפוש, ויש בה כפתורי "עצירת חיפוש" ו"השתק"'
+          : 'מוסתרת. החיפוש וההתראות על נסיעות ממשיכים לעבוד כרגיל',
+          toggle(info.statusShown, () => askStatusLine(info.statusShown), 'השורה הקבועה למעלה'))),
       section(
         h('h2', null, 'הודעות פרטיות (צ\'אטים)'),
         item('התראה למעלה בטלפון', info.chatAlerts
@@ -1128,6 +1144,11 @@ window.createSettings = function createSettings(ctx) {
 
   // מה חדש בגרסאות האחרונות. נכתב עם כל שחרור (וגם ב-public/app-version.json)
   const WHATS_NEW = [
+    ['2.6.0', [
+      '🟢✈️ אותה נסיעה בטלגרם ובוואטסאפ מגיעה פעם אחת, בשני צבעים, עם כפתור "ת" לכל אחד. אפשר לכבות ב"נסיעות וסינון"',
+      '⏹️ בשורה הקבועה למעלה יש כפתורים: עצירת חיפוש והשתקה',
+      '👁️ השורה הקבועה מפריעה? אפשר להסתיר אותה בהגדרות > התראות, והנסיעות ימשיכו להגיע',
+    ]],
     ['2.5.1', [
       '📍 חיפוש שזז איתך: מפעילים פעם אחת, והנסיעות מגיעות מהמקום שבו אתה נמצא. בחיפוש, "לפי מיקום"',
       '🔗 קישורים לחיצים: בנסיעות, בצ\'אטים ובהודעות של הקבוצה',

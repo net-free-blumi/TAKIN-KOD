@@ -336,6 +336,7 @@ final class Bridge {
                 .put("loggedIn", session.loggedIn())
                 .put("alerts", session.alertsEnabled())
                 .put("notifications", activity.notificationsAllowed())
+                .put("statusShown", Notifications.statusShown(activity))
                 .put("battery", activity.batteryUnrestricted())
                 .put("speech", settings.speech())
                 .put("soundMuted", settings.soundMuted())
@@ -381,6 +382,7 @@ final class Bridge {
     public void setSoundMuted(boolean on) {
         settings.setSoundMuted(on);
         if (on) Speech.get(activity).stop();
+        PushService.refreshStatus(activity);
     }
 
     @JavascriptInterface
@@ -567,6 +569,12 @@ final class Bridge {
     @JavascriptInterface
     public void fixNotifications() {
         activity.runOnUiThread(activity::openNotificationSettings);
+    }
+
+    /** The phone's own screen for the constant "connected" line, where the driver hides it or brings it back. */
+    @JavascriptInterface
+    public void openStatusSettings() {
+        activity.runOnUiThread(activity::openStatusSettings);
     }
 
     @JavascriptInterface
