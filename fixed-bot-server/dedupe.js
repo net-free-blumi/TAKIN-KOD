@@ -3,7 +3,7 @@
 
 import { normalizeText } from "./matcher.js";
 
-const URL_RE = /(?:https?:\/\/|www\.|chat\.whatsapp\.com\/|wa\.me\/|waze\.com\/|maps\.app\.goo\.gl\/|goo\.gl\/)[^\s]+/gi;
+const URL_RE = /(?:https?:\/\/|www\.|chat\.whatsapp\.com\/|wa\.me\/|waze\.com\/|maps\.app\.goo\.gl\/|goo\.gl\/|(?<![\w.])t\.me\/)[^\s]+/gi;
 const PHONE_RE = /(?:\+?972|0)[-\s]?5\d[-\s]?\d{3}[-\s]?\d{4}/g; // נייד ישראלי
 const TIME_RE = /\b\d{1,2}[:.]\d{2}\b/g;                        // 14:30
 const MIN_EXACT_TEXT_LENGTH = 15;
@@ -41,7 +41,7 @@ export function isUniqueRideLink(link) {
 // מחלץ מזהה כרטיס/נסיעה ייחודי מקישורי בוטים (כמו DriveBot, TaxiBot)
 // פותר לחלוטין את הבעיה שכל קבוצת וואטסאפ מקבלת קוד מעקב שונה (כמו +vkvdnj מול +hwrp6k מול +3xasiz)
 export function extractRideTicket(text) {
-  const s = String(text || "");
+  const s = String(text || "").replace(/%20/g, "+");
 
   // 1. קישורי WhatsApp של בוטים: wa.me/972552732722?text=ת+973865848+vkvdnj
   const waMatch = s.match(/wa\.me\/\d+\?text=[^&\s]*?(?:[^\d\w]|^)(\d{6,12})(?:[^\d\w]|$)/i);
@@ -90,7 +90,8 @@ export function extractCoreRideText(text) {
 }
 
 // שורות "איך לבקש" שמשתנות בין סדרנים/קבוצות לאותה נסיעה
-const ASK_LINE_RE = /לבקש|לבקשת|ללחוץ|הקישור|ווצאפ|וואטסאפ|באישי|בפרטי|ללא\s*פון|בלי\s*פון|ניתן\s*לבקש|סדרן\s*:/;
+// "*טלגרם* ☚ t.me/..." או "בקישור ☚ ...": שורת התפיסה של דרייבוט, עם קוד אחר בכל קבוצה
+const ASK_LINE_RE = /טלגרם|בקישור|לבקש|לבקשת|ללחוץ|הקישור|ווצאפ|וואטסאפ|באישי|בפרטי|ללא\s*פון|בלי\s*פון|ניתן\s*לבקש|סדרן\s*:/;
 // מילים שלא משנות את הנסיעה עצמה: קיצור פנימי, זמן/זמנים, מיידי, מספר נוסעים (א1), ש/שח
 const NOISE_WORDS = new Set(["פ", "פנימי", "פנים", "זמן", "זמנים", "מיידי", "מיידית", "דחוף", "ש", "שח", "שקל", "נסיעה", "קצר", "תחנה"]);
 
@@ -104,6 +105,33 @@ function rideHead(line) {
     if (m) head = head.slice(0, m.index);
   }
   return head;
+}
+
+// מספר הנסיעה כשהוא רק בכפתור או בקישור מוסתר (טלגרם). כמה מספרים שונים = הודעה עם כמה נסיעות, לא מזהה אחת
+function ticketOf(text, links = []) {
+  const own = extractRideTicket(text);
+  if (own) return own;
+  const ids = new Set(links.map(extractRideTicket).filter(Boolean));
+  return ids.size === 1 ? [...ids][0] : null;
+}
+
+// מילים שמשנות את הנסיעה: כשהן רק באחד המקורות זו אולי נסיעה אחרת
+const RIDE_DETAIL_RE = /משלוח|חבילה|מעטפה|שקית|קרטון|מחר|הלוך|חזור|מיניק|מניק|וואן|ואן|סטיישן|ויטו|מיניבוס|בוסטר|סלקל|כסא|כיסא|נהגת|עצירה|דרך|מקומות|נוסעים/;
+
+// אותה נסיעה מטלגרם ומוואטסאפ כשבאחד מהם נוספה בסוף שורת פרסום של תחנה או שם:
+// אותו מחיר ואותן מילים באותו סדר, ומה שנוסף בסוף הוא לא מקום, לא מספר ולא פרט של הנסיעה
+export function sameRideWithFooter(a, b, findPlaces) {
+  const fa = rideFingerprint(a);
+  const fb = rideFingerprint(b);
+  if (!fa || !fb) return false;
+  const [short, long] = [fa, fb].map((fp) => fp.split("|")).map(([price, words]) => ({ price, words: words.split(" ") })).sort((x, y) => x.words.length - y.words.length);
+  if (short.price !== long.price || short.words.some((w, i) => w !== long.words[i])) return false;
+  if (short.words.filter((w) => !/^\d+$/.test(w)).length < 3) return false;
+  const times = [a, b].map((t) => (String(t).match(TIME_RE) || []).join());
+  if (times[0] && times[1] && times[0] !== times[1]) return false;
+  const extra = long.words.slice(short.words.length);
+  if (extra.some((w) => w.length < 2 || /\d/.test(w) || RIDE_DETAIL_RE.test(w))) return false;
+  return !(findPlaces && extra.length && findPlaces(extra.join(" ")).length);
 }
 
 // טביעת אצבע של נסיעה: מחיר + המילים המשמעותיות לפי הסדר, בלי שעה, טלפונים, קישורים ושורות "לבקש"
@@ -150,19 +178,22 @@ export function extractPrice(text) {
   return null;
 }
 
+// mergeFor(phone): האם טלגרם ווואטסאפ של אותו נהג נבדקים זה מול זה
 // windowFor(driverScope): חלון לכל נהג בנפרד (במילישניות), או null לברירת המחדל
-export function createDeduper(findPlaces, { windowMs = 5 * 60 * 1000, windowFor = null } = {}) {
+export function createDeduper(findPlaces, { windowMs = 5 * 60 * 1000, windowFor = null, mergeFor = () => true } = {}) {
   const seen = new Map();
+  const recent = new Map(); // phone -> הנסיעות האחרונות, להשוואה בין טלגרם לוואטסאפ
 
-  function keysFor(text, driverScope = "") {
+  function keysFor(text, driverScope = "", links = []) {
     const keys = [];
     const prefix = driverScope ? `${driverScope}:` : "";
     // אותה נסיעה מוואטסאפ ומטלגרם לאותו נהג: המפתחות החזקים (מספר נסיעה, קישור, טקסט זהה, טביעת אצבע)
     // משותפים לשני המקורות. "רחוב + מחיר" נשאר נפרד לכל מקור, כדי לא לחסום נסיעה אחרת
-    const shared = driverScope ? `${String(driverScope).replace(/^tg_/, "")}:` : "";
+    const phone = String(driverScope).replace(/^tg_/, "");
+    const shared = driverScope && mergeFor(phone) ? `${phone}:` : prefix;
 
     // 1. מזהה כרטיס נסיעה ייחודי מקישורי בוטים (מזהה זהה בין קבוצות שונות!)
-    const ticket = extractRideTicket(text);
+    const ticket = ticketOf(text, links);
     if (ticket) {
       // אותו מספר נסיעה במחיר אחר ("70" ואז "80"): הסדרן עדכן מחיר, והנהג צריך לראות את החדש
       keys.push({ key: `${shared}ticket:${ticket}|${extractPrice(text) || ""}`, label: `אותו מספר נסיעה (${ticket}) מקבוצות שונות` });
@@ -210,19 +241,38 @@ export function createDeduper(findPlaces, { windowMs = 5 * 60 * 1000, windowFor 
     return keys;
   }
 
+  const phoneOf = (driverScope) => String(driverScope).replace(/^tg_/, "");
+
+  function fromOtherSource(text, driverScope, now) {
+    if (!driverScope || !mergeFor(phoneOf(driverScope))) return null;
+    return (recent.get(phoneOf(driverScope)) || []).find((r) => r.scope !== driverScope && now - r.at <= r.win && sameRideWithFooter(r.text, text, findPlaces)) || null;
+  }
+
+  function remember(text, driverScope, now, win, ref) {
+    if (!driverScope) return;
+    const list = (recent.get(phoneOf(driverScope)) || []).filter((r) => now - r.at <= r.win).slice(-199);
+    recent.set(phoneOf(driverScope), [...list, { text, scope: driverScope, at: now, win, ref }]);
+  }
+
   return {
     // ref: מה לזכור על הפעם הראשונה (למשל מאיזו קבוצה ואיזו התראה). בכפילות חוזר ה-ref של הראשונה
-    check(text, driverScope = "", now = Date.now(), ref = null) {
+    // links: קישורים שלא כתובים בטקסט (כפתורים וקישורים מוסתרים בטלגרם), למספר הנסיעה שבהם
+    check(text, driverScope = "", now = Date.now(), ref = null, links = []) {
       for (const [k, v] of seen) if (now - v.at > v.win) seen.delete(k);
       const win = (windowFor && windowFor(driverScope)) || windowMs;
-      const keys = keysFor(text, driverScope);
+      const keys = keysFor(text, driverScope, links);
       const hit = keys.find((k) => seen.has(k.key));
-      const firstRef = hit ? seen.get(hit.key).ref : ref;
+      const footer = hit ? null : fromOtherSource(text, driverScope, now);
+      const firstRef = hit ? seen.get(hit.key).ref : footer ? footer.ref : ref;
       for (const k of keys) seen.set(k.key, { at: now, win, ref: seen.get(k.key)?.ref ?? firstRef });
-      return hit ? { duplicate: true, reason: hit.label, ref: firstRef } : { duplicate: false, reason: "", ref };
+      remember(text, driverScope, now, win, firstRef);
+      if (hit) return { duplicate: true, reason: hit.label, ref: firstRef };
+      if (footer) return { duplicate: true, reason: "אותה נסיעה בטלגרם ובוואטסאפ", ref: firstRef };
+      return { duplicate: false, reason: "", ref };
     },
     clear() {
       seen.clear();
+      recent.clear();
     },
     get size() {
       return seen.size;

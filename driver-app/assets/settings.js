@@ -506,7 +506,12 @@ window.createSettings = function createSettings(ctx) {
           h('h2', null, 'הודעות חוזרות'),
           h('p', { className: 'muted' }, 'אותה נסיעה שמתפרסמת שוב (או בכמה קבוצות) לא תגיע שוב בתוך:'),
           segments([2, 5, 10, 15, 30].map((n) => [n, `${n} דק'`]), f.dedupeMinutes ?? 5,
-            (value) => save({ dedupeMinutes: value }))),
+            (value) => save({ dedupeMinutes: value })),
+          // רק לנהג שהטלגרם שלו מחובר, ומול שרת שמכיר את האיחוד
+          ctx.me()?.telegram?.connected && ctx.me()?.features?.mergeSources
+            ? item('לאחד נסיעות מטלגרם ומוואטסאפ', 'אותה נסיעה בשניהם מגיעה פעם אחת, בשני צבעים ועם שני כפתורי תפיסה. כבוי = כל אחת מגיעה בנפרד',
+              toggle(f.mergeSources !== false, () => save({ mergeSources: f.mergeSources === false }), 'לאחד נסיעות מטלגרם ומוואטסאפ'))
+            : null),
         section(
           h('h2', null, 'סוג רכב'),
           h('p', { className: 'muted' }, 'כבוי = נסיעות שמבקשות רכב כזה לא יגיעו.'),

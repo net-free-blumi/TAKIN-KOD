@@ -23,6 +23,10 @@ const MAX_SEARCHES = 6;
 const OUTCOMES = new Set(["got", "done", "missed"]);
 const GROUP_MESSAGES = 20;
 const MAX_GROUPS_LOGGED = 400;
+// השדות שתלויים במקור (קבוצה, סדרן, דרך התפיסה). בנסיעה מאוחדת יש מהם שני סטים: על הנסיעה וב-ride.also
+const SOURCE_FIELDS = ["source", "text", "group", "groupJid", "dispatcher", "contact", "chatJid", "contactIsSender", "claimLink", "claimPage", "claimVia", "requestOnly", "groupOnly", "alertId"];
+const pickSource = (ride) => Object.fromEntries(SOURCE_FIELDS.map((key) => [key, ride[key] ?? null]));
+const hasAlert = (ride, alertId) => ride.alertId === alertId || ride.also?.alertId === alertId;
 const APPROVAL_WINDOW_MS = 45 * 60 * 1000;
 const TELEGRAM_GUIDE_GAP_MS = 60 * 1000;
 const APPROVAL_RE = /^(ק|קיבלת|קבלת|קיבלתה|שלך|סגור|סגרנו|אושר|מאושר|אוקי|אוקיי|ok|okay|לך|קח|תיקח|תקח|כן|יאללה|סע|👍)(?=[\s!.,👍🙏]|$)/iu;
@@ -168,7 +172,7 @@ export function createDriverApp({
     getSession,
     getBotPhone,
     getSentText,
-    getRide: (phone, id) => store.driver(phone).rides.find((r) => r.id === id),
+    getRide: (phone, id) => withContact(store.driver(phone).rides.find((r) => r.id === id)),
     // מבקש של נסיעה שהנהג הפיץ: לפתוח איתו צ'אט באפליקציה
     getPublishContact: (phone, jobId, n) => {
       try {
@@ -312,10 +316,48 @@ export function createDriverApp({
   }
 
   function publicRide(ride) {
-    const { alertId, chatJid, contactIsSender, pickupCity, pickupPhrase, dropCity, dropPhrase, matchSearch, matchReason, ...rest } = ride;
-    rest.canChat = Boolean(ride.contact || chatJid);
+    const { alertId, chatJid, contactIsSender, pickupCity, pickupPhrase, dropCity, dropPhrase, matchSearch, matchReason, also, ...rest } = withContact(ride);
+    rest.canChat = Boolean(rest.contact || chatJid);
+    if (also) {
+      const { alertId: a, chatJid: c, contactIsSender: s, ...other } = also;
+      rest.also = other;
+    }
     rest.feeAmount = feeOf(ride);
     return { ...rest, canClaim: ride.status === "new" && now() - ride.at < CLAIM_WINDOW_MS };
+  }
+
+  // נסיעה מאוחדת שרק במקור השני שלה יש סדרן לפנות אליו: הצ'אט והחיוג דרכו
+  function withContact(ride) {
+    if (!ride?.also || ride.contact || ride.chatJid) return ride;
+    const { contact, chatJid, contactIsSender, alertId } = ride.also;
+    return contact || chatJid ? { ...ride, contact, chatJid, contactIsSender, alertId } : ride;
+  }
+
+  // הנהג ביקש דרך המקור השני: הוא הופך לראשי, כדי שהצ'אט, האישור של הסדרן והפרטים יהיו שלו
+  function useSource(ride, source) {
+    if (!ride.also || ride.also.source !== source) return;
+    const first = pickSource(ride);
+    Object.assign(ride, ride.also);
+    ride.also = first;
+  }
+
+  // אותה נסיעה הגיעה גם מהמקור השני (טלגרם / וואטסאפ): נוספת לנסיעה שכבר נשלחה, בלי התראה שנייה
+  function addSource(rawPhone, alertId, rideData, twinAlertId) {
+    try {
+      const phone = normalizeMobile(rawPhone);
+      const ride = phone && alertId ? store.driver(phone).rides.find((r) => r.alertId === alertId) : null;
+      if (!ride || ride.status !== "new" || ride.also) return false;
+      const also = pickSource({ ...describeRide(rideData), alertId: twinAlertId });
+      if (also.source === ride.source) return false;
+      ride.also = also;
+      if (isFavorite(phone, rideData)) ride.favorite = true;
+      store.changed(phone);
+      for (const waiter of [...waiters.values()]) if (waiter.phone === phone) waiter.finish();
+      return true;
+    } catch (err) {
+      onError(err);
+      return false;
+    }
   }
 
   // נקרא מהבוט לפני השליחה בוואטסאפ, כדי שההתראה לא תמתין לו
@@ -378,8 +420,9 @@ export function createDriverApp({
     try {
       const phone = normalizeMobile(rawPhone);
       if (!phone || !alertId) return;
-      const ride = store.driver(phone).rides.find((r) => r.alertId === alertId);
+      const ride = store.driver(phone).rides.find((r) => hasAlert(r, alertId));
       if (!ride || ride.status !== "new") return;
+      if (ride.also?.alertId === alertId) useSource(ride, ride.also.source);
       ride.status = "requested";
       ride.requestedAt = now();
       store.changed(phone);
@@ -430,12 +473,22 @@ export function createDriverApp({
     }
   }
 
+  // לאחד את אותה נסיעה מטלגרם ומוואטסאפ (ברירת המחדל), או לקבל כל מקור בנפרד
+  function mergesSources(rawPhone) {
+    try {
+      const phone = normalizeMobile(rawPhone);
+      return !phone || readFilters(store.driver(phone).filters).mergeSources;
+    } catch {
+      return true;
+    }
+  }
+
   // הנהג ענה בבוט "קיבלתי" / "לא קיבלתי" (ואם למחוק). אותה רשומה כמו באפליקציה
   function setOutcomeByAlert(rawPhone, alertId, status, { remove = false } = {}) {
     try {
       const phone = normalizeMobile(rawPhone);
       if (!phone || !alertId || !OUTCOMES.has(status)) return false;
-      const ride = store.driver(phone).rides.find((r) => r.alertId === alertId);
+      const ride = store.driver(phone).rides.find((r) => hasAlert(r, alertId));
       if (!ride) return false;
       ride.status = status;
       if (status === "got") ride.removed = false;
@@ -488,11 +541,11 @@ export function createDriverApp({
         const word = text && text.length <= 40 && APPROVAL_RE.test(text);
         const phones = word ? [] : customerPhones(message, text);
         if (!word && !phones.length) continue;
-        const ride = [...waiting].reverse().find((r) =>
-          (r.contact && ids.includes(String(r.contact))) || (r.chatJid && ids.includes(String(r.chatJid).split("@")[0])));
+        const ride = [...waiting].reverse().find((r) => [r, r.also].some((s) =>
+          s && ((s.contact && ids.includes(String(s.contact))) || (s.chatJid && ids.includes(String(s.chatJid).split("@")[0])))));
         if (!ride) continue;
         // הסדרן שלח מספר של לקוח (בטקסט או ככרטיס איש קשר) = הנסיעה שלך. לא המספר של הסדרן עצמו
-        const own = new Set([...ids, String(ride.contact || ""), String(phone)].filter((id) => /^972\d{8,9}$/.test(id)).map((id) => id.replace(/^972/, "0")));
+        const own = new Set([...ids, String(ride.contact || ""), String(ride.also?.contact || ""), String(phone)].filter((id) => /^972\d{8,9}$/.test(id)).map((id) => id.replace(/^972/, "0")));
         if (!word && !phones.some((p) => !own.has(p))) continue;
         ride.status = "got";
         ride.approvedAt = now();
@@ -652,7 +705,7 @@ export function createDriverApp({
     const phone = normalizeMobile(rawPhone);
     if (!phone || !alertId) return null;
     const data = store.driver(phone);
-    const ride = data.rides.find((r) => r.alertId === alertId);
+    const ride = data.rides.find((r) => hasAlert(r, alertId));
     if (!ride) return null;
     const price = ride.checked || ride.status === "done" ? Number(ride.price) || 0 : 0;
     const route = ride.from && ride.to && ride.from !== ride.to ? `${ride.from} ← ${ride.to}` : ride.from || ride.to || "";
@@ -663,7 +716,7 @@ export function createDriverApp({
   function setFeeByAlert(rawPhone, alertId, fee) {
     const phone = normalizeMobile(rawPhone);
     if (!phone || !alertId) return null;
-    const ride = store.driver(phone).rides.find((r) => r.alertId === alertId);
+    const ride = store.driver(phone).rides.find((r) => hasAlert(r, alertId));
     if (!ride) return null;
     ride.fee = cleanFee(fee);
     if (!ride.fee) delete ride.fee;
@@ -955,7 +1008,7 @@ export function createDriverApp({
       search: getSearch().get(device.phone),
       botOnline: isMainBotOnline(),
       serverTime: now(),
-      features: { liveSearch: true, linkWhatsapp: Boolean(whatsapp), multiSearch: true, nearSearch: true, filters: true, chats: true, report: true, telegramGroups: true, publish: Boolean(getPublisher()), week: true, style: true, billing: Boolean(billing), support: Boolean(support), prefsBackup: true },
+      features: { liveSearch: true, linkWhatsapp: Boolean(whatsapp), multiSearch: true, nearSearch: true, filters: true, chats: true, report: true, telegramGroups: true, publish: Boolean(getPublisher()), week: true, style: true, billing: Boolean(billing), support: Boolean(support), prefsBackup: true, mergeSources: true },
       // גרסה חדשה של האפליקציה (לא חובה לעדכן)
       appUpdate: updateFor(appVersion),
       support: support ? { unread: support.driverUnread(device.phone) } : null,
@@ -1154,6 +1207,7 @@ export function createDriverApp({
       if (now() - ride.at >= CLAIM_WINDOW_MS) throw new AppError(410, "הנסיעה ישנה מדי, אי אפשר לבקש אותה");
       // נסיעה עם קישור: הנהג לחץ על הקישור בטלפון. רק מסמנים שביקש, בלי לשלוח כלום
       if (body.viaLink === true) {
+        useSource(ride, body.source);
         if (!ride.claimLink && !ride.claimPage) throw new AppError(400, "לנסיעה הזו אין קישור");
         ride.status = "requested";
         ride.requestedAt = now();
@@ -1169,9 +1223,11 @@ export function createDriverApp({
       } else if (body.text !== undefined) {
         claimText = checked(() => cleanClaimText(body.text));
       }
-      const result = await claimRide(device.phone, ride.alertId, { privateOnly: body.privateOnly === true, claimText });
+      // נסיעה מאוחדת: האפליקציה שולחת דרך איזה מקור לבקש
+      const alertId = ride.also && ride.also.source === body.source ? ride.also.alertId : ride.alertId;
+      const result = await claimRide(device.phone, alertId, { privateOnly: body.privateOnly === true, claimText });
       if (!result.success) throw new AppError(409, result.message || "הבקשה לא נשלחה");
-      markRequested(device.phone, ride.alertId);
+      markRequested(device.phone, alertId);
       return { ride: publicRide(ride) };
     },
     "POST /rides/outcome": ({ device, body }) => {
@@ -1309,5 +1365,5 @@ export function createDriverApp({
     for (const waiter of [...waiters.values()]) if (waiter.phone === phone) waiter.finish();
   }
 
-  return { handle, usesApp, addRide, linkAlert, moveRideGroup, supportChanged, markRequested, requestedRides, setOutcomeByAlert, feeInfoByAlert, setFeeByAlert, setDefaultFee, defaultFeeOf, monthStats, filterRide, dedupeMinutesOf, recentRides, ingestChats, groupMessage, publishEvent, publishChanged, shutdown, weekStats, isWeeklyOff, setWeeklyOff, getStyle, setStyle, styleState, favoritesOf, setFavorite, isFavorite, setGroupBlocked, dispatcherBlocksOf, blocksDispatchers, setDispatcherBlocked, hiddenVehiclesOf, setHiddenVehicles, preferredGroupsOf, setGroupPreferred, blockedGroupsOf: (p) => { const phone = normalizeMobile(p); return phone ? readFilters(store.driver(phone).filters).blockedGroups : []; } };
+  return { handle, usesApp, addRide, linkAlert, addSource, mergesSources, moveRideGroup, supportChanged, markRequested, requestedRides, setOutcomeByAlert, feeInfoByAlert, setFeeByAlert, setDefaultFee, defaultFeeOf, monthStats, filterRide, dedupeMinutesOf, recentRides, ingestChats, groupMessage, publishEvent, publishChanged, shutdown, weekStats, isWeeklyOff, setWeeklyOff, getStyle, setStyle, styleState, favoritesOf, setFavorite, isFavorite, setGroupBlocked, dispatcherBlocksOf, blocksDispatchers, setDispatcherBlocked, hiddenVehiclesOf, setHiddenVehicles, preferredGroupsOf, setGroupPreferred, blockedGroupsOf: (p) => { const phone = normalizeMobile(p); return phone ? readFilters(store.driver(phone).filters).blockedGroups : []; } };
 }
