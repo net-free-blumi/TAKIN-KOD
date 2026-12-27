@@ -10,6 +10,7 @@ import { applyFee, createDriverLog, feeFromBody, israelDate, summarize } from ".
 import { cleanFee, defaultPct, feeLabel, feeOf } from "./ride-fee.js";
 import { rangeText, rideWeekStats, weekDays } from "./weekly-summary.js";
 import { SPEEDS } from "./ride-publisher.js";
+import { liveOf } from "./near-search.js";
 import { ALERT_FIELDS, DEFAULT_ALERT_TEMPLATE, DEFAULT_POST_TEMPLATE, POST_FIELDS, alertValues, buildPostText, buildRideAlertText, cleanTemplate, postValues } from "./ride-alert-text.js";
 import { MAX_REPORT_TEXT, buildReport, cleanDeviceInfo, createReportLimiter } from "./driver-app-report.js";
 
@@ -532,8 +533,10 @@ export function createDriverApp({
     // בלי חיפוש פעיל הטלפון עוצר את החיבור ברקע וחוסך סוללה
     // גם הפצה פעילה מחזיקה את החיבור, כדי שמבקשים יגיעו כהתראה
     const searching = () => Boolean(getSearch().get(device.phone)?.active) || publishActive(device.phone);
+    // חיפוש שזז עם הנהג: רק אז הטלפון שולח מיקום
+    const live = () => Boolean(liveOf(getSearch().get(device.phone)));
     // חיבור ראשון מקבל רק סמן, בלי הצפה של נסיעות ישנות
-    if (!after) return { cursor: data.seq || now(), rides: [], chat: chatSignal(), searching: searching(), apprSeq: data.approvalSeq || 0, approvals: [], pubSeq: feed().seq, pubs: [] };
+    if (!after) return { cursor: data.seq || now(), rides: [], chat: chatSignal(), searching: searching(), live: live(), apprSeq: data.approvalSeq || 0, approvals: [], pubSeq: feed().seq, pubs: [] };
     const collect = () => {
       const fresh = data.rides.filter((r) => r.seq > after);
       return {
@@ -542,6 +545,7 @@ export function createDriverApp({
         rides: fresh.filter((r) => r.status === "new" && now() - r.at < NOTIFY_MAX_AGE_MS).slice(-40).map(publicRide),
         chat: chatSignal(),
         searching: searching(),
+        live: live(),
         apprSeq: data.approvalSeq || 0,
         approvals: data.rides
           .filter((r) => r.approvalSeq > apprAfter && now() - r.approvedAt < NOTIFY_MAX_AGE_MS)
@@ -950,7 +954,8 @@ export function createDriverApp({
       ...getProfile(device.phone),
       search: getSearch().get(device.phone),
       botOnline: isMainBotOnline(),
-      features: { linkWhatsapp: Boolean(whatsapp), multiSearch: true, nearSearch: true, filters: true, chats: true, report: true, telegramGroups: true, publish: Boolean(getPublisher()), week: true, style: true, billing: Boolean(billing), support: Boolean(support), prefsBackup: true },
+      serverTime: now(),
+      features: { liveSearch: true, linkWhatsapp: Boolean(whatsapp), multiSearch: true, nearSearch: true, filters: true, chats: true, report: true, telegramGroups: true, publish: Boolean(getPublisher()), week: true, style: true, billing: Boolean(billing), support: Boolean(support), prefsBackup: true },
       // גרסה חדשה של האפליקציה (לא חובה לעדכן)
       appUpdate: updateFor(appVersion),
       support: support ? { unread: support.driverUnread(device.phone) } : null,
@@ -1229,6 +1234,13 @@ export function createDriverApp({
       const result = await getSearch().remove(device.phone, String(body.id ?? ""));
       if (!result.ok) throw new AppError(404, result.error);
       return { search: result.search };
+    },
+    // המיקום של הנהג, רק כשיש חיפוש שזז איתו. נשמרת הנקודה האחרונה בלבד
+    "POST /location": ({ device, body }) => {
+      const [lat, lng, accuracy, ageMs] = [body.lat, body.lng, body.accuracy ?? 0, body.ageMs ?? 0].map(Number);
+      if (![lat, lng, accuracy, ageMs].every(Number.isFinite) || ageMs < 0) throw new AppError(400, "המיקום לא תקין");
+      const { live, used, search } = getSearch().locate(device.phone, { lat, lng, accuracy, at: now() - ageMs });
+      return live ? { live, used, place: search.place, locatedAt: search.locatedAt } : { live: false };
     },
     "POST /search/stop": async ({ device }) => ({ search: (await getSearch().stop(device.phone)).search }),
     "POST /logout": ({ device }) => {

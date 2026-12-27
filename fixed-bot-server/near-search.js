@@ -2,7 +2,7 @@
 // "סביב חשמונאים 5", "פ ליד מודיעין עילית 8 קמ", "סביבי 10" (אחרי ששלח מיקום בוואטסאפ),
 // ומהאפליקציה "סביב 31.92612,35.02213 5" (הכפתור "חפש סביבי" שולח את המיקום פעם אחת, רק כשלוחצים).
 import { findPlaces, normalizeText, setNearMatcher } from "./matcher.js";
-import { rideAddress, cityPoint, townPoints } from "./driver-app-address.js";
+import { rideAddress, citiesAt, cityPoint, townPoints } from "./driver-app-address.js";
 import { detectNeighborhood } from "./geo-helper.js";
 import { CITY_POINTS } from "./driver-app-geo.js";
 
@@ -13,6 +13,14 @@ export const MAX_RADIUS_KM = 50;
 const LOCATION_TTL_MS = 12 * 60 * 60 * 1000;
 // יישוב שבתוכו הנהג נמצא: עד כמה רחוק ממרכז היישוב עוד קוראים לזה בשמו
 const TOWN_LABEL_KM = 3;
+// חיפוש שזז עם הנהג: הטלפון שולח מיקום לפחות כל 2 דקות. אחרי הזמן הזה בלי עדכון המיקום כבר לא נחשב נכון,
+// ולא שולחים נסיעות מהעיר הקודמת
+export const LIVE_STALE_MS = 15 * 60 * 1000;
+// מיקום גס (אנטנה רחוקה) לא מזיז את החיפוש
+const LIVE_MAX_ACCURACY_M = 1000;
+// קפיצה שאי אפשר לנסוע: שיבושי GPS "מעבירים" את הטלפון לביירות או לעמאן
+const LIVE_MAX_KMH = 200;
+const LIVE_JUMP_KM = 3;
 
 /** מרחק בקו אוויר בק"מ */
 export function airKm(a, b) {
@@ -99,6 +107,9 @@ const HERE_WORDS = new Set(["סביבי", "לידי", "מפה", "מכאן", "מ�
  */
 export function parseNearCommand(rawText, { here = null } = {}) {
   let raw = String(rawText || "").trim();
+  // "סביבי בזמן אמת 5": החיפוש זז עם הנהג. צריך את האפליקציה, שתמשיך לשלוח מיקום
+  const live = /זמן אמת/.test(raw);
+  if (live) raw = raw.replace(/ב?זמן אמת/, " ");
   // נקודה מהאפליקציה: "31.92612,35.02213"
   let point = null;
   const coords = raw.match(/(-?\d{1,2}\.\d{2,})\s*,\s*(-?\d{1,3}\.\d{2,})/);
@@ -121,6 +132,11 @@ export function parseNearCommand(rawText, { here = null } = {}) {
     norm = norm.replace(num[0], " ");
   }
   if (!(radius >= MIN_RADIUS_KM && radius <= MAX_RADIUS_KM)) return { error: `רדיוס אפשרי: ${MIN_RADIUS_KM} עד ${MAX_RADIUS_KM} ק"מ.` };
+
+  if (live) {
+    if (!point) return { error: 'חיפוש שזז איתך מפעילים מהאפליקציה: חיפוש, "לפי מיקום", ואז "עקוב אחרי המיקום שלי".' };
+    return { search: liveSearch(point, radius) };
+  }
 
   const placeText = norm
     .replace(KEYWORD, " ")
@@ -158,21 +174,80 @@ export function nearSearch({ lat, lng, name }, radiusKm = DEFAULT_RADIUS_KM) {
   };
 }
 
+// ---------- חיפוש שזז עם הנהג ----------
+
+const livePlace = (point) => {
+  const cities = citiesAt(point);
+  return { cities, place: cities[0] || nearestTown(point)?.name || "" };
+};
+
+export function liveSearch(point, radiusKm = DEFAULT_RADIUS_KM, now = Date.now()) {
+  const r = Math.round(radiusKm);
+  return {
+    mode: "near",
+    live: true,
+    // קבוע, בלי שם המקום: כך תזוזה היא לא "חיפוש חדש" בסטטיסטיקה, והמתג באפליקציה יודע להפעיל אותו שוב
+    origin: `סביבי בזמן אמת ${r} ק"מ`,
+    destination: null,
+    ...livePlace(point),
+    lat: point.lat,
+    lng: point.lng,
+    locatedAt: now,
+    radiusKm: r,
+    displayText: `📍 ${r} ק"מ סביבי, זז איתי (לכל יעד)`,
+  };
+}
+
+export const liveOf = (state) => (state?.active ? state.searches?.find((s) => s.mode === "near" && s.live) : null) || null;
+export const isLiveStale = (search, now = Date.now()) => now - (Number(search.locatedAt) || 0) > LIVE_STALE_MS;
+
+/**
+ * מיקום חדש מהטלפון. מחזיר { search } עם החיפוש המעודכן, או { reason } אם המיקום לא אמין ולא משתמשים בו.
+ * at: מתי הטלפון מדד את המיקום (לא מתי הוא הגיע)
+ */
+export function moveLive(search, { lat, lng, accuracy = 0, at }) {
+  if (!validPoint(lat, lng)) return { reason: "outside" };
+  if (accuracy > LIVE_MAX_ACCURACY_M) return { reason: "accuracy" };
+  if (at < search.locatedAt) return { reason: "old" };
+  const km = airKm(search, { lat, lng });
+  const hours = Math.max(at - search.locatedAt, 1000) / 3600000;
+  if (km > LIVE_JUMP_KM && km / hours > LIVE_MAX_KMH) return { reason: "jump" };
+  const point = { lat: Math.round(lat * 1e5) / 1e5, lng: Math.round(lng * 1e5) / 1e5 };
+  return { search: { ...search, ...point, ...livePlace(point), locatedAt: at } };
+}
+
+/** פעם אחת לכל הפסקה: נהגים שהמיקום שלהם הפסיק להתעדכן. searches: { טלפון: מצב החיפוש } */
+export function createLiveWatch() {
+  const told = new Map(); // phone -> locatedAt שכבר דווח
+  return (searches, now = Date.now()) => {
+    const lost = [];
+    for (const [phone, state] of Object.entries(searches)) {
+      const live = liveOf(state);
+      if (!live || !isLiveStale(live, now)) told.delete(phone);
+      else if (told.get(phone) !== live.locatedAt) {
+        told.set(phone, live.locatedAt);
+        lost.push({ phone, search: live });
+      }
+    }
+    return lost;
+  };
+}
+
 /** אותו חיפוש לפי מיקום (אותה נקודה בערך ואותו רדיוס) */
 export function sameNear(a, b) {
-  return a?.mode === "near" && b?.mode === "near" && a.radiusKm === b.radiusKm && airKm(a, b) < 0.3;
+  return !a?.live && !b?.live && a?.mode === "near" && b?.mode === "near" && a.radiusKm === b.radiusKm && airKm(a, b) < 0.3;
 }
 
 // ---------- התאמת נסיעה ----------
 
-/** נקודת האיסוף של הנסיעה: { lat, lng, precision, label } או null */
+/** נקודת האיסוף של הנסיעה: { lat, lng, precision, label, city } או null */
 export function ridePickup(text) {
   let addr = null;
   try {
     addr = rideAddress(text);
   } catch {}
   const p = addr?.pickup?.point;
-  if (p && Number.isFinite(p.lat)) return { lat: p.lat, lng: p.lng, precision: addr.pickup.precision || p.precision || "", label: addr.pickup.label || addr.fromCity || "" };
+  if (p && Number.isFinite(p.lat)) return { lat: p.lat, lng: p.lng, precision: addr.pickup.precision || p.precision || "", label: addr.pickup.label || addr.fromCity || "", city: addr.fromCity || "" };
 
   // "חשמונאים לשמש 180": יישוב שלא בזיהוי הערים. היישוב הראשון בשורת המסלול שלא מסומן כיעד.
   // ערים מוכרות (CITY_POINTS) בכל מקום בשורה. יישוב קטן רק בתחילת השורה וכשהשורה נראית כמו נסיעה (מחיר או "ל..."):
@@ -189,7 +264,7 @@ export function ridePickup(text) {
       const town = townByName(phrase) || (bare !== phrase ? townByName(bare) : null);
       if (!town) continue;
       if (!CITY_POINTS[town.name] && (i > 0 || !rideLike)) continue;
-      return { lat: town.lat, lng: town.lng, precision: "city", label: town.name };
+      return { lat: town.lat, lng: town.lng, precision: "city", label: town.name, city: town.name };
     }
   }
   return null;
@@ -198,12 +273,17 @@ export function ridePickup(text) {
 // יישובים ששמם מילה רגילה בהודעות ("רחוב הרצל 5", "שני נוסעים", "מיקום" = מ+יקום)
 const COMMON_WORDS = new Set(["רחוב", "שני", "חבר", "קבועה", "מלאה", "יחד", "יעד", "קטנה", "מיקום", "אחד", "זמן", "עצירה", "רגילה", "שקד", "אור", "נוף", "צור", "כרמל", "ניר", "גן", "שדה", "רמות", "מרמות"]);
 
-export function nearVerdict(text, search) {
+export function nearVerdict(text, search, now = Date.now()) {
+  if (search.live && isLiveStale(search, now)) return { ok: false, reason: "המיקום של הנהג לא מתעדכן (חיפוש בזמן אמת)" };
   const pickup = ridePickup(text);
   if (!pickup) return { ok: false, reason: "לא זוהתה נקודת איסוף (חיפוש לפי מיקום)" };
   const km = airKm(search, pickup);
   const where = pickup.label ? ` (${pickup.label})` : "";
   if (km <= search.radiusKm) return { ok: true, reason: `האיסוף${where} ${km.toFixed(1)} ק"מ מ${search.place || "המיקום"}`, km };
+  // "ים שמש 200" בלי רחוב: ידועה רק העיר. נהג שנמצא באותה עיר מקבל, גם רחוק מהמרכז שלה
+  if (search.live && pickup.precision === "city" && search.cities?.includes(pickup.city)) {
+    return { ok: true, reason: `האיסוף ב${pickup.city}, והנהג בעיר`, km };
+  }
   return { ok: false, reason: `האיסוף${where} ${km.toFixed(1)} ק"מ מ${search.place || "המיקום"}, מעבר ל-${search.radiusKm}` };
 }
 

@@ -242,7 +242,7 @@ function searchLines(searches = []) {
 // מזהה יציב לחיפוש: כפתור "הסר" בהודעה ישנה לא ימחק בטעות חיפוש אחר שקיבל את אותו מספר סידורי
 export function searchToken(s) {
   let h = 0;
-  for (const ch of `${s.mode}|${s.origin}|${s.destination || ""}${s.mode === "near" ? `|${s.lat}|${s.lng}` : ""}`) h = (Math.imul(h, 31) + ch.codePointAt(0)) >>> 0;
+  for (const ch of `${s.mode}|${s.origin}|${s.destination || ""}${s.mode === "near" && !s.live ? `|${s.lat}|${s.lng}` : ""}`) h = (Math.imul(h, 31) + ch.codePointAt(0)) >>> 0;
   return String(h);
 }
 
@@ -810,6 +810,14 @@ export function nearPinCard({ place }) {
 export function nearNeedsLocationCard() {
   return {
     text: `📍 *לא ידוע איפה אתה.*\n\nשלח מיקום (📎 ← מיקום ← המיקום הנוכחי), או כתוב שם של מקום:\n*סביב חשמונאים 5*`,
+    buttons: [BTN.menu],
+  };
+}
+
+// חיפוש שזז עם הנהג, בלי מיקום עדכני מהטלפון
+export function liveLocationLostCard() {
+  return {
+    text: "📍 *המיקום שלך הפסיק להתעדכן*, ולכן החיפוש שזז איתך לא מביא כרגע נסיעות.\n\nפתח את האפליקציה לרגע, ובדוק שהמיקום בטלפון דלוק ושיש אינטרנט. החיפוש ימשיך לבד.",
     buttons: [BTN.menu],
   };
 }

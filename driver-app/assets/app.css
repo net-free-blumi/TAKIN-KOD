@@ -17,6 +17,7 @@
   --wall: #ece5dc;
   --bubble-out: #d9f8cb;
   --bubble-in: #fff;
+  --link: #0b63c5;
   color-scheme: light;
 }
 html.dark {
@@ -37,6 +38,7 @@ html.dark {
   --wall: #0b141a;
   --bubble-out: #005c4b;
   --bubble-in: #1f2c34;
+  --link: #7ab8ff;
   color-scheme: dark;
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -347,6 +349,7 @@ p.banner { margin-top: 8px; }
 .mark.green { background: #dcf4e4; color: #1f7a5c; }
 button.green, button.green:active { border-color: #1f7a5c; background: #1f7a5c; color: #fff; font-weight: bold; }
 .confirm-note { margin-top: 14px; font-weight: bold; }
+.text-link { color: var(--link); text-decoration: underline; overflow-wrap: anywhere; unicode-bidi: isolate; }
 .wa-code { margin: 12px 0; padding: 14px 8px; border-radius: 14px; background: var(--soft); text-align: center; font-size: 30px; font-weight: bold; letter-spacing: 3px; user-select: text; }
 .wa-steps { margin: 14px 0; padding-inline-start: 22px; line-height: 1.6; }
 .wa-steps li { margin-bottom: 6px; }

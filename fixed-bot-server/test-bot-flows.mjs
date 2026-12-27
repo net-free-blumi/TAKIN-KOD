@@ -1189,6 +1189,54 @@ try {
     check("חיבור מהאפליקציה: הקוד לא נשלח בוואטסאפ", out.length === mark);
     Date.now = realNow;
 
+    // ---------- חיפוש שזז עם הנהג: ירושלים, ואז ביתר, בלי להפעיל שוב ----------
+    {
+      const app = async (method, route, body) => {
+        const res = await fetch(`http://127.0.0.1:${port}/api/app${route}`, {
+          method, headers: { "Content-Type": "application/json", Authorization: `Bearer ${appToken}` }, body: body ? JSON.stringify(body) : undefined,
+        });
+        return { status: res.status, ...(await res.json()) };
+      };
+      globalThis.__mainUp = true;
+      um.stopUserSearch(DRIVER);
+      check("מיקום בלי חיפוש שזז: לא נשמר, והטלפון מפסיק לשלוח", (await app("POST", "/location", { lat: 31.7, lng: 35.1 })).live === false);
+      const started = await app("POST", "/search", { command: "סביבי בזמן אמת 31.82100,35.18600 5" });
+      check("זז איתי: מתחיל בירושלים", started.search?.searches?.[0]?.live === true && started.search.searches[0].place === "ירושלים", JSON.stringify(started));
+      check("זז איתי: האפליקציה יודעת לשלוח מיקום", (await app("GET", "/events?after=1&wait=0")).live === true && (await app("GET", "/me")).features.liveSearch === true);
+      const dsock = last();
+      const ride = (id, text) => bot.__handle(dsock, { messages: [{
+        key: { remoteJid: "120363000000000001@g.us", id, fromMe: false, participant: "972544440001@s.whatsapp.net" },
+        pushName: "סדרן", messageTimestamp: Math.floor(Date.now() / 1000), message: { conversation: text },
+      }] }, { isMainBot: false, driverPhone: DRIVER });
+      const arrived = async (n) => {
+        const from = out.length;
+        await ride(`LIVEA${n}`, `ים שמש 20${n}`);
+        await ride(`LIVEB${n}`, `ביתר בב 15${n}`);
+        await sleep(200);
+        const text = textOf(out.slice(from).filter((m) => m.jid.startsWith(DRIVER)));
+        return [/ים שמש 20/.test(text), /ביתר בב 15/.test(text)];
+      };
+      check("זז איתי: בירושלים מגיעה ירושלים ולא ביתר", String(await arrived(1)) === "true,false");
+      const before = out.length;
+      const jump = await app("POST", "/location", { lat: 31.6975, lng: 35.1165, accuracy: 20, ageMs: 0 });
+      check("זז איתי: קפיצה של 15 ק\"מ בשנייה לא מתקבלת", jump.used === false && jump.place === "ירושלים", JSON.stringify(jump));
+      // 10 דקות נסיעה מאז המיקום הקודם
+      const state = um.getUserSearch(DRIVER);
+      um.setUserSearch(DRIVER, { ...state, searches: state.searches.map((x) => ({ ...x, locatedAt: Date.now() - 10 * 60 * 1000 })) });
+      const moved = await app("POST", "/location", { lat: 31.6975, lng: 35.1165, accuracy: 20, ageMs: 1000 });
+      check("זז איתי: המיקום עבר לביתר, בלי הודעה בוואטסאפ", moved.used === true && moved.place === "ביתר עילית" && out.length === before, JSON.stringify(moved));
+      check("זז איתי: בביתר מגיעה ביתר ולא ירושלים", String(await arrived(2)) === "false,true");
+      check("מיקום לא תקין נדחה", (await app("POST", "/location", { lat: "x", lng: 35 })).status === 400);
+      const lostFrom = out.length;
+      await bot.checkLiveLocations(Date.now() + 10 * 60 * 1000);
+      check("זז איתי: 10 דקות בלי מיקום, עוד בלי הודעה", out.length === lostFrom);
+      await bot.checkLiveLocations(Date.now() + 16 * 60 * 1000);
+      await bot.checkLiveLocations(Date.now() + 17 * 60 * 1000);
+      check("זז איתי: המיקום נעצר, הודעה אחת לנהג", (textOf(out.slice(lostFrom)).match(/הפסיק להתעדכן/g) || []).length === 1, textOf(out.slice(lostFrom)));
+      um.stopUserSearch(DRIVER);
+      globalThis.__mainUp = false;
+    }
+
     // הבוט מנותק ולנהג אין אפליקציה: קישור להורדה, רק אליו, ולא בשבת
     await fetch(`http://127.0.0.1:${port}/api/app/logout`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${appToken}` }, body: "{}" });
     const from = driverOut.length;

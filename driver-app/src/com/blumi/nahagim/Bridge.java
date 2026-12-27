@@ -26,7 +26,7 @@ final class Bridge {
     private final ChatLink chats;
     // every key the page saves must be here, or it is silently not saved (the "קיבלת" window came back on every refresh)
     private static final String PREFS = "saved|last|size|compact|theme|showKm|showEta|askBusy|logRange|colors|density|lines"
-            + "|approvalSeen|updateSkipped|hiddenChats|contactsDismissed|replies|usage|setupDone|tgKeys|prefsOwner|prefsFresh";
+            + "|approvalSeen|updateSkipped|hiddenChats|contactsDismissed|replies|usage|setupDone|tgKeys|prefsOwner|prefsFresh|liveOk";
 
     Bridge(MainActivity activity) {
         this.activity = activity;
@@ -304,6 +304,14 @@ final class Bridge {
         if (km >= 0 && km <= 300) settings.setMaxKm(km);
     }
 
+    /** A search that moves with the driver is on: the service sends the location to the server until it stops. */
+    @JavascriptInterface
+    public void setLive(boolean on) {
+        if (on == session.live()) return;
+        session.setLive(on);
+        Locator.get(activity).update();
+    }
+
     /** "lat,lng" of the current location, or "" when unknown. Read only when the driver taps "search around me". */
     @JavascriptInterface
     public String here() {
@@ -343,6 +351,7 @@ final class Bridge {
                 .put("chatKey", !session.chatKey().isEmpty())
                 .put("location", settings.location())
                 .put("locationAllowed", Locator.allowed(activity))
+                .put("locationPrecise", Locator.precise(activity))
                 .put("maxKm", settings.maxKm())
                 .put("speechVolume", settings.speechVolume())
                 .put("alertMinutes", settings.alertMinutes())
@@ -596,10 +605,10 @@ final class Bridge {
         if (wa || tg || web) activity.runOnUiThread(() -> activity.openExternal(url));
     }
 
-    /** A page from a Telegram bot's button (a link or the bot's web app with the driver's sign-in): https only. */
+    /** A link in a message, or a Telegram bot's button. Web pages only, opened outside the app. */
     @JavascriptInterface
     public void openWeb(String url) {
-        if (url != null && url.length() <= 4096 && url.matches("https://[A-Za-z0-9.-]{3,100}([/?#]\\S*)?") && !url.matches("(?s).*[\\s<>\"].*")) {
+        if (url != null && url.length() <= 4096 && url.matches("https?://[A-Za-z0-9.-]{3,100}(:[0-9]{1,5})?([/?#]\\S*)?") && !url.matches("(?s).*[\\s<>\"].*")) {
             activity.runOnUiThread(() -> activity.openExternal(url));
         }
     }

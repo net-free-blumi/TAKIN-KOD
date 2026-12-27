@@ -573,7 +573,7 @@ window.createSettings = function createSettings(ctx) {
       const info = ctx.device();
       const on = info.location && info.locationAllowed;
       return [section(
-        item('הצג מרחק מהנסיעה', 'המיקום נשאר בטלפון. רק "חפש סביבי" שולח לשרת את הנקודה, כשלוחצים',
+        item('הצג מרחק מהנסיעה', 'המיקום נשאר בטלפון. לשרת הוא נשלח רק בחיפוש סביבך: פעם אחת, או כל הזמן בחיפוש שזז איתך',
           toggle(on, () => { native.setLocation(!on); ctx.render(); }, 'הצג מרחק מהנסיעה')),
         info.location && !info.locationAllowed
           ? h('div', { className: 'banner' }, h('p', null, 'הטלפון לא אישר גישה למיקום.'),
@@ -963,7 +963,7 @@ window.createSettings = function createSettings(ctx) {
             'בדוק ב"נסיעות וסינון" שלא כיבית קבוצות או סיננת יותר מדי.',
             'ודא שהוואטסאפ מקושר לבוט (כתוב בראש ההגדרות).'),
           guide('פרטיות',
-            'המיקום נשאר בטלפון. "מרחק אמיתי" שולח אותו לשירות מפות רק כשלוחצים.',
+            'המיקום נשאר בטלפון, חוץ מחיפוש סביבך. "מרחק אמיתי" שולח אותו לשירות מפות רק כשלוחצים.',
             'הצ\'אטים עוברים מוצפנים. הודעות הקבוצות נשמרות רק בזיכרון של השרת.')),
       ];
     },
@@ -1086,7 +1086,7 @@ window.createSettings = function createSettings(ctx) {
       }
       const thread = h('div', { className: 'thread support-thread' }, open.messages.map((m) => h('div', { className: m.from === 'driver' ? 'bubble out' : 'bubble in' },
         m.from === 'driver' ? null : h('div', { className: 'bubble-name' }, 'המנהל'),
-        h('div', { className: 'bubble-text' }, m.text),
+        h('div', { className: 'bubble-text' }, ctx.linkText(m.text)),
         h('div', { className: 'bubble-meta' }, ctx.clock(m.at)))));
       return [
         h('p', { className: 'notice' }, `פנייה #${open.id} · ${STATUS_TEXT[open.status] || ''}`),
@@ -1123,6 +1123,11 @@ window.createSettings = function createSettings(ctx) {
 
   // מה חדש בגרסאות האחרונות. נכתב עם כל שחרור (וגם ב-public/app-version.json)
   const WHATS_NEW = [
+    ['2.5.1', [
+      '📍 חיפוש שזז איתך: מפעילים פעם אחת, והנסיעות מגיעות מהמקום שבו אתה נמצא. בחיפוש, "לפי מיקום"',
+      '🔗 קישורים לחיצים: בנסיעות, בצ\'אטים ובהודעות של הקבוצה',
+      '💬 קישור לוואטסאפ נפתח ישר בצ\'אט שבאפליקציה',
+    ]],
     ['2.5.0', [
       ...(window.createWaLink ? ['🔗 חיבור הוואטסאפ ישר מהאפליקציה: מקבלים קוד, מדביקים בוואטסאפ, וזהו'] : []),
       '🚖 כשהבוט בוואטסאפ לא זמין האפליקציה ממשיכה לעבוד, ומופיעה הודעה קצרה במסך הראשי',

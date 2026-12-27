@@ -831,7 +831,7 @@ window.createChats = function createChats(ctx) {
     return h('div', { className: `${message.me ? 'bubble out' : 'bubble in'}${info && info.kind !== 'audio' ? ' has-media' : ''}` },
       message.quote ? h('div', { className: 'bubble-quote' }, message.quote) : null,
       info ? mediaView(message) : null,
-      text ? h('div', { className: 'bubble-text' }, text) : null,
+      text ? h('div', { className: 'bubble-text' }, ctx.linkText(text)) : null,
       // הודעה מהבוט שאי אפשר להציג כאן: פתיחה ישירה בטלגרם, כדי לא לפספס
       !message.me && /^⚠️ הבוט שלח הודעה/.test(message.text || '') && current()?.bot && native.openTelegram
         ? button([icon('external'), h('span', null, ' פתח בטלגרם')], () => native.openTelegram(`https://t.me/${current().bot}`), 'call')
@@ -851,7 +851,7 @@ window.createChats = function createChats(ctx) {
     const open = () => {
       const chat = s.list.find((c) => c.phone === phone);
       if (chat) show(chat.id);
-      else native.whatsapp(phone);
+      else ctx.openLink(`https://wa.me/${phone}`);
     };
     return h('div', { className: 'tg-approved' },
       h('strong', null, '🎉 הסדרן אישר לך'),
@@ -861,13 +861,9 @@ window.createChats = function createChats(ctx) {
 
   // קישור מכפתור של בוט: t.me בטלגרם, אחר בדפדפן (גם אפליקציית הרשת של הבוט, עם הכניסה של הנהג)
   function openTgUrl(url) {
-    // קישור וואטסאפ לסדרן (wa.me): הצ'אט איתו כאן באפליקציה, אם הוא קיים
-    const wa = /^https:\/\/(?:wa\.me|api\.whatsapp\.com\/send\/?\?phone=)\/?(\d{9,15})/i.exec(url)?.[1];
-    const local = wa && s.list.find((c) => c.phone === (wa.startsWith('0') ? `972${wa.slice(1)}` : wa));
-    if (local) return show(local.id);
+    // קישור וואטסאפ לסדרן (wa.me) נפתח בצ'אט איתו כאן באפליקציה
     if (/^https:\/\/t\.me\//i.test(url) && native.openClaimLink) native.openClaimLink(url);
-    else if (native.openWeb) native.openWeb(url);
-    else if (native.openClaimLink) native.openClaimLink(url);
+    else ctx.openLink(url);
   }
   function openBotInTelegram(note) {
     const bot = String(s.open || '').replace(/^tg:/, '');
@@ -1254,6 +1250,26 @@ window.createChats = function createChats(ctx) {
       button('ביטול', closeSheet, 'link wide'));
   }
 
+  // קישור וואטסאפ: הצ'אט עם המספר כאן, גם אם עוד לא הייתה שיחה. הטקסט של הקישור מחכה בתיבה, והנהג שולח.
+  // false = אי אפשר כאן (הצ'אטים לא מחוברים, או תקלה), ואז הקישור נפתח בוואטסאפ
+  async function openPhone(phone, text = '') {
+    if (!paired()) return false;
+    let id = s.list.find((c) => c.phone === phone)?.id;
+    if (!id) {
+      try {
+        id = (await secure('openPhone', { phone })).chat;
+      } catch (err) {
+        if (err.status === 410) lost();
+        return false;
+      }
+    }
+    closeSheet();
+    ctx.goChats();
+    if (text) s.drafts.set(id, text);
+    show(id);
+    return true;
+  }
+
   // מספר שהסדרן שלח אחרי שביקשת את הנסיעה
   function customerFor(ride) {
     if (!ride.contact || !['requested', 'got'].includes(ride.status)) return null;
@@ -1262,7 +1278,7 @@ window.createChats = function createChats(ctx) {
   }
 
   return {
-    screen, update, setActive, refresh, openRide, back, reset, confirmOff, customerFor,
+    screen, update, setActive, refresh, openRide, openPhone, back, reset, confirmOff, customerFor,
     // מהתראה על הודעה חדשה
     // צ'אט באפליקציה עם מי שביקש נסיעה שהפצת
     async openPerson(jobId, n) {

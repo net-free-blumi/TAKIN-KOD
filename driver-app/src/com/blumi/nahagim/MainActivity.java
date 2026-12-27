@@ -176,7 +176,8 @@ public final class MainActivity extends Activity {
     }
 
     void requestLocation() {
-        if (Locator.allowed(this)) {
+        // An approximate location is enough, except for a search that moves with the driver
+        if (Locator.precise(this) || Locator.allowed(this) && !new Session(this).live()) {
             locationChanged();
             return;
         }
