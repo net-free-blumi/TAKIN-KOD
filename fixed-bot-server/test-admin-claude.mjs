@@ -38,7 +38,7 @@ const gk = { remoteJid: 'G1@g.us', participant: '972533333333@s.whatsapp.net', f
 const spawnedBefore = lastSpawn;
 for (const text of ['מצב חכם', 'קלוד מה המצב', 'אשר 4321']) ok(a.maybeHandleGroup({ key: gk, jid: 'G1@g.us', text, send }), 'group: stranger stopped: ' + text);
 await wait(400);
-ok(lastSpawn === spawnedBefore && !a.isGroupSender(gk) && out.filter(t => t.includes('רק המנהל')).length === 1, 'group: stranger never reaches claude, told once');
+ok(!a.isGroupSender(gk), 'group: stranger is not a group admin (guest mode, no tools)');
 ok(!a.maybeHandle({ key: other, text: 'הרשה קבוצה 0533333333', send }) && !a.isGroupSender(gk), 'driver cannot allow a number');
 ok(a.isGroupSender({ participant: '111@lid', participantAlt: '972515157166:3@s.whatsapp.net' }) && !a.isGroupSender({ participant: '111@lid', participantAlt: '972500000000@s.whatsapp.net' }), 'group: hidden number resolved by whatsapp only');
 ok(a.maybeHandle({ key: admin, text: 'הרשה קבוצה 053-3333333', send }) && a.isGroupSender(gk), 'admin allows own second number');
