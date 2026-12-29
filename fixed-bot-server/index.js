@@ -2497,15 +2497,16 @@ async function handleIncomingMessage(sock, upsert, sessionContext) {
 
           try {
             const hadCode = Boolean(getActivePairingCode(phoneForPairing));
+            const pairOpts = { fresh: /^קוד חדש/.test(norm) };
             const code = await requestDriverPairingCode(phoneForPairing, {
               onRideMessage: handleIncomingMessage,
               onReaction: handleReaction,
               onStatusChange: handleDriverStatusChange,
               onEvent: recordEvent,
-            });
+            }, pairOpts);
             console.log(`🔑 [צימוד ${ilTime()} ...${String(phoneForPairing).slice(-4)}] קוד נשלח לנהג בבוט${isLid(senderPhone) ? " (כתב מ-LID, המספר הוקלד ידנית)" : ""}`);
-            await sendPairingCodeMessages(sock, jid, code, { phone: phoneForPairing, replaced: hadCode });
-            schedulePairingReminder(sock, jid, phoneForPairing);
+            await sendPairingCodeMessages(sock, jid, code, { phone: phoneForPairing, replaced: hadCode && !pairOpts.reused });
+            if (!pairOpts.reused) schedulePairingReminder(sock, jid, phoneForPairing);
             recordEvent("system", `נוצר קוד חיבור נהג עבור ${phoneForPairing}`);
           } catch (err) {
             if (err.code === "PAIRING_COOLDOWN" && err.activeCode) {
@@ -4888,8 +4889,8 @@ const dashboardRuntime = {
     const mainSock = getMainBotSock();
     if (code && mainSock && getMainBotStatus().connected) {
       const jid = getDestinationJid(cleanPhone(phone));
-      schedulePairingReminder(mainSock, jid, phone);
-      sendPairingCodeMessages(mainSock, jid, code, { phone: cleanPhone(phone), replaced: hadCode })
+      if (!options.reused) schedulePairingReminder(mainSock, jid, phone);
+      sendPairingCodeMessages(mainSock, jid, code, { phone: cleanPhone(phone), replaced: hadCode && !options.reused })
         .catch((e) => console.log(`⚠️ קוד החיבור מהאתר לא נשלח לנהג בוואטסאפ: ${e?.message}`));
     }
     return code;

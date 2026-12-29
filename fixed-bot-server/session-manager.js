@@ -517,6 +517,7 @@ function buildSocket(version, state, { pairing = false } = {}) {
 // ==========================================
 const PAIRING_QR_MS = 50 * 1000;
 const PAIRING_ACCEPT_WAIT_MS = 2500;
+const PAIRING_REUSE_MS = 4 * 60 * 1000; // קוד חי לא מוחלף בבקשה חוזרת בתוך הזמן הזה
 
 function pairingLogger(base) {
   const loud = (obj, msg) => {
@@ -1450,6 +1451,19 @@ export async function requestDriverPairingCode(phone, callbacks = {}, options = 
   if (existingSession?.status === "connected") {
     throw new Error("הוואטסאפ של הנהג כבר מחובר. אין צורך בקוד צימוד חדש.");
   }
+  // קוד חי שעדיין לא הוזן: בקשה חוזרת (נהג שלחץ שוב, אתר, אפליקציה) מחזירה את אותו קוד.
+  // בקשה חדשה סוגרת את הסוקט ומבטלת את הקוד שהנהג אולי באמצע להזין, וגם מעלה את הסיכוי שוואטסאפ יחסום.
+  // קוד חדש בכוונה: options.fresh / options.forceReset, או אחרי שהקוד כבר הוזן ולא הושלם.
+  if (
+    !options.forceReset && !options.fresh &&
+    existingSession?.sock && existingSession.pairingCode && existingSession.status === "pairing_ready" &&
+    !existingSession.sock.__pairingCodeEntered &&
+    now - (existingSession.pairingCodeAt || 0) < PAIRING_REUSE_MS
+  ) {
+    options.reused = true;
+    console.log(`♻️ [צימוד ${ilTime()} ...${driverPhone.slice(-4)}] בקשה חוזרת: מחזירים את הקוד החי (לא מפיקים חדש)`);
+    return existingSession.pairingCode;
+  }
   // נהג מקושר שרק מתחבר מחדש: קוד חדש היה מעביר חיבור תקין לארכיון ומנתק אותו
   if (!options.forceReset && getDriverLinkState(driverPhone) === "reconnecting") {
     throw Object.assign(new Error("הנהג כבר מקושר ומתחבר מחדש לבד. אין צורך בקוד."), { code: "ALREADY_LINKED" });
@@ -1492,6 +1506,7 @@ export async function requestDriverPairingCode(phone, callbacks = {}, options = 
     await assertPairingAccepted(sock, requestedAt);
     console.log(`🔑 [צימוד ${ilTime()} ...${driverPhone.slice(-4)}] הופק קוד ${code} לנהג${options.replaced ? " (הקוד הקודם בוטל)" : ""}, תקף כ-5 דקות`);
     session.pairingCode = code;
+    session.pairingCodeAt = Date.now();
     session.status = "pairing_ready";
     return code;
   } catch (err) {
