@@ -269,6 +269,19 @@ export function createAdminClaude({
       // חבר אחר בקבוצה: רק שאלות, בלי כלים, בלי גישה לשרת ובלי פעולות
       const gq = raw.replace(/^(?:קלוד|claude)(?:[\s,:]+|$)/i, "").trim();
       if (!gq) return true;
+      // פקודת חיפוש ("פנוי שמש", "פ ים", "תפוס"): כל חבר בקבוצה מפעיל חיפוש של המנהל ישירות, בלי Claude ובלי כלים
+      if (/^(?:(?:פנוי|פ)\s+\S.{0,60}|תפוס)$/.test(gq) && !/[\n\r]/.test(gq)) {
+        const stop = gq === "תפוס";
+        callApi("POST", stop ? "/api/search/stop" : "/api/search", stop ? {} : { command: gq })
+          .then((r) => {
+            log(`⚡ [קבוצה] חיפוש מחבר בקבוצה -> ${r.status}`);
+            let msg = r.text.slice(0, 300);
+            try { const j = JSON.parse(r.text); msg = j.message || j.error || msg; } catch {}
+            safeSend(send, `${r.status < 300 ? "✅" : "⚠️"} ${msg}`);
+          })
+          .catch((e) => safeSend(send, "⚠️ החיפוש נכשל: " + String(e?.message || e).slice(0, 200)));
+        return true;
+      }
       if (busy) {
         safeSend(send, "⏳ עוד עובד על ההודעה הקודמת, נסה שוב עוד רגע.");
         return true;
