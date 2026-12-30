@@ -1720,6 +1720,13 @@ export function isTransientClose(code, message) {
   return /stream errored|connection closed|timed out|connection lost|restart required/i.test(String(message || "")) || code === 408 || code === 428 || code === 515 || code === 503;
 }
 function noteAbnormalClose(who, code, err) {
+  if (code === 500) {
+    try {
+      const d = err?.data ? JSON.stringify(err.data).slice(0, 200) : "";
+      const st = String(err?.stack || "").split("\n").slice(0, 3).join(" | ").slice(0, 300);
+      console.log(`🔍 [סיבת ניתוק 500] ${who === "main" ? "בוט ראשי" : "נהג ..." + String(who).slice(-4)}: ${String(err?.message || "").slice(0, 200)} ${d} ${st}`);
+    } catch (e) {}
+  }
   const label = ABNORMAL_CLOSE[code];
   if (!label || isTransientClose(code, err?.message)) return;
   try {
