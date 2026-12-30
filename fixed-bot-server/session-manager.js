@@ -11,6 +11,8 @@ import makeWASocket, {
 } from "@whiskeysockets/baileys";
 import pino from "pino";
 import { installSignalSessionFix } from "./signal-session-fix.js";
+import { installSenderKeyLimit } from "./sender-key-limit.js";
+import { installNativeGroupVerify } from "./group-verify-native.js";
 import { createKeyCache } from "./key-cache.js"; // לא NodeCache: חישוב הגודל שלו אכל את רוב המעבד
 import fs from "node:fs";
 import path from "node:path";
@@ -153,6 +155,8 @@ function detachSock(sock) {
 }
 
 installSignalSessionFix(); // עונים לנהג בסשן ההצפנה שהטלפון שלו באמת משתמש בו
+installSenderKeyLimit(); // מפתחות של הודעות שדולגו לא מצטברים ומעמיסים על כל הודעת קבוצה
+installNativeGroupVerify(); // אימות חתימה של כל הודעת קבוצה: כ-0.1ms במקום כ-15ms
 
 // מאגר הודעות יוצאות - נדרש ל-getMessage כדי ש-Baileys יוכל לשלוח מחדש הודעה שהנמען לא הצליח לפענח
 const SENT_STORE_LIMIT = 5000;
