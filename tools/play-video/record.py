@@ -84,6 +84,7 @@ def tap_field():
 
 # Sign in before the recording starts, so the code is never on screen
 adb("emu", "geo", "fix", "34.9885", "31.7470")
+adb("shell", "dumpsys", "deviceidle", "whitelist", f"+{PKG}")  # as after the setup screen's battery step
 adb("shell", "am", "start", "-n", f"{PKG}/.MainActivity")
 find("שלח לי קוד", 60)
 tap_field()
@@ -99,7 +100,7 @@ tap("^דלג$|המשך לאפליקציה", 10, optional=True, pause=3)
 tap("^Allow$", 3, optional=True)
 shot("home")
 
-rec = subprocess.Popen(["adb", "shell", "screenrecord", "--time-limit", "175", "--bit-rate", "4000000", "/sdcard/video.mp4"])
+rec = subprocess.Popen(["adb", "shell", "screenrecord", "--time-limit", "178", "--bit-rate", "4000000", "/sdcard/video.mp4"])
 time.sleep(3)
 tap("^חיפוש$", pause=2)
 tap("לפי מיקום", pause=2, scroll=True)
@@ -126,18 +127,31 @@ shot("background")
 adb("shell", "cmd", "statusbar", "expand-notifications")
 time.sleep(5)
 shot("shade")
-if not find("עצירת חיפוש", 2):
-    # the constant line is folded in the silent section
-    tap("ממתין לנסיעות", 5, optional=True)
+expand = [n for n in nodes() if n[0] == "Expand"]
+if expand:
+    first = min(expand, key=lambda n: n[3])
+    adb("shell", "input", "tap", str(first[2]), str(first[3]))
+    time.sleep(5)
     shot("shade-open")
-time.sleep(2)
-tap("עצירת חיפוש", 10, optional=True, pause=4)
-shot("stopped")
 adb("shell", "cmd", "statusbar", "collapse")
 time.sleep(1)
+# Stop the search in the app: the constant notification and the location updates end
 adb("shell", "am", "start", "-n", f"{PKG}/.MainActivity")
+time.sleep(4)
+print("home:", [n for n in nodes() if n[0]][:14])
+switch = max((n for n in nodes() if n[0].startswith("פנוי")), key=lambda n: n[2], default=None)
+if not switch:
+    raise SystemExit("no switch")
+adb("shell", "input", "tap", str(switch[2]), str(switch[3]))
 time.sleep(5)
-shot("end")
+shot("stopped")
+adb("shell", "input", "keyevent", "KEYCODE_HOME")
+time.sleep(2)
+adb("shell", "cmd", "statusbar", "expand-notifications")
+time.sleep(5)
+shot("shade-after-stop")
+adb("shell", "cmd", "statusbar", "collapse")
+time.sleep(1)
 adb("shell", "pkill", "-INT", "screenrecord", check=False)
 rec.wait(timeout=30)
 time.sleep(3)
