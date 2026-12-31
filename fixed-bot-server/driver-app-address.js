@@ -898,7 +898,7 @@ export function rideAddress(rawText, { hint = "" } = {}) {
     // "חבקוק הנביא רמה ג לרמה א": שכונה שכתובה אחרי הרחוב שלה היא השכונה שלו, לא היעד
     if (!swapped && pick && drop && ["street", "place"].includes(pick.kind) && drop.kind === "zone" && !drop.role && drop.seg === pick.seg && drop.zone === pick.zone) {
       const later = spots.find((s) => s.at > drop.at && s.name !== pick.name && s.name !== drop.name);
-      if (later) drop = later;
+      drop = later || null;
     }
     // "רמה ג חגי": שכונה ואחריה רחוב באותו קטע, הרחוב הוא הכתובת
     if (pick && drop && pick.kind === "zone" && !["zone", "hood"].includes(drop.kind) && drop.seg === pick.seg && drop.role !== "to") {
