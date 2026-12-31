@@ -14,6 +14,7 @@ import { installSignalSessionFix } from "./signal-session-fix.js";
 import { installSenderKeyLimit } from "./sender-key-limit.js";
 import { installNativeGroupVerify } from "./group-verify-native.js";
 import { ackStatusStanzas } from "./status-ack.js";
+import { createRepeatGuard } from "./repeat-guard.js";
 import { createKeyCache } from "./key-cache.js"; // לא NodeCache: חישוב הגודל שלו אכל את רוב המעבד
 import fs from "node:fs";
 import path from "node:path";
@@ -385,6 +386,7 @@ function fastSkipOldGroupBacklog(sock) {
   const original = ws.listeners("CB:message");
   if (!original.length) return;
   ws.removeAllListeners("CB:message");
+  const repeats = createRepeatGuard();
   ws.on("CB:message", async (node) => {
     const a = node?.attrs || {};
     // אבחון: כמה הודעות קבוצה הגיעו מוואטסאפ לחיבור הזה בכלל (לפני פענוח ועיבוד)
@@ -408,6 +410,17 @@ function fastSkipOldGroupBacklog(sock) {
         // אם האישור נכשל - טיפול רגיל
       }
     }
+    // הודעה שכבר נכשלה בכל הנסיונות וחוזרת שוב: מאשרים ומדלגים, אחרת הלולאה לא נגמרת (repeat-guard.js)
+    const over = repeats.over(node);
+    if (over) {
+      try {
+        await sock.sendMessageAck(node);
+        if (over === 1) console.log(`🛑 [הודעה חוזרת ...${who().slice(-3)}] הודעה ${String(a.id).slice(0, 10)} מ-${String(a.from || "").endsWith("@g.us") ? "קבוצה" : "צ'אט"} ...${String(a.from || "").split("@")[0].slice(-4)} לא פוענחה בכל הנסיונות. מפסיקים לנסות`);
+        return;
+      } catch (e) {
+        // אם האישור נכשל - טיפול רגיל
+      }
+    }
     for (const fn of original) await fn(node);
   });
 }
@@ -421,7 +434,7 @@ const RETRY_EVENTS = new Map([
   ["reg id mismatch on retry without bundle, deleting session", "⚠️ [שליחה חוזרת] המכשיר הוחלף, מתחילים הצפנה מחדש"],
   ["base key collision on retry, forcing fresh session", "⚠️ [שליחה חוזרת] התנגשות מפתחות, מתחילים הצפנה מחדש"],
   ["reached retry limit, clearing", "❌ [שליחה חוזרת] נגמרו הנסיונות, ההודעה לא פוענחה אצל המקבל"],
-  ["reached retry limit with new retry manager, clearing", "❌ [שליחה חוזרת] נגמרו הנסיונות, ההודעה לא פוענחה אצל המקבל"],
+  ["reached retry limit with new retry manager, clearing", "❌ [שליחה חוזרת] נגמרו הנסיונות, הודעה שקיבלנו לא פוענחה אצלנו"],
   ["error in sending message again", "❌ [שליחה חוזרת] השליחה החוזרת נכשלה"],
   ["will not send message again, as sent too many times", "❌ [שליחה חוזרת] כבר נשלחה שוב יותר מדי פעמים, לא שולחים"],
   ["recv retry for not fromMe message", "ℹ️ [שליחה חוזרת] ביקשו שוב הודעה שלא אנחנו שלחנו"],
