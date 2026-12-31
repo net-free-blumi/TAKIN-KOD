@@ -356,7 +356,7 @@ export function cleanTelegramButtons(rows) {
   return out.length ? out : undefined;
 }
 
-export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone, getRide, quoteForRide, getPublishContact = () => null, onIncoming = () => {}, acceptPrivate = () => true, getSentText = () => null, extraOps = {}, onError, now = Date.now, downloadMedia = baileysDownload, telegram = null }) {
+export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone, getRide, quoteForRide, getPublishContact = () => null, onPairing = () => {}, onIncoming = () => {}, acceptPrivate = () => true, getSentText = () => null, extraOps = {}, onError, now = Date.now, downloadMedia = baileysDownload, telegram = null }) {
   const pairings = new Map(); // device id -> { phone, key, code, expiresAt }
   const drivers = new Map();
   const dirty = new Set();
@@ -762,6 +762,7 @@ export function createDriverChats({ dir, isActiveDevice, getSession, getBotPhone
     for (const [id, p] of pairings) if (now() > p.expiresAt) pairings.delete(id);
     forget(device.id);
     pairings.set(device.id, { phone: device.phone, key: pairing.key, code: pairing.code, expiresAt: now() + PAIR_TTL });
+    onPairing(device.phone, pairing.code);
     return { server: pairing.serverPublic, botPhone: getBotPhone() };
   }
 

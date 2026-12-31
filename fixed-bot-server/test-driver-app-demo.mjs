@@ -1,12 +1,14 @@
 // חשבון ההדגמה לבודקים של גוגל: כניסה, נסיעות לדוגמה, והפרדה מלאה מהנהגים.
 //   node test-driver-app-demo.mjs
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createDriverApp } from "./driver-app.js";
 import { withDemoAccount } from "./driver-app-demo.js";
+import { open, seal } from "./driver-app-secure.js";
 
 const DEMO = "0500000000";
 const CODE = "482913";
@@ -27,7 +29,7 @@ function make(env) {
     getSearch: () => ({ get: () => ({ active: false }) }),
     onError: fail,
   });
-  return { app: withDemoAccount(real, { env, dir: tmp(), sendEveryMs: 20, onError: fail }), real, sent };
+  return { app: withDemoAccount(real, { env, dir: tmp(), sendEveryMs: 20, answerMs: 10, onError: fail }), real, sent };
 }
 
 async function call(app, method, url, body, token) {
@@ -101,6 +103,48 @@ try {
   const claimed = await call(app, "POST", "/api/app/rides/claim", { id: rides[0].id }, demo);
   assert.equal(claimed.status, 200, JSON.stringify(claimed.body));
   assert.equal(claimed.body.ride.status, "requested");
+
+  // הסדרן לדוגמה מאשר
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  await wait(40);
+  const mine = (await get("/api/app/rides")).rides.find((r) => r.id === rides[0].id);
+  assert.equal(mine.status, "got");
+  assert.equal(mine.canChat, true);
+
+  // צ'אטים: מתחברים לבד, פותחים מהנסיעה, שולחים ומקבלים תשובה
+  const client = crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const started = await call(app, "POST", "/api/app/chat/start", { key: client.publicKey.export({ format: "der", type: "spki" }).toString("base64") }, demo);
+  assert.equal(started.status, 200, JSON.stringify(started.body));
+  const server = crypto.createPublicKey({ key: Buffer.from(started.body.server, "base64"), format: "der", type: "spki" });
+  const key = crypto.createHash("sha256").update("nahagim-chat-v1").update(crypto.diffieHellman({ privateKey: client.privateKey, publicKey: server })).digest();
+  await wait(40);
+  const chat = async (op, args) => {
+    const rid = crypto.randomUUID();
+    const r = await call(app, "POST", "/api/app/chat", { box: seal(key, { op, args, rid, ts: Date.now() }, "req") }, demo);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const out = open(key, r.body.box, `res|${crypto.createHash("sha256").update(rid).digest("hex")}`);
+    assert.equal(out.status, 200, JSON.stringify(out.body));
+    return out.body;
+  };
+  const { chat: chatId } = await chat("open", { rideId: rides[0].id });
+  await chat("send", { chat: chatId, text: "אני בדרך" });
+  await wait(40);
+  const synced = JSON.stringify(await chat("sync", { chat: chatId }));
+  assert.match(synced, /אני בדרך/);
+  assert.match(synced, /תשובה אוטומטית/);
+
+  // הפצה: לקבוצות מומצאות, ונהגים לדוגמה מבקשים
+  const { groups } = await get("/api/app/groups");
+  assert.equal(groups.length, 3);
+  const listed = await call(app, "POST", "/api/app/publish/list", { no: 1, groups }, demo);
+  assert.equal(listed.status, 200, JSON.stringify(listed.body));
+  const job = await call(app, "POST", "/api/app/publish/start", { text: "בית שמש לירושלים 170", list: 1 }, demo);
+  assert.equal(job.status, 200, JSON.stringify(job.body));
+  await wait(60);
+  const state = await get("/api/app/publish");
+  assert.equal(state.jobs[0].requesters.length, 2, JSON.stringify(state.jobs[0]));
+  const given = await call(app, "POST", "/api/app/publish/give", { id: state.jobs[0].id, n: state.jobs[0].requesters[0].n }, demo);
+  assert.equal(given.status, 200, JSON.stringify(given.body));
 
   const stopped = await call(app, "POST", "/api/app/search/stop", {}, demo);
   assert.equal(stopped.body.search.active, false);
