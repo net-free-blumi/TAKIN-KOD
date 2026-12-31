@@ -1,3 +1,4 @@
+import "./quiet-signal-logs.js";
 import { shouldAskDailySearch, shouldAskNoonSearch, isShabbatOrYomTov } from "./work-day.js";
 import cron from "node-cron";
 import fs from "node:fs";
