@@ -13,6 +13,7 @@ import pino from "pino";
 import { installSignalSessionFix } from "./signal-session-fix.js";
 import { installSenderKeyLimit } from "./sender-key-limit.js";
 import { installNativeGroupVerify } from "./group-verify-native.js";
+import { ackStatusStanzas } from "./status-ack.js";
 import { createKeyCache } from "./key-cache.js"; // לא NodeCache: חישוב הגודל שלו אכל את רוב המעבד
 import fs from "node:fs";
 import path from "node:path";
@@ -497,6 +498,7 @@ function buildSocket(version, state, { pairing = false } = {}) {
   });
   wrapSendStore(sock);
   fastSkipOldGroupBacklog(sock);
+  if (!pairing) ackStatusStanzas(sock); // בלי זה וואטסאפ מנתק כל 50 דקות. ספריית הקישור (7.3) מאשרת לבד
   if (pairing) {
     watchPairing(sock);
     const requestCode = sock.requestPairingCode;
