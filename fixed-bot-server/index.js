@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { nonRideReason, normalizeText, extractPrice, isSearchCommand, isStopCommand, hasStopWord, extractRequestPhone, parseDriverCommand, processDriverCommand, rideMatches, matchesAnySearch, findPlaces, extractDispatcherContact, buildQuotedRideMessage, noPrivateRequest, privateRequestOnly } from "./matcher.js";
 import { createDeduper } from "./dedupe.js";
+import { startHeapWatch } from "./heap-watch.js";
 import { isCommandDisabled, disabledReplyText } from "./bot-texts.js";
 import { startDashboard, recordEvent, recordError, getRecentEvents, getErrorReports } from "./dashboard-api.js";
 import { createAdminAiFromEnv } from "./admin-ai.js";
@@ -193,6 +194,7 @@ function isRegisteredPhone(raw) {
   return (data.pendingUsers || []).some((u) => cleanPhone(u.phone) === phone);
 }
 
+startHeapWatch(); // אבחון זמני לקריסת הזיכרון של 31.12, נעצר לבד אחרי 20 דקות
 const groupMetadataCache = new Map();
 const GROUP_METADATA_FILE = new URL("./group-metadata.json", import.meta.url);
 
