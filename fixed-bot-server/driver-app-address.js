@@ -895,6 +895,11 @@ export function rideAddress(rawText, { hint = "" } = {}) {
     const swapped = start.length === 1 && !start[0].role && start[0].name !== target[0].name;
     if (swapped) pick = start[0];
     let drop = swapped ? { ...target[0], seg: -1, at: Infinity } : pick ? spots.find((s) => s.at > pick.at && s.name !== pick.name) || null : spots[0] || null;
+    // "חבקוק הנביא רמה ג לרמה א": שכונה שכתובה אחרי הרחוב שלה היא השכונה שלו, לא היעד
+    if (!swapped && pick && drop && ["street", "place"].includes(pick.kind) && drop.kind === "zone" && !drop.role && drop.seg === pick.seg && drop.zone === pick.zone) {
+      const later = spots.find((s) => s.at > drop.at && s.name !== pick.name && s.name !== drop.name);
+      if (later) drop = later;
+    }
     // "רמה ג חגי": שכונה ואחריה רחוב באותו קטע, הרחוב הוא הכתובת
     if (pick && drop && pick.kind === "zone" && !["zone", "hood"].includes(drop.kind) && drop.seg === pick.seg && drop.role !== "to") {
       pick = { ...drop, hood: pick.label, hoodWritten: true };
