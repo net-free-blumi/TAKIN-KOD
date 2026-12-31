@@ -167,6 +167,16 @@ function startAutoUpdatePoller() {
   console.log(`🔄 עדכון אוטומטי מ-GitHub פעיל (בדיקה כל ${everyMs / 1000} שניות)`);
 }
 
+/**
+ * הכתובת של מי שהתחבר לשרת. מאחורי ה-HTTPS המקומי (Caddy) כל החיבורים מגיעים
+ * מ-127.0.0.1, ולכן משם, ורק משם, הכתובת נלקחת מ-X-Peer-IP שהוא מוסיף.
+ */
+export function getPeerIp(req) {
+  const socketIp = req.socket?.remoteAddress || "unknown";
+  if (!/^(::1|(::ffff:)?127\.)/.test(socketIp)) return socketIp;
+  return String(req.headers?.["x-peer-ip"] || "").trim() || socketIp;
+}
+
 function getClientIp(req) {
   const forwarded = req.headers["x-forwarded-for"];
   if (forwarded) {
@@ -890,7 +900,7 @@ export function startDashboard(runtime) {
     const ip = getClientIp(req);
     const now = Date.now();
     const failed = failedLogins.get(ip);
-    const socketIp = req.socket?.remoteAddress || "unknown";
+    const socketIp = getPeerIp(req);
     let bySocket = failedBySocket.get(socketIp);
     if (!bySocket || now > bySocket.resetAt) bySocket = { count: 0, resetAt: now + 15 * 60 * 1000 };
     if (bySocket.count >= MAX_FAILURES_PER_SOCKET) {
@@ -2034,7 +2044,7 @@ export function startDashboard(runtime) {
   // שגיאות מהדפדפן של אתר הניהול (קריסת מסך, בקשה שנכשלה). מוגבל בקצב ובגודל - אי אפשר להציף
   const clientErrorHits = new Map();
   app.post("/api/errors/client", (req, res) => {
-    const ip = req.socket?.remoteAddress || "unknown";
+    const ip = getPeerIp(req);
     const now = Date.now();
     const hit = clientErrorHits.get(ip);
     if (hit && now - hit.at < 60000 && hit.n >= 10) return res.status(429).json({ ok: false });
