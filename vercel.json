@@ -2,6 +2,10 @@
   "rewrites": [
     {
       "source": "/api/(.*)",
+      "destination": "http://82.70.210.206:3000/api/$1"
+    },
+    {
+      "source": "/api-tls/(.*)",
       "destination": "https://82-70-210-206.sslip.io/api/$1"
     },
     {
