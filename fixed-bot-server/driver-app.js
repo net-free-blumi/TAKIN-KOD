@@ -89,6 +89,8 @@ export function createDriverApp({
   onApproved = async () => {},
   // קוד קבוע ומגבלות אחרות, רק לחשבון ההדגמה (driver-app-demo.js)
   authOptions = {},
+  // (phone, code) בתחילת חיבור הצ'אטים. רק בחשבון ההדגמה, שמאשר לעצמו. אצל נהג רק הודעה מהוואטסאפ שלו מאשרת
+  onChatPairing = () => {},
 }) {
   const store = createDriverAppStore(dir, { onError });
   const auth = createDriverAuth({ store, canUseApp: isApproved, isBotOnline, sendCode, onError, now, codeInSelfChat: () => !isMainBotOnline(), ...authOptions });
@@ -173,6 +175,7 @@ export function createDriverApp({
     isActiveDevice: (id, phone) => store.devices.get(id)?.phone === phone && isApproved(phone),
     getSession,
     getBotPhone,
+    onPairing: onChatPairing,
     getSentText,
     getRide: (phone, id) => withContact(store.driver(phone).rides.find((r) => r.id === id)),
     // מבקש של נסיעה שהנהג הפיץ: לפתוח איתו צ'אט באפליקציה
