@@ -1584,6 +1584,7 @@ function getScreenContext(phone) {
     botLink: getBotLinkStatus(phone),
     publish: { lists: publisher.getLists(cleanPhone(phone)) },
     app: latestApp(),
+    approved: isUserApproved(phone),
   };
 }
 
@@ -1880,7 +1881,7 @@ export async function notifyDriverWelcomeOnConnected(driverPhone) {
   try {
     const jid = getDestinationJid(clean);
     // נקרא רק אחרי צימוד חדש (לא בהפעלה מחדש): ברכה מלאה פעם אחת, ובצימוד חוזר אישור קצר
-    await sendCard(mainSock, jid, record.driverWelcomeSent ? ui.reconnectedCard() : ui.welcomeCard());
+    await sendCard(mainSock, jid, record.driverWelcomeSent ? ui.reconnectedCard() : ui.welcomeCard({ approved: isUserApproved(clean) }));
     console.log(`📢 נשלחה הודעת ברכה ראשונית חד-פעמית לנהג ${clean}`);
     record.driverWelcomeSent = true;
     record.completedAt = new Date().toISOString();

@@ -72,9 +72,11 @@ export const CMD = {
 // דף ההורדה באתר: מוריד תמיד את הגרסה האחרונה של אפליקציית הנהגים
 export const APP_PAGE_URL = process.env.APP_PAGE_URL || "https://nsiot.vercel.app/app";
 // הורדה מגוגל פליי: הנהג מצטרף לבד לקבוצת גוגל של הבודקים, ואז מתקין. גוגל לא מאפשרת לבוט להוסיף מיילים.
+// approved: רק נהג שהמנהל אישר מקבל את הקישורים (כלל של הבעלים). בלי approved: true אין קישור.
 // כבוי כל עוד אין PLAY_GROUP_URL ב-.env (למשל https://groups.google.com/g/<שם הקבוצה>)
 export const PLAY_TEST_URL = "https://play.google.com/apps/testing/com.blumi.nahagim";
-export function playSteps(groupUrl = process.env.PLAY_GROUP_URL) {
+export function playSteps(approved, groupUrl = process.env.PLAY_GROUP_URL) {
+  if (approved !== true) return "";
   if (!/^https:\/\/groups\.google\.com\/g\/[\w-]+$/.test(groupUrl || "")) return "";
   return (
     `▶️ *התקנה מגוגל פליי, פעם אחת:*\n` +
@@ -527,7 +529,7 @@ export function alreadyLinkedCard(linkState) {
   };
 }
 
-export function welcomeCard() {
+export function welcomeCard({ approved = false } = {}) {
   return {
     text:
       `✅ *הוואטסאפ חובר בהצלחה!* 🎉\n` +
@@ -537,7 +539,7 @@ export function welcomeCard() {
       `2️⃣ כשתגיע נסיעה מתאימה, לוחצים עליה *✋ ת*\n` +
       `3️⃣ כשסיימת לעבוד, כתוב *תפוס* כדי לעצור\n\n` +
       `📲 יש גם אפליקציה, עם התראה והקראה בקול:\n${APP_PAGE_URL}\n\n` +
-      playSteps() +
+      playSteps(approved) +
       `כל ההסברים: כתוב *מדריך* או פתח את *📋 תפריט*`,
     buttons: [{ id: CMD.howSearch, text: "✍️ איך מחפשים" }, BTN.appLink],
     menu: MAIN_MENU,
@@ -681,7 +683,7 @@ export function guideCard() {
 }
 
 // הורדת אפליקציית הנהגים: קישור לדף באתר, שמוריד תמיד את הגרסה האחרונה
-export function appCard({ app } = {}) {
+export function appCard({ app, approved = false } = {}) {
   return {
     text:
       `📲 *תפסתי בוט · נסיעות לנהגים*${app?.version ? ` · גרסה ${app.version}` : ""}\n\n` +
@@ -689,8 +691,8 @@ export function appCard({ app } = {}) {
       `▪️ מרחק וזמן הגעה, וחלון הקבוצה עם ההודעות האחרונות\n` +
       `▪️ הפצת נסיעות לקבוצות, רשימות הפצה ותודה ועמלה\n` +
       `▪️ פניות למנהל, והגדרות סינון וקבוצות\n\n` +
-      playSteps() +
-      `⬇️ *להורדה${playSteps() ? " מהאתר" : ""}:*\n${APP_PAGE_URL}\n\n` +
+      playSteps(approved) +
+      `⬇️ *להורדה${playSteps(approved) ? " מהאתר" : ""}:*\n${APP_PAGE_URL}\n\n` +
       `*איך נכנסים:* פותחים את האפליקציה, כותבים את מספר הטלפון, והבוט שולח לכאן קוד כניסה.\n` +
       `*כבר מותקנת?* מתקינים מעליה, שום דבר לא נמחק. כשיוצאת גרסה חדשה, האפליקציה מציעה לעדכן.\n` +
       `_אנדרואיד בלבד. אם הטלפון שואל, מאשרים התקנה מהדפדפן._`,
