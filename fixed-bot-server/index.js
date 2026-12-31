@@ -145,6 +145,7 @@ import { createLiveWatch, parseNearCommand, lastLocation, rememberLocation } fro
 import { CONFIRM_RE } from "./driver-app-secure.js";
 import { waButtons } from "./driver-app-chats.js";
 import { createDriverApp } from "./driver-app.js";
+import { withDemoAccount } from "./driver-app-demo.js";
 import { normalizeMobile } from "./driver-app-auth.js";
 import { looksLikeStation, parseVehicleCommand, sameStation, VEHICLE_LABELS } from "./driver-app-filters.js";
 import { SPEEDS as PUBLISH_SPEEDS } from "./ride-publisher.js";
@@ -4813,7 +4814,8 @@ const driverApp = createDriverApp({
 
 // הפעלת לוח הבקרה ו-API ישירות בתוך הבוט
 const dashboardRuntime = {
-  driverApp,
+  // חשבון הדגמה לבודקים של גוגל פליי, כבוי בלי DEMO_LOGIN_CODE ב-.env. מופרד לגמרי מהנהגים
+  driverApp: withDemoAccount(driverApp, { dir: path.join(__dirname, "driver-app-demo-data"), describeSearch: describeMode, onError: (err) => recordError("driver_app_demo", err) }),
   // מעקב שימוש אמיתי ופניות של נהגים, למסכים באתר
   usage,
   support,

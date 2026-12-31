@@ -37,7 +37,7 @@ export class AppError extends Error {
   }
 }
 
-export function createDriverAuth({ store, canUseApp, isBotOnline, sendCode, onError, now = Date.now, codeInSelfChat = () => false }) {
+export function createDriverAuth({ store, canUseApp, isBotOnline, sendCode, onError, now = Date.now, codeInSelfChat = () => false, fixedCode = null, limits = LIMITS }) {
   const challenges = new Map();
   const windows = new Map();
   const lastRequest = new Map();
@@ -53,7 +53,7 @@ export function createDriverAuth({ store, canUseApp, isBotOnline, sendCode, onEr
 
   function prune() {
     for (const [id, c] of challenges) if (now() > c.expiresAt) challenges.delete(id);
-    for (const [p, t] of lastRequest) if (now() - t >= LIMITS.resendAfter) lastRequest.delete(p);
+    for (const [p, t] of lastRequest) if (now() - t >= limits.resendAfter) lastRequest.delete(p);
     if (windows.size > 2000) for (const key of [...windows.keys()]) recent(key);
   }
 
@@ -61,10 +61,10 @@ export function createDriverAuth({ store, canUseApp, isBotOnline, sendCode, onEr
     prune();
     const phone = normalizeMobile(rawPhone);
     if (!phone) throw new AppError(400, "מספר הטלפון לא תקין");
-    if (count(`ip:${ip}`) >= LIMITS.requestsPerIpHour) throw new AppError(429, "יותר מדי בקשות. נסה שוב בעוד שעה.");
+    if (count(`ip:${ip}`) >= limits.requestsPerIpHour) throw new AppError(429, "יותר מדי בקשות. נסה שוב בעוד שעה.");
     if (lastRequest.has(phone)) throw new AppError(429, "כבר ביקשת קוד. אפשר לבקש שוב בעוד דקה.");
-    if (count(`send:${phone}`) >= LIMITS.sendsPerPhoneHour) throw new AppError(429, "נשלחו יותר מדי קודים. נסה שוב בעוד שעה.");
-    if (count("send:all") >= LIMITS.sendsTotalHour) throw new AppError(429, "המערכת עמוסה. נסה שוב בעוד כמה דקות.");
+    if (count(`send:${phone}`) >= limits.sendsPerPhoneHour) throw new AppError(429, "נשלחו יותר מדי קודים. נסה שוב בעוד שעה.");
+    if (count("send:all") >= limits.sendsTotalHour) throw new AppError(429, "המערכת עמוסה. נסה שוב בעוד כמה דקות.");
     if (!isBotOnline()) throw new AppError(503, "הבוט לא מחובר כרגע לוואטסאפ. נסה שוב בעוד דקה.");
 
     hit(`ip:${ip}`);
@@ -75,13 +75,14 @@ export function createDriverAuth({ store, canUseApp, isBotOnline, sendCode, onEr
     // התשובה זהה גם למספר לא מאושר, כדי שלא יהיה אפשר לגלות מי רשום
     if (canUseApp(phone)) {
       hit("send:all");
-      const code = String(crypto.randomInt(0, 1000000)).padStart(6, "0");
-      challenges.set(challengeId, { phone, hash: sha(`${challengeId}:${code}`), attempts: 0, expiresAt: now() + LIMITS.codeTtl });
+      // fixedCode: רק בחשבון ההדגמה (driver-app-demo.js)
+      const code = fixedCode || String(crypto.randomInt(0, 1000000)).padStart(6, "0");
+      challenges.set(challengeId, { phone, hash: sha(`${challengeId}:${code}`), attempts: 0, expiresAt: now() + limits.codeTtl });
       Promise.resolve()
         .then(() => sendCode(phone, code))
         .catch((err) => onError(err));
     }
-    return { challengeId, resendIn: LIMITS.resendAfter / 1000, ...(codeInSelfChat() ? { selfChat: true } : {}) };
+    return { challengeId, resendIn: limits.resendAfter / 1000, ...(codeInSelfChat() ? { selfChat: true } : {}) };
   }
 
   function verifyCode(challengeId, rawCode, deviceName) {
@@ -90,20 +91,20 @@ export function createDriverAuth({ store, canUseApp, isBotOnline, sendCode, onEr
     const challenge = challenges.get(String(challengeId || ""));
     if (!challenge) throw wrong();
     const { phone } = challenge;
-    if (count(`fail:${phone}`) >= LIMITS.failuresPerPhoneHour) throw new AppError(429, "יותר מדי ניסיונות. נסה שוב בעוד שעה.");
+    if (count(`fail:${phone}`) >= limits.failuresPerPhoneHour) throw new AppError(429, "יותר מדי ניסיונות. נסה שוב בעוד שעה.");
 
     const actual = Buffer.from(sha(`${challengeId}:${String(rawCode ?? "").trim()}`));
     if (!crypto.timingSafeEqual(actual, Buffer.from(challenge.hash))) {
       hit(`fail:${phone}`);
       challenge.attempts += 1;
-      if (challenge.attempts >= LIMITS.attemptsPerCode) challenges.delete(challengeId);
+      if (challenge.attempts >= limits.attemptsPerCode) challenges.delete(challengeId);
       throw wrong();
     }
     challenges.delete(challengeId);
     if (!canUseApp(phone)) throw wrong();
 
     const mine = [...store.devices].filter(([, d]) => d.phone === phone).sort((a, b) => a[1].seenAt - b[1].seenAt);
-    while (mine.length >= LIMITS.devicesPerDriver) store.devices.delete(mine.shift()[0]);
+    while (mine.length >= limits.devicesPerDriver) store.devices.delete(mine.shift()[0]);
 
     const token = crypto.randomBytes(32).toString("base64url");
     store.devices.set(sha(token), {
@@ -123,7 +124,7 @@ export function createDriverAuth({ store, canUseApp, isBotOnline, sendCode, onEr
     const id = sha(token);
     const device = store.devices.get(id);
     if (!device) return null;
-    if (now() - device.seenAt > LIMITS.tokenIdle || !canUseApp(device.phone)) {
+    if (now() - device.seenAt > limits.tokenIdle || !canUseApp(device.phone)) {
       store.devices.delete(id);
       store.saveDevices();
       return null;
@@ -140,5 +141,7 @@ export function createDriverAuth({ store, canUseApp, isBotOnline, sendCode, onEr
     store.saveDevices();
   }
 
-  return { requestCode, verifyCode, authenticate, logout };
+  const hasChallenge = (id) => challenges.has(String(id || ""));
+
+  return { requestCode, verifyCode, authenticate, logout, hasChallenge };
 }

@@ -87,9 +87,11 @@ export function createDriverApp({
   now = Date.now,
   // הסדרן אישר לנהג נסיעה: הודעה גם בבוט בוואטסאפ. (phone, ride) -> Promise
   onApproved = async () => {},
+  // קוד קבוע ומגבלות אחרות, רק לחשבון ההדגמה (driver-app-demo.js)
+  authOptions = {},
 }) {
   const store = createDriverAppStore(dir, { onError });
-  const auth = createDriverAuth({ store, canUseApp: isApproved, isBotOnline, sendCode, onError, now, codeInSelfChat: () => !isMainBotOnline() });
+  const auth = createDriverAuth({ store, canUseApp: isApproved, isBotOnline, sendCode, onError, now, codeInSelfChat: () => !isMainBotOnline(), ...authOptions });
   const waiters = new Map(); // device id -> { phone, finish }
   const groupCache = new Map(); // phone -> { at, list }
   const telegramGroupCache = new Map(); // phone -> { at, list }
@@ -1365,5 +1367,5 @@ export function createDriverApp({
     for (const waiter of [...waiters.values()]) if (waiter.phone === phone) waiter.finish();
   }
 
-  return { handle, usesApp, addRide, linkAlert, addSource, mergesSources, moveRideGroup, supportChanged, markRequested, requestedRides, setOutcomeByAlert, feeInfoByAlert, setFeeByAlert, setDefaultFee, defaultFeeOf, monthStats, filterRide, dedupeMinutesOf, recentRides, ingestChats, groupMessage, publishEvent, publishChanged, shutdown, weekStats, isWeeklyOff, setWeeklyOff, getStyle, setStyle, styleState, favoritesOf, setFavorite, isFavorite, setGroupBlocked, dispatcherBlocksOf, blocksDispatchers, setDispatcherBlocked, hiddenVehiclesOf, setHiddenVehicles, preferredGroupsOf, setGroupPreferred, blockedGroupsOf: (p) => { const phone = normalizeMobile(p); return phone ? readFilters(store.driver(phone).filters).blockedGroups : []; } };
+  return { handle, auth, usesApp, addRide, linkAlert, addSource, mergesSources, moveRideGroup, supportChanged, markRequested, requestedRides, setOutcomeByAlert, feeInfoByAlert, setFeeByAlert, setDefaultFee, defaultFeeOf, monthStats, filterRide, dedupeMinutesOf, recentRides, ingestChats, groupMessage, publishEvent, publishChanged, shutdown, weekStats, isWeeklyOff, setWeeklyOff, getStyle, setStyle, styleState, favoritesOf, setFavorite, isFavorite, setGroupBlocked, dispatcherBlocksOf, blocksDispatchers, setDispatcherBlocked, hiddenVehiclesOf, setHiddenVehicles, preferredGroupsOf, setGroupPreferred, blockedGroupsOf: (p) => { const phone = normalizeMobile(p); return phone ? readFilters(store.driver(phone).filters).blockedGroups : []; } };
 }
