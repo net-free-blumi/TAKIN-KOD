@@ -15,6 +15,7 @@ import { installSenderKeyLimit } from "./sender-key-limit.js";
 import { installNativeGroupVerify } from "./group-verify-native.js";
 import { ackStatusStanzas } from "./status-ack.js";
 import { createRepeatGuard } from "./repeat-guard.js";
+import { installSessionChainLimit } from "./session-chain-limit.js";
 import { createKeyCache } from "./key-cache.js"; // לא NodeCache: חישוב הגודל שלו אכל את רוב המעבד
 import fs from "node:fs";
 import path from "node:path";
@@ -157,6 +158,7 @@ function detachSock(sock) {
 }
 
 installSignalSessionFix(); // עונים לנהג בסשן ההצפנה שהטלפון שלו באמת משתמש בו
+installSessionChainLimit(); // סשן הצפנה עם עשרות אלפי שרשראות ישנות מילא את הזיכרון והפיל את הבוט
 installSenderKeyLimit(); // מפתחות של הודעות שדולגו לא מצטברים ומעמיסים על כל הודעת קבוצה
 installNativeGroupVerify(); // אימות חתימה של כל הודעת קבוצה: כ-0.1ms במקום כ-15ms
 
