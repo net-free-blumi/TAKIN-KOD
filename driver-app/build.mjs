@@ -100,7 +100,8 @@ final class BuildInfo {
 
   // חיבור וואטסאפ מתוך האפליקציה: רק בגרסת האתר. בגרסת החנות הקוד עצמו לא נכלל
   if (values.store) {
-    const page = readFileSync(at("assets", "index.html"), "utf8");
+    // Git בווינדוס יכול להפוך את סופי השורות ל-CRLF
+    const page = readFileSync(at("assets", "index.html"), "utf8").replaceAll("\r\n", "\n");
     const tag = '  <script src="wa-link.js"></script>\n';
     if (!page.includes(tag)) fail("wa-link.js לא נמצא ב-index.html, ולכן אי אפשר להוציא אותו מגרסת החנות");
     writeFileSync(at("assets", "index.html"), page.replace(tag, ""));
