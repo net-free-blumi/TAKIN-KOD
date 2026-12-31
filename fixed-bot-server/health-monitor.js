@@ -4,7 +4,7 @@
 // התראה נשלחת רק אם רוב הדגימות ב-10 הדקות האחרונות חריגות (קפיצה רגעית לא מתריעה),
 // ולא יותר מפעם ב-6 שעות לכל סוג. כשהמצב חוזר לתקין נשלחת הודעה קצרה אחת.
 // בנוסף: בוט ראשי או נהג מקושר שמנותקים חצי שעה (למרות שומר החיבורים) - התראה אחת לכל ניתוק,
-// תזכורת פעם ביום אם זה נמשך, והודעה אחת כשחזר. נשמר בקובץ, כדי שהפעלה מחדש לא תאפס את הזמן ולא תשלח שוב.
+// תזכורת אחת אחרי יום אם זה נמשך (מקסימום 2 הודעות לכל ניתוק), והודעה אחת כשחזר. נשמר בקובץ, כדי שהפעלה מחדש לא תאפס את הזמן ולא תשלח שוב.
 
 import os from "node:os";
 import { statfsSync, readFileSync, writeFileSync } from "node:fs";
@@ -21,6 +21,7 @@ export const BAD_RATIO = 0.8;
 export const COOLDOWN_MS = 6 * 60 * 60 * 1000;
 export const DISCONNECT_ALERT_MS = 30 * 60 * 1000;
 export const DISCONNECT_REMIND_MS = 24 * 60 * 60 * 1000;
+export const MAX_DISCONNECT_ALERTS = 2;      // התראה + תזכורת אחת לכל ניתוק, לא יותר
 export const STABLE_MS = 3 * 60 * 1000;      // חיבור נחשב חזרה רק אחרי 3 דקות יציבות (שלא יתאפס בכל הבהוב)
 export const SEND_RETRY_MS = 5 * 60 * 1000;  // התראה שלא הצליחה להישלח: ניסיון נוסף
 // דיסק: כל נהג צובר עשרות אלפי קבצי מפתחות קטנים של וואטסאפ (אחד לכל איש קשר/חבר קבוצה).
@@ -83,14 +84,14 @@ export function createHealthMonitor({ send, getConnections = () => null, onAbnor
   if (stateFile) {
     try {
       for (const [key, d] of Object.entries(JSON.parse(readFileSync(stateFile, "utf8")))) {
-        if (Number.isFinite(d?.since)) down.set(key, { since: d.since, alertedAt: Number(d.alertedAt) || 0, noted: Boolean(d.noted) });
+        if (Number.isFinite(d?.since)) down.set(key, { since: d.since, alertedAt: Number(d.alertedAt) || 0, count: Number(d.count) || (d.alertedAt ? 1 : 0), noted: Boolean(d.noted) });
       }
     } catch (e) {} // אין קובץ עדיין
   }
   let savedState = "";
   function saveState() {
     if (!stateFile) return;
-    const text = JSON.stringify(Object.fromEntries([...down].map(([k, d]) => [k, { since: d.since, alertedAt: d.alertedAt || 0, noted: Boolean(d.noted) }])));
+    const text = JSON.stringify(Object.fromEntries([...down].map(([k, d]) => [k, { since: d.since, alertedAt: d.alertedAt || 0, count: d.count || 0, noted: Boolean(d.noted) }])));
     if (text === savedState) return;
     try { writeFileSync(stateFile, text, "utf8"); savedState = text; } catch (e) {}
   }
@@ -191,6 +192,7 @@ export function createHealthMonitor({ send, getConnections = () => null, onAbnor
       if (!d) { down.set(e.key, { since: t, alertedAt: 0 }); continue; }
       delete d.upAt;
       if (t - d.since < DISCONNECT_ALERT_MS) continue;
+      if ((d.count || 0) >= MAX_DISCONNECT_ALERTS) continue; // מקסימום התראה ותזכורת אחת, אחר כך שקט
       if (d.alertedAt && t - d.alertedAt < DISCONNECT_REMIND_MS) continue;
       if (d.triedAt && t - d.triedAt < SEND_RETRY_MS) continue;
       due.push({ ...e, d });
@@ -212,7 +214,7 @@ export function createHealthMonitor({ send, getConnections = () => null, onAbnor
       let ok = false;
       try { ok = Boolean(await send(text)); } catch (err) {}
       // רק התראה שבאמת נשלחה נחשבת. אחרת מנסים שוב
-      if (ok) for (const e of due) e.d.alertedAt = t;
+      if (ok) for (const e of due) { e.d.alertedAt = t; e.d.count = (e.d.count || 0) + 1; }
     }
     if (back.length) {
       try { await send(back.map((e) => `✅ ${e.name} חזר להיות מחובר לוואטסאפ`).join("\n")); } catch (err) {}
