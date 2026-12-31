@@ -40,6 +40,9 @@
     li { margin: 6px 0; }
     .muted { color: var(--muted); font-size: .92rem; }
     .new li::marker { content: "✦ "; color: #c99a12; }
+    table { width: 100%; margin-bottom: 10px; border-collapse: collapse; font-size: .9rem; line-height: 1.4; }
+    th, table td { padding: 9px 0 9px 10px; border-bottom: 1px solid var(--line); text-align: start; vertical-align: top; }
+    tbody th { width: 25%; }
     footer { margin-top: 20px; color: var(--muted); font-size: .85rem; text-align: center; }
   </style>
 </head>
@@ -68,6 +71,21 @@
         <li>מאשרים התראות, ולוחצים <b>תקן עכשיו</b> בהודעת הסוללה.</li>
       </ol>
       <p class="muted">כבר מותקנת? מורידים ומתקינים מעליה. ההגדרות והנסיעות נשמרות.</p>
+    </section>
+
+    <section>
+      <h2>מהאתר או מגוגל פליי?</h2>
+      <table>
+        <thead><tr><td></td><th scope="col">מהאתר</th><th scope="col">גוגל פליי</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">איך מתקינים</th><td>מורידים קובץ ומאשרים התקנה ממקור לא ידוע</td><td>מצטרפים לקבוצה בקישור מהבוט, ומתקינים מהחנות</td></tr>
+          <tr><th scope="row">עדכונים</th><td>האפליקציה מציעה, ומורידים מהאתר</td><td>דרך גוגל פליי, אחרי בדיקה של גוגל</td></tr>
+          <tr><th scope="row">חיבור וואטסאפ</th><td>בתוך האפליקציה, או דרך הבוט</td><td>דרך הבוט או האתר</td></tr>
+          <tr><th scope="row">מנוי</th><td>מצב המנוי ופרטי תשלום</td><td>מצב המנוי בלבד. משלמים דרך הבוט</td></tr>
+          <tr><th scope="row">הגבלת סוללה</th><td>אישור בלחיצה אחת</td><td>בוחרים לבד בהגדרות: סוללה, ללא הגבלה</td></tr>
+        </tbody>
+      </table>
+      <p class="muted">הנסיעות, החיפוש, הצ'אטים, ההקראה וההפצה זהים בשתיהן. את הקישור לגוגל פליי הבוט שולח לנהג מאושר: כותבים לו <b>אפליקציה</b>.</p>
     </section>
 
     <section>
