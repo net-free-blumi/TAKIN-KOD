@@ -106,9 +106,13 @@ final class Locator {
             }
             if (users.isEmpty()) return;
             boolean live = session.live();
+            // GPS is the hot part: only a search that moves with the driver, or the open screen, needs it.
+            // A background alerts service with a city search only filters by distance, so the network fix is enough
+            boolean gps = live || users.contains("screen");
             for (String provider : new String[] {LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER}) {
                 try {
                     if (!manager.getAllProviders().contains(provider)) continue;
+                    if (!gps && LocationManager.GPS_PROVIDER.equals(provider)) continue;
                     accept(manager.getLastKnownLocation(provider));
                     manager.requestLocationUpdates(provider, live ? LIVE_EVERY_MS : 30000, live ? 0 : 100, listener, Looper.getMainLooper());
                     listening = true;
