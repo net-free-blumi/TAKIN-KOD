@@ -855,8 +855,10 @@ export function rideAddress(rawText, { hint = "" } = {}) {
     } else if (restWords.length && restWords.length <= 3 && from) {
       // מקום בעיר אחרת? ("נווה יעקב" בירושלים)
       const words = restWords.join(" ");
+      // רחוב שקיים בעיר המוצא ("שמש חפץ חיים") הוא האיסוף, לא יעד בעיר אחרת
+      const own = spotsIn(words, fromCity).find((s) => s.kind !== "zone" && s.label && normalizeText(s.label).split(" ").length >= restWords.length);
       for (const c of MAJOR) {
-        if (c === fromCity) continue;
+        if (c === fromCity || own) continue;
         const hit = spotsIn(words, c).find((s) => s.kind !== "zone");
         if (hit && hit.label && normalizeText(hit.label).split(" ").length >= restWords.length) {
           toCity = c;
