@@ -14,7 +14,7 @@ import org.json.JSONObject;
  * with the screen off. Nothing is sent without such a search.
  */
 final class LiveLocation {
-    static final long TICK_MS = 15000;
+    static final long TICK_MS = 30000;
     private static final long FRESH_MS = 3 * 60 * 1000;
     // Parked: still tell the server that the location is right. It stops trusting it after 15 minutes
     private static final long HEARTBEAT_MS = 2 * 60 * 1000;

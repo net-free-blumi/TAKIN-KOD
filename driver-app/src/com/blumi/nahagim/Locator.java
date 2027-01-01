@@ -27,7 +27,7 @@ final class Locator {
     // so the last fix is still right. Without this the distance disappeared after 10 minutes parked
     private static final long STILL_MAX_AGE_MS = 60 * 60 * 1000;
     // A search that moves with the driver: fixes keep coming also when parked, so an old fix really means "no location"
-    private static final long LIVE_EVERY_MS = 20000;
+    private static final long LIVE_EVERY_MS = 45000; // was 20s with GPS and network together: a hot phone. Fix age limits are minutes, so 45s is enough
     private static final float COARSE_M = 1000;
     private static final double ROAD_FACTOR = 1.3;
 
