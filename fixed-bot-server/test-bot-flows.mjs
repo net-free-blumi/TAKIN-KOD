@@ -479,6 +479,17 @@ try {
   const tgLinked = ui.telegramConnectedCard("x", { enabled: true, linked: false, link: "https://t.me/bot?start=abc", username: "bot" });
   check("אחרי חיבור טלגרם: כפתור וקישור לבוט הטלגרם", tgLinked.buttons.some((b) => b.url === "https://t.me/bot?start=abc") && tgLinked.text.includes("https://t.me/bot?start=abc"));
   check("במדריך: כפתור הורדה ותפריט הסברים", ui.guideCard().buttons.some((b) => b.url === ui.APP_PAGE_URL) && ui.guideCard().menu.sections.flatMap((x) => x.rows).some((x) => x.id === "אפליקציה"));
+  // גוגל פליי: כבוי בלי קבוצה, ומופיע בכרטיס האפליקציה ובברכה כשהיא מוגדרת
+  const savedGroup = process.env.PLAY_GROUP_URL;
+  delete process.env.PLAY_GROUP_URL;
+  check("גוגל פליי: בלי קבוצה אין קישור", ![ui.appCard({ approved: true }), ui.welcomeCard({ approved: true })].some((c) => c.text.includes(ui.PLAY_TEST_URL)));
+  process.env.PLAY_GROUP_URL = "https://groups.google.com/g/test-group";
+  check("גוגל פליי: עם קבוצה שני הקישורים מופיעים, והאתר נשאר", [ui.appCard({ approved: true }), ui.welcomeCard({ approved: true })].every((c) => [ui.PLAY_TEST_URL, "https://groups.google.com/g/test-group", ui.APP_PAGE_URL].every((u) => c.text.includes(u))));
+  check("גוגל פליי: מי שלא אושר לא מקבל קישור", ![ui.appCard(), ui.welcomeCard(), ui.appCard({ approved: false }), ui.approvedCard({ name: "א" }), ui.awaitingApprovalCard({ name: "א" })].some((c) => /groups\.google|play\.google/.test(c.text)));
+  process.env.PLAY_GROUP_URL = "https://example.com/g/x";
+  check("גוגל פליי: כתובת שאינה קבוצת גוגל לא נשלחת", ui.playSteps(true) === "");
+  if (savedGroup === undefined) delete process.env.PLAY_GROUP_URL;
+  else process.env.PLAY_GROUP_URL = savedGroup;
   check("התפריט הכללי לא השתנה", !ui.MAIN_MENU.sections.flatMap((sec) => sec.rows).some((x) => /לפרטי/.test(x.title)));
 
   addAlert(alertMsg.key.id);
